@@ -1,6 +1,6 @@
 import { getBezierPath, useInternalNode, type EdgeProps } from "@xyflow/react";
 
-import { getEdgeParams } from "../../constants/rootLayer.ts";
+import { getEdgeParams } from "../../lib/rootLayer.ts";
 
 function FloatingEdge({ id, source, target, markerEnd, style }: EdgeProps) {
   const sourceNode = useInternalNode(source);

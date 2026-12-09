@@ -3,7 +3,7 @@ import {
   type ConnectionLineComponentProps,
 } from "@xyflow/react";
 
-import { getEdgeParams } from "../../constants/rootLayer.ts";
+import { getEdgeParams } from "../../lib/rootLayer.ts";
 
 function FloatingConnectionLine({
   toX,

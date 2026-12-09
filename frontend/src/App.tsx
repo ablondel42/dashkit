@@ -25,7 +25,7 @@ import { SystemNode } from "./components/nodes/system-node";
 import { ModeToggle } from "./components/theme/mode-toggle";
 import FloatingEdge from "./components/edges/floating-edge";
 import FloatingConnectionLine from "./components/connections/floating-connection-line";
-import { initialElements } from "./constants/rootLayer";
+import { initialElements } from "./lib/rootLayer";
 
 const { nodes: initialNodes, edges: initialEdges } = initialElements();
 
@@ -72,7 +72,7 @@ const App = () => {
           {
             ...params,
             type: "floating",
-            markerEnd: { type: MarkerType.Arrow },
+            markerEnd: { type: MarkerType.ArrowClosed },
           },
           eds,
         ),
@@ -83,7 +83,7 @@ const App = () => {
   return (
     <div
       className="floating-edges"
-      style={{ height: 800 }}
+      style={{ height: 822 }}
     >
       <ReactFlow
         nodes={nodes}
