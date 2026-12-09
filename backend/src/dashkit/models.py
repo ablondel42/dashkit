@@ -1,0 +1,256 @@
+"""Pydantic v2 domain models and API request/response schemas for Dashkit."""
+
+from datetime import UTC, datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic.alias_generators import to_camel
+
+NodeKind = Literal["system", "component"]
+ContainerType = Literal["webapp", "service", "database", "queue", "external"]
+DiagramView = Literal["architecture", "graph"]
+EdgeKind = Literal["hierarchy", "relation"]
+CreatedBy = Literal["user", "agent"]
+StagedOp = Literal["create_node", "update_node", "delete_node", "create_edge", "delete_edge"]
+StagedStatus = Literal["pending", "accepted", "rejected"]
+ToolCallStatus = Literal["running", "completed", "denied", "error"]
+PromptStatus = Literal["running", "completed", "error", "cancelled"]
+ApplyMode = Literal["all_non_rejected", "accepted_only"]
+
+
+def utc_now_iso() -> str:
+    """Return the current UTC timestamp as an ISO-8601 string."""
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+
+class CamelModel(BaseModel):
+    """Base Pydantic model configured for camelCase JSON serialization."""
+
+    model_config = ConfigDict(
+        alias_generator=to_camel,
+        populate_by_name=True,
+    )
+
+
+class GraphNode(CamelModel):
+    """Node in a project's architecture graph."""
+
+    id: str
+    kind: NodeKind
+    container_type: ContainerType | None = None
+    name: str
+    description: str = ""
+    tags: list[str] = Field(default_factory=list)
+    prompt: str = ""
+    parent_id: str | None = None
+    isolated_session: bool = False
+    collapsed: bool = False
+    created_by: CreatedBy = "user"
+
+
+class GraphEdge(CamelModel):
+    """Directed hierarchy or relation edge between two graph nodes."""
+
+    id: str
+    source: str
+    target: str
+    label: str = ""
+    kind: EdgeKind = "relation"
+
+
+class StagedChange(CamelModel):
+    """Proposed graph mutation awaiting user review before being committed."""
+
+    id: str
+    op: StagedOp
+    status: StagedStatus = "pending"
+    target_id: str
+    summary: str = ""
+    payload: dict[str, Any] = Field(default_factory=dict)
+    before: dict[str, Any] | None = None
+    source_node_id: str | None = None
+    created_at: str = Field(default_factory=utc_now_iso)
+
+
+class ToolCallRecord(CamelModel):
+    """Record of a single tool invocation within an agent prompt turn."""
+
+    id: str
+    name: str
+    status: ToolCallStatus
+    input: dict[str, Any] | None = None
+    output: str | None = None
+
+
+class PromptEntry(CamelModel):
+    """History entry capturing a user prompt and streamed agent turn outcome."""
+
+    id: str
+    node_id: str
+    session_scope: str
+    prompt: str
+    response: str = ""
+    thoughts: str = ""
+    tool_calls: list[ToolCallRecord] = Field(default_factory=list)
+    status: PromptStatus = "running"
+    error: str | None = None
+    created_at: str = Field(default_factory=utc_now_iso)
+
+
+class ProjectSummary(CamelModel):
+    """Lightweight project metadata returned in project list responses."""
+
+    id: str
+    name: str
+    repo_path: str | None = None
+    node_count: int = 0
+    staged_count: int = 0
+    created_at: str
+    updated_at: str
+
+
+class Project(CamelModel):
+    """Complete Dashkit project state including graph, staging, and prompt history."""
+
+    id: str
+    name: str
+    repo_path: str | None = None
+    nodes: list[GraphNode] = Field(default_factory=list)
+    edges: list[GraphEdge] = Field(default_factory=list)
+    staged_changes: list[StagedChange] = Field(default_factory=list)
+    prompt_history: list[PromptEntry] = Field(default_factory=list)
+    created_at: str = Field(default_factory=utc_now_iso)
+    updated_at: str = Field(default_factory=utc_now_iso)
+
+    def to_summary(self) -> ProjectSummary:
+        """Build a lightweight summary view of this project."""
+        return ProjectSummary(
+            id=self.id,
+            name=self.name,
+            repo_path=self.repo_path,
+            node_count=len(self.nodes),
+            staged_count=len(self.staged_changes),
+            created_at=self.created_at,
+            updated_at=self.updated_at,
+        )
+
+
+class CreateProjectRequest(CamelModel):
+    """Request payload for creating a new project."""
+
+    name: str | None = None
+    repo_path: str | None = None
+
+
+class UpdateProjectRequest(CamelModel):
+    """Request payload for updating project-level metadata."""
+
+    name: str | None = None
+    repo_path: str | None = None
+
+
+class CreateNodeRequest(CamelModel):
+    """Request payload for adding a committed node directly to a project."""
+
+    id: str | None = None
+    kind: NodeKind = "component"
+    container_type: ContainerType | None = None
+    name: str
+    description: str = ""
+    tags: list[str] = Field(default_factory=list)
+    prompt: str = ""
+    parent_id: str | None = None
+    isolated_session: bool = False
+    collapsed: bool = False
+    created_by: CreatedBy = "user"
+
+
+class UpdateNodeRequest(CamelModel):
+    """Request payload for patching fields of an existing graph node."""
+
+    kind: NodeKind | None = None
+    container_type: ContainerType | None = None
+    name: str | None = None
+    description: str | None = None
+    tags: list[str] | None = None
+    prompt: str | None = None
+    parent_id: str | None = None
+    isolated_session: bool | None = None
+    collapsed: bool | None = None
+
+
+class CreateEdgeRequest(CamelModel):
+    """Request payload for adding a committed edge directly to a project."""
+
+    id: str | None = None
+    source: str
+    target: str
+    label: str = ""
+    kind: EdgeKind = "relation"
+
+
+class SetStagedStatusRequest(CamelModel):
+    """Request payload for marking a staged change pending, accepted, or rejected."""
+
+    status: StagedStatus
+
+
+class ApplyStagingRequest(CamelModel):
+    """Request payload for applying staged changes to the committed graph."""
+
+    mode: ApplyMode = "all_non_rejected"
+
+
+class StageChangeRequest(CamelModel):
+    """Internal request payload for appending a proposed graph mutation to staging."""
+
+    op: StagedOp
+    target_id: str | None = None
+    summary: str = ""
+    payload: dict[str, Any] = Field(default_factory=dict)
+    source_node_id: str | None = None
+
+
+class HealthResponse(CamelModel):
+    """Response payload for the backend health-check endpoint."""
+
+    status: str = "healthy"
+
+
+class ProjectListResponse(CamelModel):
+    """Response payload wrapping project summaries."""
+
+    projects: list[ProjectSummary]
+
+
+class DeleteProjectResponse(CamelModel):
+    """Response payload confirming project deletion."""
+
+    deleted: bool = True
+    id: str
+
+
+class ApplyStagingResponse(CamelModel):
+    """Response payload summarizing which staged changes were applied or skipped."""
+
+    project: Project
+    applied_ids: list[str]
+    skipped_ids: list[str]
+
+
+class ProjectedGraphResponse(CamelModel):
+    """Internal response exposing committed + non-rejected staged graph state."""
+
+    project_id: str
+    name: str
+    repo_path: str | None = None
+    nodes: list[GraphNode]
+    edges: list[GraphEdge]
+    staged_changes: list[StagedChange]
+
+
+class StageChangeResponse(CamelModel):
+    """Internal response returning newly staged entries and the full staging queue."""
+
+    staged: list[StagedChange]
+    staged_changes: list[StagedChange]

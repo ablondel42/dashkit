@@ -1,6 +1,5 @@
-import { Position, MarkerType } from "@xyflow/react";
+import { Position } from "@xyflow/react";
 import type { Node } from "@xyflow/react";
-import type { Edge } from "@xyflow/react";
 
 // this helper function returns the intersection point
 // of the line between the center of the intersectionNode and the target node

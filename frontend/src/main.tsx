@@ -7,7 +7,7 @@ import { ThemeProvider } from "./components/theme/theme-provider.tsx";
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ThemeProvider>
-      <div style={{ height: 800 }}>
+      <div className="h-screen w-screen overflow-hidden">
         <App />
       </div>
     </ThemeProvider>

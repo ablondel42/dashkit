@@ -1,0 +1,613 @@
+"""Atomic JSON file persistence and per-project locking for Dashkit projects."""
+
+import asyncio
+import os
+import re
+import tempfile
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from dashkit.models import (
+    CreateEdgeRequest,
+    CreateNodeRequest,
+    GraphEdge,
+    GraphNode,
+    Project,
+    ProjectSummary,
+    UpdateNodeRequest,
+    UpdateProjectRequest,
+    utc_now_iso,
+)
+
+ROOT_NODE_ID = "system"
+DEFAULT_PROJECT_NAME = "Untitled System"
+_PROJECT_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
+
+
+class ProjectNotFoundError(KeyError):
+    """Raised when a requested project does not exist on disk."""
+
+
+class EntityNotFoundError(KeyError):
+    """Raised when a requested node, edge, or staged change does not exist."""
+
+
+def default_data_dir() -> Path:
+    """Return the default backend data directory for persisted projects."""
+    return Path(__file__).resolve().parents[2] / "data"
+
+
+def make_node_id(name: str, existing_ids: Iterable[str]) -> str:
+    """Generate a readable, collision-free node identifier from a display name."""
+    taken = set(existing_ids)
+    slug = _SLUG_RE.sub("-", name.lower()).strip("-")[:32] or "node"
+    if slug != ROOT_NODE_ID and slug not in taken:
+        return slug
+    index = 2
+    while f"{slug}-{index}" in taken:
+        index += 1
+    return f"{slug}-{index}"
+
+
+def make_edge_id(source: str, target: str, kind: str, existing_ids: Iterable[str]) -> str:
+    """Generate a deterministic-style, collision-free edge identifier."""
+    taken = set(existing_ids)
+    prefix = "h" if kind == "hierarchy" else "r"
+    base = f"edge-{prefix}-{source}-{target}"
+    if base not in taken:
+        return base
+    index = 2
+    while f"{base}-{index}" in taken:
+        index += 1
+    return f"{base}-{index}"
+
+
+def has_edge_duplicate(edges: Iterable[GraphEdge], source: str, target: str, kind: str) -> bool:
+    """Return True if an edge with the same endpoints and kind already exists."""
+    return any(e.source == source and e.target == target and e.kind == kind for e in edges)
+
+
+def would_create_parent_cycle(
+    nodes_by_id: dict[str, GraphNode],
+    node_id: str,
+    new_parent_id: str,
+) -> bool:
+    """Check whether assigning new_parent_id to node_id would introduce a hierarchy cycle."""
+    cursor: str | None = new_parent_id
+    visited: set[str] = set()
+    while cursor is not None:
+        if cursor == node_id:
+            return True
+        if cursor in visited:
+            return False
+        visited.add(cursor)
+        parent_node = nodes_by_id.get(cursor)
+        cursor = parent_node.parent_id if parent_node is not None else None
+    return False
+
+
+def collect_subtree_node_ids(
+    nodes: Iterable[GraphNode],
+    edges: Iterable[GraphEdge],
+    root_id: str,
+) -> set[str]:
+    """Collect root_id and all descendant node IDs connected via parent_id or hierarchy edges."""
+    if root_id == ROOT_NODE_ID:
+        return set()
+    node_list = list(nodes)
+    hierarchy_edges = [e for e in edges if e.kind == "hierarchy"]
+    subtree: set[str] = {root_id}
+    changed = True
+    while changed:
+        changed = False
+        for node in node_list:
+            if (
+                node.id != ROOT_NODE_ID
+                and node.parent_id in subtree
+                and node.id not in subtree
+            ):
+                subtree.add(node.id)
+                changed = True
+        for edge in hierarchy_edges:
+            if (
+                edge.target != ROOT_NODE_ID
+                and edge.source in subtree
+                and edge.target not in subtree
+            ):
+                subtree.add(edge.target)
+                changed = True
+    return subtree
+
+
+def _read_staged_parent_id(payload: dict[str, Any]) -> str | None:
+    """Read optional camelCase or snake_case parentId from a staged change payload."""
+    raw = payload.get("parentId") if "parentId" in payload else payload.get("parent_id")
+    return raw if isinstance(raw, str) and raw else None
+
+
+def _prune_staged_changes_for_deleted_node(
+    project: Project,
+    deleted_node_ids: set[str],
+    deleted_edge_ids: set[str],
+) -> None:
+    """Prune staged diffs transitively referencing deleted nodes or their deleted edges."""
+    if not project.staged_changes or not deleted_node_ids:
+        return
+
+    removed_node_ids: set[str] = set(deleted_node_ids)
+    changed = True
+    while changed:
+        changed = False
+        for change in project.staged_changes:
+            if change.op != "create_node":
+                continue
+            parent_id = _read_staged_parent_id(change.payload)
+            raw_created_id = change.payload.get("id")
+            created_id = (
+                raw_created_id
+                if isinstance(raw_created_id, str) and raw_created_id
+                else change.target_id
+            )
+            if (
+                change.target_id in removed_node_ids
+                or created_id in removed_node_ids
+                or (parent_id is not None and parent_id in removed_node_ids)
+            ):
+                if change.target_id and change.target_id not in removed_node_ids:
+                    removed_node_ids.add(change.target_id)
+                    changed = True
+                if created_id and created_id not in removed_node_ids:
+                    removed_node_ids.add(created_id)
+                    changed = True
+
+    removed_edge_ids: set[str] = set(deleted_edge_ids)
+    for change in project.staged_changes:
+        if change.op != "create_edge":
+            continue
+        source = change.payload.get("source")
+        target = change.payload.get("target")
+        if source in removed_node_ids or target in removed_node_ids:
+            removed_edge_ids.add(change.target_id)
+            raw_edge_id = change.payload.get("id")
+            if isinstance(raw_edge_id, str) and raw_edge_id:
+                removed_edge_ids.add(raw_edge_id)
+
+    kept = []
+    for change in project.staged_changes:
+        if change.op == "create_node":
+            parent_id = _read_staged_parent_id(change.payload)
+            raw_created_id = change.payload.get("id")
+            if (
+                change.target_id in removed_node_ids
+                or (isinstance(raw_created_id, str) and raw_created_id in removed_node_ids)
+                or (parent_id is not None and parent_id in removed_node_ids)
+            ):
+                continue
+        elif change.op == "update_node":
+            parent_id = _read_staged_parent_id(change.payload)
+            if change.target_id in removed_node_ids or (
+                parent_id is not None and parent_id in removed_node_ids
+            ):
+                continue
+        elif change.op == "delete_node":
+            if change.target_id in removed_node_ids:
+                continue
+        elif change.op == "create_edge":
+            source = change.payload.get("source")
+            target = change.payload.get("target")
+            if (
+                change.target_id in removed_edge_ids
+                or source in removed_node_ids
+                or target in removed_node_ids
+            ):
+                continue
+        elif change.op == "delete_edge":
+            before = change.before if isinstance(change.before, dict) else None
+            before_source = before.get("source") if before is not None else None
+            before_target = before.get("target") if before is not None else None
+            if (
+                change.target_id in removed_edge_ids
+                or before_source in removed_node_ids
+                or before_target in removed_node_ids
+            ):
+                continue
+        kept.append(change)
+
+    project.staged_changes = kept
+
+
+class ProjectStore:
+    """Thread/async-safe atomic JSON repository for Dashkit projects."""
+
+    def __init__(self, data_dir: Path | str | None = None) -> None:
+        """Initialize the store rooted at data_dir/projects."""
+        base_dir = Path(data_dir) if data_dir is not None else default_data_dir()
+        self.data_dir = base_dir
+        self.projects_dir = base_dir / "projects"
+        self.projects_dir.mkdir(parents=True, exist_ok=True)
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    def get_lock(self, project_id: str) -> asyncio.Lock:
+        """Return the per-project asyncio lock, creating it on first access."""
+        self._validate_project_id(project_id)
+        lock = self._locks.get(project_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[project_id] = lock
+        return lock
+
+    def _validate_project_id(self, project_id: str) -> None:
+        """Ensure project_id is safe for filesystem paths."""
+        if not project_id or not _PROJECT_ID_RE.match(project_id):
+            raise ValueError(f"Invalid project ID: {project_id!r}")
+
+    def _project_path(self, project_id: str) -> Path:
+        """Resolve the JSON file path for a validated project_id."""
+        self._validate_project_id(project_id)
+        return self.projects_dir / f"{project_id}.json"
+
+    def _write_atomic(self, project: Project) -> None:
+        """Atomically write project JSON to disk via temp file + fsync + replace."""
+        target = self._project_path(project.id)
+        self.projects_dir.mkdir(parents=True, exist_ok=True)
+        payload = project.model_dump_json(indent=2, by_alias=True)
+        fd, tmp_name = tempfile.mkstemp(
+            dir=self.projects_dir,
+            prefix=f".{project.id}.",
+            suffix=".tmp",
+            text=True,
+        )
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_path, target)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
+
+    def _read_unlocked(self, project_id: str) -> Project:
+        """Read and validate a project JSON file without acquiring a lock."""
+        path = self._project_path(project_id)
+        if not path.is_file():
+            raise ProjectNotFoundError(f"Project '{project_id}' not found")
+        return Project.model_validate_json(path.read_text(encoding="utf-8"))
+
+    async def list_projects(self) -> list[ProjectSummary]:
+        """List summaries of all persisted projects sorted by most recently updated."""
+        summaries: list[ProjectSummary] = []
+        for path in self.projects_dir.glob("*.json"):
+            project = Project.model_validate_json(path.read_text(encoding="utf-8"))
+            summaries.append(project.to_summary())
+        summaries.sort(key=lambda item: item.updated_at, reverse=True)
+        return summaries
+
+    async def create_project(
+        self,
+        name: str | None = None,
+        repo_path: str | None = None,
+    ) -> Project:
+        """Create and persist a new project initialized with its root system node."""
+        resolved_name = (name or "").strip() or DEFAULT_PROJECT_NAME
+        project_id = f"proj-{uuid4().hex[:12]}"
+        now = utc_now_iso()
+        root_node = GraphNode(
+            id=ROOT_NODE_ID,
+            kind="system",
+            name=resolved_name,
+            parent_id=None,
+            created_by="user",
+        )
+        project = Project(
+            id=project_id,
+            name=resolved_name,
+            repo_path=repo_path,
+            nodes=[root_node],
+            edges=[],
+            staged_changes=[],
+            prompt_history=[],
+            created_at=now,
+            updated_at=now,
+        )
+        async with self.get_lock(project_id):
+            self._write_atomic(project)
+        return project
+
+    async def get_project(self, project_id: str) -> Project:
+        """Load a persisted project by ID under its per-project lock."""
+        async with self.get_lock(project_id):
+            return self._read_unlocked(project_id)
+
+    async def save_project(self, project: Project) -> Project:
+        """Persist a full project snapshot atomically under its per-project lock."""
+        async with self.get_lock(project.id):
+            return self.save_unlocked(project)
+
+    def save_unlocked(self, project: Project) -> Project:
+        """Bump updated_at and write a project atomically while caller holds its lock."""
+        project.updated_at = utc_now_iso()
+        self._write_atomic(project)
+        return project
+
+    def load_unlocked(self, project_id: str) -> Project:
+        """Read a project while the caller already holds its per-project lock."""
+        return self._read_unlocked(project_id)
+
+    async def update_project(self, project_id: str, req: UpdateProjectRequest) -> Project:
+        """Patch project metadata and keep root system node name synchronized."""
+        async with self.get_lock(project_id):
+            project = self._read_unlocked(project_id)
+            if "name" in req.model_fields_set and req.name is not None:
+                cleaned = req.name.strip()
+                if not cleaned:
+                    raise ValueError("Project name cannot be empty")
+                project.name = cleaned
+                for node in project.nodes:
+                    if node.id == ROOT_NODE_ID:
+                        node.name = cleaned
+                        break
+            if "repo_path" in req.model_fields_set:
+                project.repo_path = req.repo_path
+            return self.save_unlocked(project)
+
+    async def delete_project(self, project_id: str) -> None:
+        """Delete a persisted project file from disk."""
+        async with self.get_lock(project_id):
+            path = self._project_path(project_id)
+            if not path.is_file():
+                raise ProjectNotFoundError(f"Project '{project_id}' not found")
+            path.unlink()
+        self._locks.pop(project_id, None)
+
+    async def create_node(self, project_id: str, req: CreateNodeRequest) -> Project:
+        """Create a node in the committed graph and auto-link its hierarchy edge."""
+        async with self.get_lock(project_id):
+            project = self._read_unlocked(project_id)
+            nodes_by_id = {n.id: n for n in project.nodes}
+
+            cleaned_name = req.name.strip()
+            if not cleaned_name:
+                raise ValueError("Node name cannot be empty")
+
+            node_id = req.id.strip() if req.id is not None else make_node_id(
+                cleaned_name, nodes_by_id.keys()
+            )
+            if not node_id:
+                raise ValueError("Node ID cannot be empty")
+            if node_id in nodes_by_id:
+                raise ValueError(f"Node '{node_id}' already exists")
+            if node_id == ROOT_NODE_ID:
+                raise ValueError("Cannot create a duplicate root 'system' node")
+
+            if req.parent_id is not None:
+                if req.parent_id not in nodes_by_id:
+                    raise ValueError(f"Parent node '{req.parent_id}' does not exist")
+                if req.parent_id == node_id:
+                    raise ValueError("A node cannot be its own parent")
+
+            new_node = GraphNode(
+                id=node_id,
+                kind=req.kind,
+                container_type=req.container_type,
+                name=cleaned_name,
+                description=req.description,
+                tags=list(req.tags),
+                prompt=req.prompt,
+                parent_id=req.parent_id,
+                isolated_session=req.isolated_session,
+                collapsed=req.collapsed,
+                created_by=req.created_by,
+            )
+            project.nodes.append(new_node)
+
+            if req.parent_id is not None and not has_edge_duplicate(
+                project.edges, req.parent_id, node_id, "hierarchy"
+            ):
+                edge_id = make_edge_id(
+                    req.parent_id,
+                    node_id,
+                    "hierarchy",
+                    (e.id for e in project.edges),
+                )
+                project.edges.append(
+                    GraphEdge(
+                        id=edge_id,
+                        source=req.parent_id,
+                        target=node_id,
+                        kind="hierarchy",
+                    )
+                )
+
+            return self.save_unlocked(project)
+
+    async def update_node(
+        self,
+        project_id: str,
+        node_id: str,
+        req: UpdateNodeRequest,
+    ) -> Project:
+        """Patch an existing node, keeping system name and hierarchy edges consistent."""
+        async with self.get_lock(project_id):
+            project = self._read_unlocked(project_id)
+            nodes_by_id = {n.id: n for n in project.nodes}
+            node = nodes_by_id.get(node_id)
+            if node is None:
+                raise EntityNotFoundError(f"Node '{node_id}' not found")
+
+            fields = req.model_fields_set
+            if "kind" in fields and req.kind is not None:
+                if node_id == ROOT_NODE_ID and req.kind != "system":
+                    raise ValueError("Root 'system' node must retain kind 'system'")
+                node.kind = req.kind
+
+            if "container_type" in fields:
+                if node_id == ROOT_NODE_ID and req.container_type is not None:
+                    raise ValueError("Root 'system' node cannot have a containerType")
+                node.container_type = req.container_type
+
+            if "name" in fields and req.name is not None:
+                cleaned = req.name.strip()
+                if not cleaned:
+                    raise ValueError("Node name cannot be empty")
+                node.name = cleaned
+                if node_id == ROOT_NODE_ID:
+                    project.name = cleaned
+
+            if "description" in fields and req.description is not None:
+                node.description = req.description
+            if "tags" in fields and req.tags is not None:
+                node.tags = list(req.tags)
+            if "prompt" in fields and req.prompt is not None:
+                node.prompt = req.prompt
+            if "isolated_session" in fields and req.isolated_session is not None:
+                node.isolated_session = req.isolated_session
+            if "collapsed" in fields and req.collapsed is not None:
+                node.collapsed = req.collapsed
+
+            if "parent_id" in fields:
+                new_parent = req.parent_id
+                if node_id == ROOT_NODE_ID and new_parent is not None:
+                    raise ValueError("Root 'system' node cannot have a parent")
+                if new_parent is not None:
+                    if new_parent not in nodes_by_id:
+                        raise ValueError(f"Parent node '{new_parent}' does not exist")
+                    if would_create_parent_cycle(nodes_by_id, node_id, new_parent):
+                        raise ValueError("Reparenting would introduce a hierarchy cycle")
+                node.parent_id = new_parent
+                project.edges = [
+                    e
+                    for e in project.edges
+                    if not (e.kind == "hierarchy" and e.target == node_id)
+                ]
+                if new_parent is not None and not has_edge_duplicate(
+                    project.edges, new_parent, node_id, "hierarchy"
+                ):
+                    edge_id = make_edge_id(
+                        new_parent,
+                        node_id,
+                        "hierarchy",
+                        (e.id for e in project.edges),
+                    )
+                    project.edges.append(
+                        GraphEdge(
+                            id=edge_id,
+                            source=new_parent,
+                            target=node_id,
+                            kind="hierarchy",
+                        )
+                    )
+
+            return self.save_unlocked(project)
+
+    async def delete_node(self, project_id: str, node_id: str) -> Project:
+        """Delete a non-root node and its entire subtree without reparenting children."""
+        if node_id == ROOT_NODE_ID:
+            raise ValueError("Cannot delete the root 'system' node")
+
+        async with self.get_lock(project_id):
+            project = self._read_unlocked(project_id)
+            target_node = next((n for n in project.nodes if n.id == node_id), None)
+            if target_node is None:
+                raise EntityNotFoundError(f"Node '{node_id}' not found")
+
+            subtree_ids = collect_subtree_node_ids(project.nodes, project.edges, node_id)
+            deleted_edge_ids = {
+                e.id
+                for e in project.edges
+                if e.source in subtree_ids or e.target in subtree_ids
+            }
+            project.nodes = [n for n in project.nodes if n.id not in subtree_ids]
+            project.edges = [
+                e
+                for e in project.edges
+                if e.source not in subtree_ids and e.target not in subtree_ids
+            ]
+
+            _prune_staged_changes_for_deleted_node(project, subtree_ids, deleted_edge_ids)
+            return self.save_unlocked(project)
+
+    async def create_edge(self, project_id: str, req: CreateEdgeRequest) -> Project:
+        """Create a validated, deduplicated edge in the committed graph."""
+        async with self.get_lock(project_id):
+            project = self._read_unlocked(project_id)
+            nodes_by_id = {n.id: n for n in project.nodes}
+            if req.source not in nodes_by_id:
+                raise ValueError(f"Source node '{req.source}' does not exist")
+            if req.target not in nodes_by_id:
+                raise ValueError(f"Target node '{req.target}' does not exist")
+            if req.source == req.target:
+                raise ValueError("Self-loop edges are not allowed")
+            if req.kind == "hierarchy" and req.target == ROOT_NODE_ID:
+                raise ValueError("Root 'system' node cannot have a hierarchy parent edge")
+
+            if has_edge_duplicate(project.edges, req.source, req.target, req.kind):
+                return project
+
+            existing_edge_ids = {e.id for e in project.edges}
+            edge_id = (
+                req.id.strip()
+                if req.id is not None
+                else make_edge_id(req.source, req.target, req.kind, existing_edge_ids)
+            )
+            if not edge_id:
+                raise ValueError("Edge ID cannot be empty")
+            if edge_id in existing_edge_ids:
+                raise ValueError(f"Edge '{edge_id}' already exists")
+
+            if req.kind == "hierarchy":
+                target_node = nodes_by_id[req.target]
+                if would_create_parent_cycle(nodes_by_id, req.target, req.source):
+                    raise ValueError("Hierarchy edge would introduce a cycle")
+                target_node.parent_id = req.source
+                project.edges = [
+                    e
+                    for e in project.edges
+                    if not (e.kind == "hierarchy" and e.target == req.target)
+                ]
+
+            project.edges.append(
+                GraphEdge(
+                    id=edge_id,
+                    source=req.source,
+                    target=req.target,
+                    label=req.label,
+                    kind=req.kind,
+                )
+            )
+            return self.save_unlocked(project)
+
+    async def delete_edge(self, project_id: str, edge_id: str) -> Project:
+        """Remove an edge by ID, clearing target parent_id when removing a hierarchy edge."""
+        async with self.get_lock(project_id):
+            project = self._read_unlocked(project_id)
+            edge = next((e for e in project.edges if e.id == edge_id), None)
+            if edge is None:
+                raise EntityNotFoundError(f"Edge '{edge_id}' not found")
+            project.edges = [e for e in project.edges if e.id != edge_id]
+            if edge.kind == "hierarchy":
+                for node in project.nodes:
+                    if node.id == edge.target and node.parent_id == edge.source:
+                        node.parent_id = None
+                        break
+            return self.save_unlocked(project)
+
+    async def flip_edge(self, project_id: str, edge_id: str) -> Project:
+        """Swap source and target on a unidirectional relation edge atomically."""
+        async with self.get_lock(project_id):
+            project = self._read_unlocked(project_id)
+            edge = next((e for e in project.edges if e.id == edge_id), None)
+            if edge is None:
+                raise EntityNotFoundError(f"Edge '{edge_id}' not found")
+            if edge.kind == "hierarchy":
+                raise ValueError("Hierarchy edges cannot be flipped")
+            if has_edge_duplicate(project.edges, edge.target, edge.source, edge.kind):
+                raise ValueError(
+                    "A reverse relation edge already exists between these nodes"
+                )
+            edge.source, edge.target = edge.target, edge.source
+            return self.save_unlocked(project)

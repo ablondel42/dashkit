@@ -1,106 +1,58 @@
-import { useState, useCallback } from "react";
-import {
-  ReactFlow,
-  addEdge,
-  applyNodeChanges,
-  applyEdgeChanges,
-  type Node,
-  type Edge,
-  type FitViewOptions,
-  type OnConnect,
-  type OnNodesChange,
-  type OnEdgesChange,
-  type OnNodeDrag,
-  type DefaultEdgeOptions,
-  type EdgeTypes,
-  Controls,
-  Background,
-  BackgroundVariant,
-  useNodesState,
-  useEdgesState,
-  MarkerType,
-} from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
-import { SystemNode } from "./components/nodes/system-node";
-import { ModeToggle } from "./components/theme/mode-toggle";
-import FloatingEdge from "./components/edges/floating-edge";
-import FloatingConnectionLine from "./components/connections/floating-connection-line";
-import { initialElements } from "./lib/rootLayer";
+/** Root Dashkit cockpit shell mounting header, canvas, and collapsible side panel. */
 
-const { nodes: initialNodes, edges: initialEdges } = initialElements();
+import { useEffect } from "react";
+import { AlertCircle, X } from "lucide-react";
+import { CockpitCanvas } from "@/components/cockpit/cockpit-canvas";
+import { ProjectHeader } from "@/components/cockpit/project-header";
+import { SidePanel } from "@/components/cockpit/side-panel";
+import { Button } from "@/components/ui/button";
+import { useCockpitStore } from "@/store/useCockpitStore";
 
-const edgeTypes: EdgeTypes = {
-  floating: FloatingEdge,
-};
+export default function App() {
+  const error = useCockpitStore((state) => state.error);
+  const loadProjects = useCockpitStore((state) => state.loadProjects);
+  const disconnect = useCockpitStore((state) => state.disconnect);
+  const clearError = useCockpitStore((state) => state.clearError);
 
-// const initialNodes: Node[] = [
-//   {
-//     id: "1",
-//     data: { label: "Node 1" },
-//     position: { x: 0, y: 0 },
-//     type: "base",
-//   },
-//   {
-//     id: "2",
-//     data: { label: "Node 2" },
-//     position: { x: 0, y: 300 },
-//     type: "base",
-//   },
-// ];
-
-// const initialEdges: Edge[] = [{ id: "1-2", source: "1", target: "2" }];
-
-const fitViewOptions: FitViewOptions = {
-  padding: 2,
-};
-
-const defaultEdgeOptions: DefaultEdgeOptions = {
-  animated: true,
-};
-
-const onNodeDrag: OnNodeDrag = (_, node) => {
-  console.log("drag event", node.data);
-};
-
-const App = () => {
-  const [nodes, , onNodesChange] = useNodesState(initialNodes);
-  const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
-  const onConnect = useCallback(
-    (params: any) =>
-      setEdges((eds) =>
-        addEdge(
-          {
-            ...params,
-            type: "floating",
-            markerEnd: { type: MarkerType.ArrowClosed },
-          },
-          eds,
-        ),
-      ),
-    [setEdges],
-  );
+  useEffect(() => {
+    void loadProjects();
+    return () => {
+      disconnect();
+    };
+  }, [loadProjects, disconnect]);
 
   return (
-    <div
-      className="floating-edges"
-      style={{ height: 822 }}
-    >
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
-        onConnect={onConnect}
-        fitView
-        edgeTypes={edgeTypes}
-        connectionLineComponent={FloatingConnectionLine}
-        colorMode="system"
-      >
-        <Background />
-        <Controls />
-      </ReactFlow>
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
+      <ProjectHeader />
+
+      {error && (
+        <div
+          role="alert"
+          className="flex shrink-0 items-center justify-between gap-3 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate font-medium">{error}</span>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            onClick={clearError}
+            aria-label="Dismiss error"
+            className="shrink-0 text-destructive hover:bg-destructive/15 hover:text-destructive"
+          >
+            <X className="size-3.5" />
+          </Button>
+        </div>
+      )}
+
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <main className="relative h-full min-w-0 flex-1">
+          <CockpitCanvas />
+        </main>
+        <SidePanel />
+      </div>
     </div>
   );
-};
-
-export default App;
+}

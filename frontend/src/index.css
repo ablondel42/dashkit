@@ -81,6 +81,7 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
+  --selection-accent: oklch(0.623 0.214 259.815);
 }
 
 .dark {
@@ -115,6 +116,7 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
+  --selection-accent: oklch(0.707 0.165 254.624);
 }
 
 @layer base {
@@ -126,5 +128,133 @@
   }
   html {
     @apply font-sans;
+  }
+}
+
+@keyframes dashkit-edge-flow {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes dashkit-edge-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+@keyframes dashkit-edge-draw {
+  0% {
+    stroke-dasharray: 1.02;
+    stroke-dashoffset: 1.02;
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dasharray: 1.02;
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes dashkit-edge-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dashkit-node-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(
+        var(--dashkit-enter-x, 0px),
+        var(--dashkit-enter-y, 8px),
+        0
+      )
+      scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.dashkit-edge-flow-animated {
+  animation: dashkit-edge-flow 1.8s linear infinite;
+}
+
+.dashkit-edge-flow-focused {
+  animation: dashkit-edge-flow 0.95s linear infinite;
+}
+
+.dashkit-edge-bidirectional-animated {
+  animation: dashkit-edge-pulse 2.4s ease-in-out infinite;
+}
+
+.dashkit-edge-bidirectional-focused {
+  animation: dashkit-edge-pulse 1.4s ease-in-out infinite;
+}
+
+.dashkit-edge-draw {
+  animation: dashkit-edge-draw 190ms ease-out backwards;
+}
+
+.dashkit-edge-fade-in {
+  animation: dashkit-edge-fade-in 190ms ease-out backwards;
+}
+
+.dashkit-node-enter {
+  animation: dashkit-node-enter 160ms ease-out backwards;
+}
+
+.react-flow .react-flow__node-systemBoundary {
+  pointer-events: none !important;
+  cursor: default !important;
+}
+
+.react-flow .react-flow__node-miniSatellite {
+  cursor: default !important;
+}
+
+.react-flow .react-flow__edges,
+.react-flow .react-flow__edge,
+.react-flow .react-flow__edge-path,
+.react-flow .react-flow__edge-interaction {
+  pointer-events: none !important;
+  cursor: default !important;
+}
+
+.react-flow .react-flow__handle {
+  pointer-events: none !important;
+  opacity: 0 !important;
+  width: 0 !important;
+  height: 0 !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dashkit-edge-flow-animated,
+  .dashkit-edge-flow-focused,
+  .dashkit-edge-bidirectional-animated,
+  .dashkit-edge-bidirectional-focused,
+  .dashkit-edge-draw,
+  .dashkit-edge-fade-in,
+  .dashkit-node-enter {
+    animation: none;
   }
 }
