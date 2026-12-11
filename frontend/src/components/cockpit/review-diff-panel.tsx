@@ -295,7 +295,7 @@ export function ReviewDiffPanel() {
         {storeError && (
           <div className="flex items-start gap-1.5 rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-2 text-[11px] text-destructive">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-            <span className="break-words">{storeError}</span>
+            <span className="wrap-break-word">{storeError}</span>
           </div>
         )}
       </div>

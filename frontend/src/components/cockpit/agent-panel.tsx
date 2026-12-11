@@ -257,7 +257,7 @@ function AgentPanelBody({
         {storeError && (
           <div className="flex items-start gap-1.5 rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
             <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-            <span className="break-words">{storeError}</span>
+            <span className="wrap-break-word">{storeError}</span>
           </div>
         )}
 
@@ -362,7 +362,7 @@ export function AgentPanel() {
       aria-label="Agent prompt and activity panel"
       className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-card text-card-foreground"
     >
-      <div className="flex min-h-[49px] shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2">
+      <div className="flex min-h-12.25 shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <Sparkles className="size-4 shrink-0 text-muted-foreground" />
           <span className="text-sm font-semibold text-foreground">Agent</span>

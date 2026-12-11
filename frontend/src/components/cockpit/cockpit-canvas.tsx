@@ -201,7 +201,7 @@ function CockpitCanvasInner() {
     <div className="relative h-full w-full bg-background">
       <div
         data-slot="canvas-top-bar"
-        className="pointer-events-none absolute inset-x-[15px] top-[15px] z-20 flex items-center justify-between gap-3"
+        className="pointer-events-none absolute inset-x-3.75 top-3.75 z-20 flex items-center justify-between gap-3"
       >
         <div className="pointer-events-auto shrink-0">
           <ProjectSelector />

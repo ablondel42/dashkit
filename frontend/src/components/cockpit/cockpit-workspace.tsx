@@ -17,6 +17,11 @@ import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
 import type { CockpitTab } from "@/types/cockpit";
 
+const RIGHT_PANEL_MIN_WIDTH_PX = 400;
+const ACTIVITY_BAR_WIDTH_PX = 48; // Matches ActivityBar `w-12` (3rem)
+const LEFT_PANEL_MIN_WIDTH_PX =
+  RIGHT_PANEL_MIN_WIDTH_PX - ACTIVITY_BAR_WIDTH_PX;
+
 /** Main 4-panel resizable workspace: Left (Inspector/Diff), Center (Flow + Bottom), Right (Agent). */
 export function CockpitWorkspace() {
   const expandNodePanelsRequestId = useCockpitStore(
@@ -34,7 +39,7 @@ export function CockpitWorkspace() {
   const setActiveTab = useCockpitStore((state) => state.setActiveTab);
 
   const horizontalLayout = useDefaultLayout({
-    id: "dashkit-workspace-horizontal",
+    id: "dashkit-workspace-horizontal-v2",
     panelIds: ["left", "center", "right"],
   });
   const verticalLayout = useDefaultLayout({
@@ -162,7 +167,7 @@ export function CockpitWorkspace() {
       />
 
       <ResizablePanelGroup
-        id="dashkit-workspace-horizontal"
+        id="dashkit-workspace-horizontal-v2"
         orientation="horizontal"
         defaultLayout={horizontalLayout.defaultLayout}
         onLayoutChanged={horizontalLayout.onLayoutChanged}
@@ -172,8 +177,8 @@ export function CockpitWorkspace() {
       <ResizablePanel
         id="left"
         panelRef={leftPanelRef}
-        defaultSize="400px"
-        minSize="400px"
+        defaultSize={`${LEFT_PANEL_MIN_WIDTH_PX}px`}
+        minSize={`${LEFT_PANEL_MIN_WIDTH_PX}px`}
         collapsible
         collapsedSize={0}
         groupResizeBehavior="preserve-pixel-size"
@@ -193,7 +198,7 @@ export function CockpitWorkspace() {
       </ResizablePanel>
 
       <ResizableHandle
-        className={cn(leftCollapsed ? "w-0 bg-transparent" : "w-[4px]")}
+        className={cn(leftCollapsed ? "w-0 bg-transparent" : "w-1")}
       />
 
       {/* Center Column: Panel 2 (Flow) + Panel 3 (Empty Bottom) */}
@@ -228,7 +233,7 @@ export function CockpitWorkspace() {
             className={cn(
               bottomCollapsed
                 ? "bg-transparent aria-[orientation=horizontal]:h-0"
-                : "aria-[orientation=horizontal]:h-[4px]",
+                : "aria-[orientation=horizontal]:h-1",
             )}
           />
 
@@ -259,15 +264,15 @@ export function CockpitWorkspace() {
       </ResizablePanel>
 
       <ResizableHandle
-        className={cn(rightCollapsed ? "w-0 bg-transparent" : "w-[4px]")}
+        className={cn(rightCollapsed ? "w-0 bg-transparent" : "w-1")}
       />
 
       {/* Panel 4 (Right): Agent / Prompt Section */}
       <ResizablePanel
         id="right"
         panelRef={rightPanelRef}
-        defaultSize="400px"
-        minSize="400px"
+        defaultSize={`${RIGHT_PANEL_MIN_WIDTH_PX}px`}
+        minSize={`${RIGHT_PANEL_MIN_WIDTH_PX}px`}
         collapsible
         collapsedSize={0}
         groupResizeBehavior="preserve-pixel-size"

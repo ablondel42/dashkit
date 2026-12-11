@@ -104,7 +104,7 @@ export function ProjectSelector() {
             <Button
               variant="outline"
               size="sm"
-              className="max-w-[240px] justify-between gap-2 bg-card/90 font-normal shadow-sm backdrop-blur hover:bg-accent/90"
+              className="max-w-60 justify-between gap-2 bg-card/90 font-normal shadow-sm backdrop-blur hover:bg-accent/90"
             >
               <span className="truncate font-medium text-foreground">
                 {projectMenuLabel}

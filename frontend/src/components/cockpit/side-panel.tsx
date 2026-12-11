@@ -14,7 +14,7 @@ export function SidePanel() {
       aria-label="Cockpit inspector and review panel"
       className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-card text-card-foreground"
     >
-      <div className="flex min-h-[49px] shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2">
+      <div className="flex min-h-12.25 shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2">
         <h2 className="text-sm font-semibold text-foreground">
           {activeTab === "inspector" ? "Nodes" : "Diff"}
         </h2>

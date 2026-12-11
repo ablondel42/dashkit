@@ -126,7 +126,7 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
         isConnectableStart={false}
         isConnectableEnd={false}
         aria-hidden="true"
-        className="!pointer-events-none !size-0 !min-h-0 !min-w-0 !border-0 !bg-transparent !opacity-0"
+        className="pointer-events-none! size-0! min-h-0! min-w-0! border-0! bg-transparent! opacity-0!"
       />
       <div
         key={entranceKey}
@@ -136,7 +136,7 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
         <BaseNode
           className={cn(
             "flex select-none flex-col rounded-lg border border-border bg-card text-card-foreground shadow-xs ring-0 transition-all hover:ring-0",
-            isRootCard ? "h-[204px] w-[352px]" : "h-[136px] w-[280px]",
+            isRootCard ? "h-51 w-88" : "h-34 w-70",
             isRootCard &&
               !selected &&
               !isFocusTarget &&
@@ -339,7 +339,7 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
         isConnectableStart={false}
         isConnectableEnd={false}
         aria-hidden="true"
-        className="!pointer-events-none !size-0 !min-h-0 !min-w-0 !border-0 !bg-transparent !opacity-0"
+        className="pointer-events-none! size-0! min-h-0! min-w-0! border-0! bg-transparent! opacity-0!"
       />
     </>
   );
