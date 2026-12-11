@@ -9,10 +9,10 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { HoverScrollArea } from "@/components/cockpit/hover-scroll-area";
 import { StagedChangeCard } from "@/components/cockpit/review/staged-change-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { readTrimmedString } from "@/lib/payload";
 import { computeDependencyWarnings } from "@/lib/review-diff";
@@ -328,7 +328,7 @@ export function ReviewDiffPanel() {
           )}
         </div>
       ) : (
-        <ScrollArea className="min-h-0 flex-1 overflow-hidden">
+        <HoverScrollArea className="min-h-0 flex-1 overflow-hidden">
           <div className="space-y-2.5 p-4">
             {dependencyWarnings.size > 0 && (
               <>
@@ -357,7 +357,7 @@ export function ReviewDiffPanel() {
               />
             ))}
           </div>
-        </ScrollArea>
+        </HoverScrollArea>
       )}
     </div>
   );

@@ -5,7 +5,7 @@ import type { ContainerType } from "@/types/cockpit";
 /** Verify whether an unknown value is a valid ContainerType string. */
 export function isContainerType(value: unknown): value is ContainerType {
   return (
-    value === "webapp" ||
+    value === "frontend" ||
     value === "service" ||
     value === "database" ||
     value === "queue" ||

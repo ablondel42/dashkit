@@ -33,7 +33,10 @@ import {
 } from "@/lib/canvas/graph-builders";
 import { computeElkLayout } from "@/lib/layout/elk";
 import { computeArchitectureViewportBounds } from "@/lib/layout/geometry";
-import { buildPreviewGraph } from "@/lib/layout/preview";
+import {
+  buildPreviewGraph,
+  stabilizePreviewNodeOrder,
+} from "@/lib/layout/preview";
 import type {
   ArchEntranceCommit,
   ArchEntranceTracker,
@@ -116,6 +119,7 @@ export function useCanvasLayout({
   const lastArchBoundsKeyRef = useRef<string | null>(null);
   const archEntranceTrackerRef = useRef<ArchEntranceTracker | null>(null);
   const pendingArchEntranceCommitRef = useRef<ArchEntranceCommit | null>(null);
+  const nodeOrderRef = useRef<Map<string, number>>(new Map());
 
   const fitArchitectureViewport = useCallback(
     (
@@ -150,6 +154,7 @@ export function useCanvasLayout({
 
   useEffect(() => {
     measuredDimsRef.current.clear();
+    nodeOrderRef.current.clear();
   }, [activeProjectId]);
 
   useEffect(() => {
@@ -171,6 +176,7 @@ export function useCanvasLayout({
       lastArchBoundsKeyRef.current = null;
       archEntranceTrackerRef.current = null;
       pendingArchEntranceCommitRef.current = null;
+      nodeOrderRef.current.clear();
       return;
     }
 
@@ -178,10 +184,9 @@ export function useCanvasLayout({
       isGeneratingRef.current || pendingFinalGenerationWaveRef.current;
     pendingFinalGenerationWaveRef.current = false;
 
-    const preview = buildPreviewGraph(
-      projectNodes,
-      projectEdges,
-      effectiveStaged,
+    const preview = stabilizePreviewNodeOrder(
+      buildPreviewGraph(projectNodes, projectEdges, effectiveStaged),
+      nodeOrderRef.current,
     );
 
     const runLayout = async (): Promise<CanvasLayoutRunResult> => {

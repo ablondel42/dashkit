@@ -362,6 +362,7 @@ class ProjectStore:
             name=resolved_name,
             parent_id=None,
             created_by="user",
+            created_at=now,
         )
         project = Project(
             id=project_id,
@@ -463,6 +464,7 @@ class ProjectStore:
                 isolated_session=req.isolated_session,
                 collapsed=req.collapsed,
                 created_by=req.created_by,
+                created_at=utc_now_iso(),
             )
             project.nodes.append(new_node)
 

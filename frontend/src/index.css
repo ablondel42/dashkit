@@ -172,6 +172,45 @@
   -webkit-text-fill-color: currentColor;
 }
 
+@property --dashkit-scroll-fade-b {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --dashkit-scroll-fade-end-alpha {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 1;
+}
+
+.dashkit-scroll-fade-b {
+  --dashkit-scroll-fade-b: 0px;
+  --dashkit-scroll-fade-end-alpha: 1;
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 calc(100% - var(--dashkit-scroll-fade-b)),
+    rgb(0 0 0 / var(--dashkit-scroll-fade-end-alpha)) 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 calc(100% - var(--dashkit-scroll-fade-b)),
+    rgb(0 0 0 / var(--dashkit-scroll-fade-end-alpha)) 100%
+  );
+  transition:
+    color 150ms ease,
+    box-shadow 150ms ease,
+    --dashkit-scroll-fade-b 200ms ease-out,
+    --dashkit-scroll-fade-end-alpha 200ms ease-out;
+}
+
+.dashkit-scroll-fade-b[data-overflow-y-end] {
+  --dashkit-scroll-fade-b: var(--dashkit-scroll-fade-size, 1.5rem);
+  --dashkit-scroll-fade-end-alpha: 0.35;
+}
+
 .react-flow .react-flow__node-miniSatellite {
   cursor: default !important;
 }

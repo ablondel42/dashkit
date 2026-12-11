@@ -14,6 +14,7 @@ from dashkit.models import (
     StagedChange,
     StagedStatus,
     UpdateNodeRequest,
+    utc_now_iso,
 )
 from dashkit.store import (
     ROOT_NODE_ID,
@@ -43,6 +44,8 @@ def _apply_node_create(
     raw["id"] = change.target_id
     raw.setdefault("kind", "component")
     raw.setdefault("createdBy", "agent")
+    if not raw.get("createdAt") and not raw.get("created_at"):
+        raw["createdAt"] = change.created_at
     try:
         node = GraphNode.model_validate(raw)
     except Exception:
@@ -289,6 +292,7 @@ def _stage_create_node(
         if parsed.parent_id == node_id:
             raise ValueError("A node cannot be its own parent")
 
+    now = utc_now_iso()
     node = GraphNode(
         id=node_id,
         kind=parsed.kind,
@@ -301,6 +305,7 @@ def _stage_create_node(
         isolated_session=parsed.isolated_session,
         collapsed=parsed.collapsed,
         created_by=parsed.created_by,
+        created_at=now,
     )
     node_change = StagedChange(
         id=_new_change_id(),
@@ -311,6 +316,7 @@ def _stage_create_node(
         payload=node.model_dump(mode="json", by_alias=True),
         before=None,
         source_node_id=req.source_node_id,
+        created_at=now,
     )
     created = [node_change]
 

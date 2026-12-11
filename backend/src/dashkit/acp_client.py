@@ -405,12 +405,19 @@ class DashkitACPClient(Client):
                 if update.size > 0
                 else 0.0
             )
+            prev = entry.context_usage
             usage = SessionContextUsage(
                 used=update.used,
                 size=update.size,
                 percent=percent,
                 cost_amount=update.cost.amount if update.cost is not None else None,
                 cost_currency=update.cost.currency if update.cost is not None else None,
+                input_tokens=prev.input_tokens if prev is not None else None,
+                output_tokens=prev.output_tokens if prev is not None else None,
+                thought_tokens=prev.thought_tokens if prev is not None else None,
+                cached_read_tokens=prev.cached_read_tokens if prev is not None else None,
+                cached_write_tokens=prev.cached_write_tokens if prev is not None else None,
+                total_tokens=prev.total_tokens if prev is not None else None,
             )
             entry.context_usage = usage
             await self.ws_hub.broadcast(

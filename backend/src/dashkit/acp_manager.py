@@ -24,7 +24,7 @@ from acp.schema import (
 )
 
 from dashkit.acp_client import DashkitACPClient
-from dashkit.models import GraphNode, Project, PromptEntry, ToolCallStatus
+from dashkit.models import GraphNode, Project, PromptEntry, SessionContextUsage, ToolCallStatus
 from dashkit.staging import compute_projected_graph
 from dashkit.store import ROOT_NODE_ID, EntityNotFoundError, ProjectNotFoundError, ProjectStore
 from dashkit.ws_hub import WebSocketHub
@@ -122,12 +122,12 @@ def build_prompt_envelope(
     if is_root:
         view_rules = (
             [
-                "- Focus on high-level deployable units and integrations: web apps/frontends, "
-                "backend services/APIs/workers, databases/stores, queues/brokers, and external "
-                "third-party or managed systems.",
+                "- Focus on high-level deployable units and integrations: frontend apps "
+                "(web, mobile, or desktop), backend services/APIs/workers, databases/stores, "
+                "queues/brokers, and external third-party or managed systems.",
                 '- Keep the top-level architecture lean (~4-8 containers directly under "system") '
                 "unless the user explicitly asks to decompose an internal component.",
-                "- Always set `container_type` (`webapp`, `service`, `database`, `queue`, "
+                "- Always set `container_type` (`frontend`, `service`, `database`, `queue`, "
                 "`external`) on staged container nodes (`external` for managed/third-party systems "
                 "that belong outside the system boundary).",
                 "- Keep relation edges sparse and high-signal (primary runtime flows only; avoid "
@@ -137,8 +137,8 @@ def build_prompt_envelope(
             if view == "architecture"
             else [
                 "- You may decompose into finer-grained sub-components where helpful while "
-                "setting `container_type` (`webapp`, `service`, `database`, `queue`, `external`) "
-                "on container nodes.",
+                "setting `container_type` (`frontend`, `service`, `database`, `queue`, "
+                "`external`) on container nodes.",
                 '- Keep relation edge labels concise and scannable (2-4 words, e.g. '
                 '"HTTP API", "streams events", "queries state").',
             ]
@@ -164,7 +164,7 @@ def build_prompt_envelope(
             '- Do NOT create extra top-level sibling nodes under "system" unless the user '
             "explicitly asks to restructure the top-level system.",
             f"- NEVER delete or replace the focused node {node.id!r} itself.",
-            "- Always set `container_type` (`webapp`, `service`, `database`, `queue`, "
+            "- Always set `container_type` (`frontend`, `service`, `database`, `queue`, "
             "`external`) on staged nodes when applicable.",
             '- Keep relation edge labels concise and scannable (2-4 words, e.g. '
             '"HTTP API", "streams events", "queries state").',
@@ -180,7 +180,7 @@ def build_prompt_envelope(
             "`stage_update_node`, `stage_delete_node`, `stage_connect_nodes`, "
             "`stage_disconnect_nodes`) to inspect and propose changes.",
             '- When calling `stage_create_node`, omit `kind` or pass `kind="component"` '
-            '(never `"container"` or `"system"`); use `container_type` (`webapp`, `service`, '
+            '(never `"container"` or `"system"`); use `container_type` (`frontend`, `service`, '
             "`database`, `queue`, `external`) to classify containers.",
             "- Direct every relation edge along primary data/event flow "
             "(producer/sender -> consumer/receiver, e.g. Gateway -> Dashboard for "
@@ -564,6 +564,50 @@ class SessionManager:
                         session_id=session.session_id,
                         prompt=[TextContentBlock(text=envelope, type="text")],
                     )
+                    if getattr(response, "usage", None) is not None:
+                        resp_usage = response.usage
+                        assert resp_usage is not None
+                        prev = entry.context_usage
+                        used = (
+                            prev.used
+                            if prev is not None and prev.used > 0
+                            else resp_usage.total_tokens
+                        )
+                        size = prev.size if prev is not None else 0
+                        percent = (
+                            prev.percent
+                            if prev is not None
+                            else (
+                                round(min(100.0, (used / size) * 100.0), 1)
+                                if size > 0
+                                else 0.0
+                            )
+                        )
+                        entry.context_usage = SessionContextUsage(
+                            used=used,
+                            size=size,
+                            percent=percent,
+                            cost_amount=prev.cost_amount if prev is not None else None,
+                            cost_currency=prev.cost_currency if prev is not None else None,
+                            input_tokens=resp_usage.input_tokens,
+                            output_tokens=resp_usage.output_tokens,
+                            thought_tokens=resp_usage.thought_tokens,
+                            cached_read_tokens=resp_usage.cached_read_tokens,
+                            cached_write_tokens=resp_usage.cached_write_tokens,
+                            total_tokens=resp_usage.total_tokens,
+                        )
+                        await self.ws_hub.broadcast(
+                            project_id,
+                            {
+                                "type": "agent.usage",
+                                "nodeId": entry.node_id,
+                                "entryId": entry.id,
+                                "usage": entry.context_usage.model_dump(
+                                    mode="json",
+                                    by_alias=True,
+                                ),
+                            },
+                        )
                     entry.status = (
                         "cancelled" if response.stop_reason == "cancelled" else "completed"
                     )

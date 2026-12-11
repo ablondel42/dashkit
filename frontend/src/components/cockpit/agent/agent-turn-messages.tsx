@@ -21,16 +21,22 @@ import {
   Maximize2,
   Undo2,
 } from "lucide-react";
+import { HoverScrollArea } from "@/components/cockpit/hover-scroll-area";
 import { ResponseInspectorDialog } from "@/components/cockpit/response-inspector-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
+import {
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from "@/components/ui/hover-card";
 import {
   Message,
   MessageContent,
   MessageFooter,
 } from "@/components/ui/message";
 import { MessageScrollerItem } from "@/components/ui/message-scroller";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import { Progress } from "@/components/ui/progress";
 import {
   Trace,
   TraceCollapsible,
@@ -44,11 +50,9 @@ import {
 import {
   extractResponsePreview,
   formatRelativeTime,
-  formatSessionScope,
   formatTimestamp,
   formatTokenCount,
   formatToolStepLabel,
-  getPromptStatusMeta,
   getToolCallTargetHint,
   groupConsecutiveToolCalls,
 } from "@/lib/inspector";
@@ -72,16 +76,29 @@ interface AgentTurnMessagesProps {
 const RING_RADIUS = 5.5;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
-/** Compact colored badge with circular progress ring showing ACP context window usage. */
+/** Format reported session cost safely when currency metadata is supplied by ACP. */
+function formatSessionCost(amount: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 4,
+    }).format(amount);
+  } catch {
+    return `${amount} ${currency}`;
+  }
+}
+
+/** Compact color-coded context usage badge with hover card displaying dynamic token breakdown. */
 export const ContextUsageIndicator = memo(function ContextUsageIndicator({
   usage,
-  showTitle = true,
 }: {
   usage: SessionContextUsage | null;
-  showTitle?: boolean;
 }) {
-  const hasUsage = usage != null && usage.size > 0;
-  const clampedPercent = hasUsage
+  const hasSize = usage != null && usage.size > 0;
+  const hasUsed = usage != null && usage.used > 0;
+  const clampedPercent = hasSize
     ? Math.max(0, Math.min(100, usage.percent))
     : 0;
   const roundedPercent = Math.round(clampedPercent);
@@ -94,48 +111,154 @@ export const ContextUsageIndicator = memo(function ContextUsageIndicator({
       : roundedPercent >= 50
         ? "border-orange-500/40 bg-orange-500/15 text-orange-600 dark:text-orange-400"
         : "border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400";
-  const tooltip = hasUsage
-    ? `${formatTokenCount(usage.used)} / ${formatTokenCount(usage.size)} tokens (${clampedPercent}% of context window)`
-    : "0% of context window";
+  const progressToneClass =
+    roundedPercent > 70
+      ? "**:data-[slot=progress-indicator]:bg-red-500"
+      : roundedPercent >= 50
+        ? "**:data-[slot=progress-indicator]:bg-orange-500"
+        : "**:data-[slot=progress-indicator]:bg-emerald-500";
+  const headerSummary = hasSize
+    ? `${formatTokenCount(usage.used)} / ${formatTokenCount(usage.size)}`
+    : hasUsed
+      ? formatTokenCount(usage.used)
+      : "0%";
+
+  const rows: Array<{ label: string; value: string }> = [];
+  if (usage != null) {
+    const hasBreakdown =
+      usage.inputTokens != null ||
+      usage.outputTokens != null ||
+      usage.thoughtTokens != null;
+    if (hasBreakdown) {
+      if (usage.inputTokens != null) {
+        rows.push({ label: "Input", value: formatTokenCount(usage.inputTokens) });
+      }
+      if (usage.outputTokens != null) {
+        rows.push({
+          label: "Output",
+          value: formatTokenCount(usage.outputTokens),
+        });
+      }
+      if (usage.thoughtTokens != null) {
+        rows.push({
+          label: "Reasoning",
+          value: formatTokenCount(usage.thoughtTokens),
+        });
+      }
+      if (usage.cachedReadTokens != null && usage.cachedReadTokens > 0) {
+        rows.push({
+          label: "Cached read",
+          value: formatTokenCount(usage.cachedReadTokens),
+        });
+      }
+      if (usage.cachedWriteTokens != null && usage.cachedWriteTokens > 0) {
+        rows.push({
+          label: "Cached write",
+          value: formatTokenCount(usage.cachedWriteTokens),
+        });
+      }
+    } else if (hasSize || hasUsed) {
+      rows.push({ label: "Used", value: formatTokenCount(usage.used) });
+      if (hasSize) {
+        rows.push({
+          label: "Remaining",
+          value: formatTokenCount(Math.max(0, usage.size - usage.used)),
+        });
+      }
+      rows.push({ label: "Utilization", value: `${clampedPercent}%` });
+    }
+    if (usage.costAmount != null && usage.costCurrency) {
+      rows.push({
+        label: "Cost",
+        value: formatSessionCost(usage.costAmount, usage.costCurrency),
+      });
+    }
+  }
 
   return (
-    <Badge
-      variant="outline"
-      title={showTitle ? tooltip : undefined}
-      aria-label={`Context usage ${label}`}
-      className={cn(
-        "h-5 cursor-default gap-1 px-2 font-mono text-[11px] font-medium tabular-nums",
-        toneClass,
-      )}
-    >
-      <svg
-        viewBox="0 0 16 16"
-        aria-hidden="true"
-        className="size-3 -rotate-90 shrink-0"
+    <HoverCard>
+      <HoverCardTrigger
+        delay={10}
+        closeDelay={100}
+        render={
+          <span className="inline-flex cursor-default">
+            <Badge
+              variant="outline"
+              aria-label={`Context usage ${label}`}
+              className={cn(
+                "h-6 cursor-default gap-1 rounded-md px-2 font-mono text-[11px] font-medium tabular-nums",
+                toneClass,
+              )}
+            >
+              <svg
+                viewBox="0 0 16 16"
+                aria-hidden="true"
+                className="size-3 -rotate-90 shrink-0"
+              >
+                <circle
+                  cx="8"
+                  cy="8"
+                  r={RING_RADIUS}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeOpacity="0.3"
+                  strokeWidth="2"
+                />
+                <circle
+                  cx="8"
+                  cy="8"
+                  r={RING_RADIUS}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeDasharray={RING_CIRCUMFERENCE}
+                  strokeDashoffset={dashOffset}
+                />
+              </svg>
+              <span>{label}</span>
+            </Badge>
+          </span>
+        }
+      />
+      <HoverCardContent
+        side="top"
+        align="start"
+        sideOffset={8}
+        className="flex w-64 flex-col gap-3"
       >
-        <circle
-          cx="8"
-          cy="8"
-          r={RING_RADIUS}
-          fill="none"
-          stroke="currentColor"
-          strokeOpacity="0.3"
-          strokeWidth="2"
+        <div className="flex items-center justify-between gap-3 text-sm">
+          <span className="font-medium">Context</span>
+          <span className="font-mono text-xs text-muted-foreground tabular-nums">
+            {headerSummary}
+          </span>
+        </div>
+        <Progress
+          value={clampedPercent}
+          aria-label="Context used"
+          className={progressToneClass}
         />
-        <circle
-          cx="8"
-          cy="8"
-          r={RING_RADIUS}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeDasharray={RING_CIRCUMFERENCE}
-          strokeDashoffset={dashOffset}
-        />
-      </svg>
-      <span>{label}</span>
-    </Badge>
+        {rows.length > 0 ? (
+          <div className="flex flex-col gap-1 text-sm">
+            {rows.map((row) => (
+              <div
+                key={row.label}
+                className="flex justify-between gap-3"
+              >
+                <span className="text-muted-foreground">{row.label}</span>
+                <span className="font-mono text-xs tabular-nums">
+                  {row.value}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            No context usage recorded yet.
+          </p>
+        )}
+      </HoverCardContent>
+    </HoverCard>
   );
 });
 
@@ -210,9 +333,13 @@ function getSingleToolLineStatus(
   return undefined;
 }
 
-/** Lazily mounted reasoning text wrapper inside collapsible content. */
+/** Lazily mounted scrollable reasoning text wrapper inside collapsible content. */
 const ReasoningBody = memo(function ReasoningBody({ text }: { text: string }) {
-  return <>{text}</>;
+  return (
+    <HoverScrollArea className="flex max-h-60 flex-col overflow-hidden *:data-[slot=scroll-area-viewport]:max-h-60 *:data-[slot=scroll-area-viewport]:overflow-x-hidden!">
+      <div className="pr-3 whitespace-pre-wrap wrap-break-word">{text}</div>
+    </HoverScrollArea>
+  );
 });
 
 /** Render collapsible reasoning step while thinking or after completion. */
@@ -238,7 +365,7 @@ const ReasoningStepRow = memo(function ReasoningStepRow({
           <TraceTitle>{running ? "Thinking" : "Thought"}</TraceTitle>
         </TraceLine>
       </TraceCollapsibleTrigger>
-      <TraceCollapsibleContent className="whitespace-pre-wrap text-xs">
+      <TraceCollapsibleContent className="text-xs">
         <ReasoningBody text={text} />
       </TraceCollapsibleContent>
     </TraceCollapsible>
@@ -267,9 +394,10 @@ const ToolPayloadBox = memo(function ToolPayloadBox({
   variant?: "default" | "error";
 }) {
   return (
-    <ScrollArea
+    <HoverScrollArea
+      bottomBlurClassName="h-4"
       className={cn(
-        "flex max-h-48 flex-col overflow-hidden rounded-md border *:data-[slot=scroll-area-viewport]:max-h-48 *:data-[slot=scroll-area-viewport]:overflow-x-hidden!",
+        "flex max-h-48 flex-col overflow-hidden rounded-md border [--dashkit-scroll-fade-size:1rem] *:data-[slot=scroll-area-viewport]:max-h-48 *:data-[slot=scroll-area-viewport]:overflow-x-hidden!",
         variant === "error"
           ? "border-destructive/30 bg-destructive/10 text-destructive"
           : "border-border bg-muted/40 text-foreground/90",
@@ -278,7 +406,7 @@ const ToolPayloadBox = memo(function ToolPayloadBox({
       <pre className="p-2 pr-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap wrap-break-word">
         {text}
       </pre>
-    </ScrollArea>
+    </HoverScrollArea>
   );
 });
 
@@ -581,7 +709,7 @@ const ChainOfThought = memo(function ChainOfThought({
               <TraceTitle>{isRunningPhase ? "Thinking" : "Thought"}</TraceTitle>
             </TraceLine>
           </TraceCollapsibleTrigger>
-          <TraceCollapsibleContent className="whitespace-pre-wrap text-xs">
+          <TraceCollapsibleContent className="text-xs">
             <ReasoningBody text={entry.thoughts} />
           </TraceCollapsibleContent>
         </TraceCollapsible>
@@ -719,8 +847,6 @@ function AgentTurnMessagesInner({
     }, 1500);
   };
 
-  const scopeInfo = formatSessionScope(entry.sessionScope, entry.nodeId);
-  const statusMeta = getPromptStatusMeta(entry.status);
   const timestamp = formatTimestamp(entry.createdAt);
 
   const hasPrompt = entry.prompt.trim().length > 0;
@@ -817,10 +943,6 @@ function AgentTurnMessagesInner({
                 onOpenChange={setInspectorOpen}
                 entry={entry}
                 nodeName={nodeName}
-                statusLabel={statusMeta.label}
-                statusClassName={statusMeta.className}
-                scopeLabel={scopeInfo.label}
-                isIsolatedScope={scopeInfo.isIsolated}
                 timestamp={timestamp}
               />
             )}

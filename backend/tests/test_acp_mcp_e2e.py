@@ -393,7 +393,7 @@ async def test_e2e_non_root_prompt_nests_created_node_via_mcp_default_parent(
             json={
                 "id": "dashboard",
                 "name": "Operations Dashboard",
-                "containerType": "webapp",
+                "containerType": "frontend",
                 "parentId": "system",
             },
         )
@@ -603,7 +603,7 @@ def test_mcp_tool_schemas_enforce_allowed_enum_labels() -> None:
     assert create_props["kind"]["default"] == "component"
     assert create_props["kind"]["enum"] == ["component"]
 
-    expected_containers = ["webapp", "service", "database", "queue", "external"]
+    expected_containers = ["frontend", "service", "database", "queue", "external"]
     create_container_enum = next(
         branch["enum"]
         for branch in create_props["container_type"]["anyOf"]
@@ -1054,11 +1054,19 @@ async def test_e2e_context_usage_streaming_and_clear_node_context_isolated_sessi
             )
             turn1 = await _collect_until_turn_finished(ws, target_node_id="system")
             usage_events_1 = [e for e in turn1 if e["type"] == "agent.usage"]
-            assert len(usage_events_1) == 1
-            assert usage_events_1[0]["usage"]["used"] == 12_000
-            assert usage_events_1[0]["usage"]["size"] == 200_000
-            assert usage_events_1[0]["usage"]["percent"] == 6.0
+            assert len(usage_events_1) >= 1
+            latest_usage_1 = usage_events_1[-1]["usage"]
+            assert latest_usage_1["used"] == 12_000
+            assert latest_usage_1["size"] == 200_000
+            assert latest_usage_1["percent"] == 6.0
+            assert latest_usage_1["inputTokens"] == 8_500
+            assert latest_usage_1["outputTokens"] == 2_000
+            assert latest_usage_1["thoughtTokens"] == 1_500
+            assert latest_usage_1["totalTokens"] == 12_000
             assert turn1[-1]["entry"]["contextUsage"]["percent"] == 6.0
+            assert turn1[-1]["entry"]["contextUsage"]["inputTokens"] == 8_500
+            assert turn1[-1]["entry"]["contextUsage"]["outputTokens"] == 2_000
+            assert turn1[-1]["entry"]["contextUsage"]["thoughtTokens"] == 1_500
             m1 = _SESSION_RE.search(turn1[-1]["entry"]["response"])
             assert m1 is not None
             shared_session_id = m1.group(1)
@@ -1066,6 +1074,9 @@ async def test_e2e_context_usage_streaming_and_clear_node_context_isolated_sessi
 
             persisted = (await http.get(f"/api/projects/{project_id}")).json()
             assert persisted["promptHistory"][0]["contextUsage"]["percent"] == 6.0
+            assert persisted["promptHistory"][0]["contextUsage"]["inputTokens"] == 8_500
+            assert persisted["promptHistory"][0]["contextUsage"]["outputTokens"] == 2_000
+            assert persisted["promptHistory"][0]["contextUsage"]["thoughtTokens"] == 1_500
 
             # Clear context -> sets isolatedSession=True and prepares a fresh isolated session.
             reset_one = await http.post(f"/api/projects/{project_id}/nodes/system/session/reset")
@@ -1088,6 +1099,9 @@ async def test_e2e_context_usage_streaming_and_clear_node_context_isolated_sessi
             turn2 = await _collect_until_turn_finished(ws, target_node_id="system")
             assert turn2[-1]["entry"]["sessionScope"] == "node:system"
             assert turn2[-1]["entry"]["contextUsage"]["percent"] == 6.0
+            assert turn2[-1]["entry"]["contextUsage"]["inputTokens"] == 8_500
+            assert turn2[-1]["entry"]["contextUsage"]["outputTokens"] == 2_000
+            assert turn2[-1]["entry"]["contextUsage"]["thoughtTokens"] == 1_500
             m2 = _SESSION_RE.search(turn2[-1]["entry"]["response"])
             assert m2 is not None
             isolated_session_id = m2.group(1)
@@ -1106,6 +1120,9 @@ async def test_e2e_context_usage_streaming_and_clear_node_context_isolated_sessi
             )
             turn3 = await _collect_until_turn_finished(ws, target_node_id="system")
             assert turn3[-1]["entry"]["contextUsage"]["percent"] == 12.0
+            assert turn3[-1]["entry"]["contextUsage"]["inputTokens"] == 17_000
+            assert turn3[-1]["entry"]["contextUsage"]["outputTokens"] == 4_000
+            assert turn3[-1]["entry"]["contextUsage"]["thoughtTokens"] == 3_000
             m3 = _SESSION_RE.search(turn3[-1]["entry"]["response"])
             assert m3 is not None
             assert m3.group(1) == isolated_session_id
@@ -1130,6 +1147,9 @@ async def test_e2e_context_usage_streaming_and_clear_node_context_isolated_sessi
             turn4 = await _collect_until_turn_finished(ws, target_node_id="system")
             assert turn4[-1]["entry"]["sessionScope"] == "node:system"
             assert turn4[-1]["entry"]["contextUsage"]["percent"] == 6.0
+            assert turn4[-1]["entry"]["contextUsage"]["inputTokens"] == 8_500
+            assert turn4[-1]["entry"]["contextUsage"]["outputTokens"] == 2_000
+            assert turn4[-1]["entry"]["contextUsage"]["thoughtTokens"] == 1_500
             m4 = _SESSION_RE.search(turn4[-1]["entry"]["response"])
             assert m4 is not None
             assert m4.group(1) != isolated_session_id

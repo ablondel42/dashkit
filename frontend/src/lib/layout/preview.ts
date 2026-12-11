@@ -27,6 +27,8 @@ function buildProposedNode(change: StagedChange): GraphNode {
     "container_type",
   ).value;
 
+  const rawCreatedAt = readRecordField(payload, "createdAt", "created_at").value;
+
   return {
     id,
     kind: payload.kind === "system" ? "system" : "component",
@@ -40,6 +42,7 @@ function buildProposedNode(change: StagedChange): GraphNode {
     isolatedSession: typeof rawIsolated === "boolean" ? rawIsolated : false,
     collapsed: typeof payload.collapsed === "boolean" ? payload.collapsed : false,
     createdBy: rawCreatedBy === "user" ? "user" : "agent",
+    createdAt: readString(rawCreatedAt) ?? change.createdAt,
   };
 }
 
@@ -90,6 +93,43 @@ function applyNodePatch(
 
   next.ghostState = node.ghostState === "proposed" ? "proposed" : "modified";
   return next;
+}
+
+/** Compare ISO-8601 creation timestamps ascending while preserving sub-millisecond order. */
+function compareCreatedAt(left: string, right: string): number {
+  const leftMs = Date.parse(left);
+  const rightMs = Date.parse(right);
+  if (!Number.isNaN(leftMs) && !Number.isNaN(rightMs) && leftMs !== rightMs) {
+    return leftMs - rightMs;
+  }
+  const leftBare = left.endsWith("Z") ? left.slice(0, -1) : left;
+  const rightBare = right.endsWith("Z") ? right.slice(0, -1) : right;
+  return leftBare < rightBare ? -1 : leftBare > rightBare ? 1 : 0;
+}
+
+/** Classify a preview node into root (0), legacy un-timestamped (1), or timestamped (2). */
+function getNodeSortGroup(node: PreviewNode): number {
+  if (node.id === "system" || node.kind === "system") return 0;
+  return node.createdAt ? 2 : 1;
+}
+
+/** Preserve existing first-seen node ordering in a session while appending unseen node IDs. */
+export function stabilizePreviewNodeOrder(
+  preview: PreviewGraph,
+  orderById: Map<string, number>,
+): PreviewGraph {
+  for (const node of preview.nodes) {
+    if (!orderById.has(node.id)) {
+      orderById.set(node.id, orderById.size);
+    }
+  }
+  return {
+    ...preview,
+    nodes: [...preview.nodes].sort(
+      (left, right) =>
+        (orderById.get(left.id) ?? 0) - (orderById.get(right.id) ?? 0),
+    ),
+  };
 }
 
 /** Project committed nodes and edges with non-rejected staged diff overlays. */
@@ -254,8 +294,25 @@ export function buildPreviewGraph(
     }
   }
 
+  const orderedNodes = Array.from(nodeMap.values())
+    .map((node, index) => ({ node, index }))
+    .sort((left, right) => {
+      const groupDiff =
+        getNodeSortGroup(left.node) - getNodeSortGroup(right.node);
+      if (groupDiff !== 0) return groupDiff;
+      if (left.node.createdAt && right.node.createdAt) {
+        const timeDiff = compareCreatedAt(
+          left.node.createdAt,
+          right.node.createdAt,
+        );
+        if (timeDiff !== 0) return timeDiff;
+      }
+      return left.index - right.index;
+    })
+    .map((entry) => entry.node);
+
   return {
-    nodes: Array.from(nodeMap.values()),
+    nodes: orderedNodes,
     edges: Array.from(edgeMap.values()),
   };
 }

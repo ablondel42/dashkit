@@ -32,7 +32,8 @@ _OptionalContainerType = Annotated[
     ContainerType | None,
     Field(
         description=(
-            "Optional C4 container category: webapp, service, database, queue, or external."
+            "Optional C4 container category: frontend (web/mobile/desktop), service, database, "
+            "queue, or external."
         )
     ),
 ]
@@ -139,7 +140,7 @@ server = _ReportingMCPServer(
         "get_graph and propose all structural changes via the stage_* tools. All newly "
         "staged nodes always have kind='component' (only the root 'system' node has "
         "kind='system'). When creating or updating containers for Architecture / Container "
-        "diagrams, classify them with container_type: webapp, service, database, queue, or "
+        "diagrams, classify them with container_type: frontend, service, database, queue, or "
         "external."
     ),
 )
@@ -201,7 +202,8 @@ async def get_graph() -> str:
     description=(
         "Stage creation of a new component node (and parent hierarchy link). Always use "
         "kind='component' (default 'component'; never 'container'), and classify C4 "
-        "containers via optional container_type (webapp, service, database, queue, or external). "
+        "containers via optional container_type (frontend, service, database, queue, or "
+        "external). "
         "Omitted parent_id defaults to the currently focused source node (or 'system')."
     )
 )
@@ -250,7 +252,7 @@ async def stage_create_node(
 @server.tool(
     description=(
         "Stage updates to an existing committed or staged node's metadata. "
-        "Optional container_type: webapp, service, database, queue, or external."
+        "Optional container_type: frontend, service, database, queue, or external."
     )
 )
 async def stage_update_node(

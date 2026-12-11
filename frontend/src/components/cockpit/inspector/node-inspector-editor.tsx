@@ -14,13 +14,13 @@ import {
   User,
   X,
 } from "lucide-react";
+import { HoverScrollArea } from "@/components/cockpit/hover-scroll-area";
 import { ConnectionListGroup } from "@/components/cockpit/inspector/connection-list-group";
 import { DeleteNodeDialog } from "@/components/cockpit/inspector/delete-node-dialog";
 import { NodeSpecSection } from "@/components/cockpit/inspector/node-spec-section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { mergeTags, tagsEqual } from "@/lib/inspector";
 import { useCockpitStore } from "@/store/useCockpitStore";
@@ -458,7 +458,7 @@ export function NodeInspectorEditor({
       </div>
 
       {/* Scrollable Inspector Body */}
-      <ScrollArea className="min-h-0 flex-1 overflow-hidden">
+      <HoverScrollArea className="min-h-0 flex-1 overflow-hidden">
         <div className="min-w-0 space-y-5 p-4">
           <NodeSpecSection
             nodeId={node.id}
@@ -535,7 +535,7 @@ export function NodeInspectorEditor({
             )}
           </section>
         </div>
-      </ScrollArea>
+      </HoverScrollArea>
     </div>
   );
 }

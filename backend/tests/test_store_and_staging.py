@@ -1,11 +1,13 @@
 """Tests covering Dashkit models, atomic JSON store, staging engine, REST API, and WS hub."""
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from starlette.websockets import WebSocketDisconnect
 
 from dashkit.acp_manager import build_prompt_envelope
@@ -1028,7 +1030,7 @@ async def test_prompt_envelope_non_root_scopes_subtree_and_protects_self(
         CreateNodeRequest(
             id="dashboard",
             name="Operations Dashboard",
-            container_type="webapp",
+            container_type="frontend",
             parent_id="system",
         ),
     )
@@ -1559,5 +1561,141 @@ async def test_store_prompt_checkpoint_revert_and_delete_cleanup(tmp_path: Path)
     await store.delete_project(project.id)
     assert not project_cp_dir.exists()
 
+
+async def test_single_accept_preserves_staged_created_at_order_and_legacy_nodes(
+    tmp_path: Path,
+) -> None:
+    """Verify single-node accept retains original createdAt order and legacy nodes omit it."""
+    store = ProjectStore(data_dir=tmp_path)
+    project = await store.create_project(name="PreserveOrder")
+
+    legacy_node = GraphNode.model_validate(
+        {
+            "id": "legacy",
+            "kind": "component",
+            "name": "Legacy Node",
+            "parentId": "system",
+            "createdBy": "user",
+        }
+    )
+    assert legacy_node.created_at is None
+    project.nodes.append(legacy_node)
+
+    first = stage_change(
+        project,
+        StageChangeRequest(op="create_node", target_id="first", payload={"name": "First"}),
+    )
+    second = stage_change(
+        project,
+        StageChangeRequest(op="create_node", target_id="second", payload={"name": "Second"}),
+    )
+    third = stage_change(
+        project,
+        StageChangeRequest(op="create_node", target_id="third", payload={"name": "Third"}),
+    )
+
+    first_chg = first[0]
+    second_chg = second[0]
+    third_chg = third[0]
+    first_chg.created_at = "2026-12-11T10:00:01Z"
+    first_chg.payload["createdAt"] = "2026-12-11T10:00:01Z"
+    second_chg.created_at = "2026-12-11T10:00:02Z"
+    # Omit createdAt inside payload to also exercise legacy queued payload fallback on accept.
+    second_chg.payload.pop("createdAt", None)
+    third_chg.created_at = "2026-12-11T10:00:03Z"
+    third_chg.payload["createdAt"] = "2026-12-11T10:00:03Z"
+
+    updated, applied_ids, _ = apply_single_staged_change(project, second_chg.id)
+    assert second_chg.id in applied_ids
+
+    committed_second = next(n for n in updated.nodes if n.id == "second")
+    assert committed_second.created_at == "2026-12-11T10:00:02Z"
+
+    # Legacy node keeps created_at=None, while second stays ordered between first and third.
+    assert next(n for n in updated.nodes if n.id == "legacy").created_at is None
+    assert first_chg.created_at < committed_second.created_at < third_chg.created_at
+
+
+async def test_legacy_webapp_container_type_migrates_to_frontend_on_load(
+    tmp_path: Path,
+) -> None:
+    """Verify legacy 'webapp' containerType normalizes to 'frontend' on load and rejects writes."""
+    with pytest.raises(ValidationError):
+        CreateNodeRequest(name="App", container_type="webapp")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        UpdateNodeRequest(container_type="webapp")  # type: ignore[arg-type]
+
+    valid_req = CreateNodeRequest(name="CrossPlatform App", container_type="frontend")
+    assert valid_req.container_type == "frontend"
+
+    store = ProjectStore(data_dir=tmp_path)
+    project = await store.create_project(name="LegacyMigration")
+    project_path = store._project_path(project.id)
+    raw = json.loads(project_path.read_text(encoding="utf-8"))
+    raw["nodes"].append(
+        {
+            "id": "mobile-client",
+            "kind": "component",
+            "containerType": "webapp",
+            "name": "Mobile Client",
+            "parentId": "system",
+            "createdBy": "user",
+        }
+    )
+    raw["stagedChanges"] = [
+        {
+            "id": "chg-create-desktop",
+            "op": "create_node",
+            "status": "pending",
+            "targetId": "desktop-shell",
+            "summary": "Add desktop shell",
+            "payload": {
+                "id": "desktop-shell",
+                "kind": "component",
+                "containerType": "webapp",
+                "name": "Desktop Shell",
+                "parentId": "system",
+                "createdBy": "agent",
+            },
+            "before": None,
+        },
+        {
+            "id": "chg-update-mobile",
+            "op": "update_node",
+            "status": "pending",
+            "targetId": "mobile-client",
+            "summary": "Update mobile client",
+            "payload": {"containerType": "webapp", "description": "Updated client"},
+            "before": {
+                "id": "mobile-client",
+                "kind": "component",
+                "containerType": "webapp",
+                "name": "Mobile Client",
+                "parentId": "system",
+                "createdBy": "user",
+            },
+        },
+    ]
+    project_path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+
+    loaded = await store.get_project(project.id)
+    committed_mobile = next(n for n in loaded.nodes if n.id == "mobile-client")
+    assert committed_mobile.container_type == "frontend"
+
+    create_chg = next(c for c in loaded.staged_changes if c.id == "chg-create-desktop")
+    update_chg = next(c for c in loaded.staged_changes if c.id == "chg-update-mobile")
+    assert create_chg.payload["containerType"] == "frontend"
+    assert update_chg.payload["containerType"] == "frontend"
+    assert update_chg.before is not None
+    assert update_chg.before["containerType"] == "frontend"
+
+    committed, applied_ids, skipped_ids = apply_staged_changes(loaded)
+    assert applied_ids == ["chg-create-desktop", "chg-update-mobile"]
+    assert skipped_ids == []
+    desktop_node = next(n for n in committed.nodes if n.id == "desktop-shell")
+    updated_mobile = next(n for n in committed.nodes if n.id == "mobile-client")
+    assert desktop_node.container_type == "frontend"
+    assert updated_mobile.container_type == "frontend"
+    assert updated_mobile.description == "Updated client"
 
 

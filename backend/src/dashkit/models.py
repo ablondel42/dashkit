@@ -3,11 +3,11 @@
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 NodeKind = Literal["system", "component"]
-ContainerType = Literal["webapp", "service", "database", "queue", "external"]
+ContainerType = Literal["frontend", "service", "database", "queue", "external"]
 EdgeKind = Literal["hierarchy", "relation"]
 CreatedBy = Literal["user", "agent"]
 StagedOp = Literal["create_node", "update_node", "delete_node", "create_edge", "delete_edge"]
@@ -45,6 +45,13 @@ class GraphNode(CamelModel):
     isolated_session: bool = False
     collapsed: bool = False
     created_by: CreatedBy = "user"
+    created_at: str | None = None
+
+    @field_validator("container_type", mode="before")
+    @classmethod
+    def _migrate_legacy_container_type(cls, value: Any) -> Any:
+        """Map persisted legacy 'webapp' container type values to 'frontend'."""
+        return "frontend" if value == "webapp" else value
 
 
 class GraphEdge(CamelModel):
@@ -70,6 +77,20 @@ class StagedChange(CamelModel):
     source_node_id: str | None = None
     created_at: str = Field(default_factory=utc_now_iso)
 
+    @field_validator("payload", "before", mode="before")
+    @classmethod
+    def _migrate_legacy_payload_container_type(cls, value: Any) -> Any:
+        """Normalize legacy 'webapp' containerType entries inside persisted staged dicts."""
+        if not isinstance(value, dict):
+            return value
+        migrated: dict[str, Any] | None = None
+        for key in ("containerType", "container_type"):
+            if value.get(key) == "webapp":
+                if migrated is None:
+                    migrated = dict(value)
+                migrated[key] = "frontend"
+        return migrated if migrated is not None else value
+
 
 class ToolCallRecord(CamelModel):
     """Record of a single tool invocation within an agent prompt turn."""
@@ -89,6 +110,12 @@ class SessionContextUsage(CamelModel):
     percent: float
     cost_amount: float | None = None
     cost_currency: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    thought_tokens: int | None = None
+    cached_read_tokens: int | None = None
+    cached_write_tokens: int | None = None
+    total_tokens: int | None = None
 
 
 class PromptEntry(CamelModel):
@@ -183,6 +210,7 @@ class CreateNodeRequest(CamelModel):
     isolated_session: bool = False
     collapsed: bool = False
     created_by: CreatedBy = "user"
+    created_at: str | None = None
 
 
 class UpdateNodeRequest(CamelModel):

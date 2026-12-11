@@ -21,6 +21,7 @@ from acp.schema import (
     ToolCallProgress,
     ToolCallStart,
     ToolCallUpdate,
+    Usage,
     UsageUpdate,
 )
 from mcp import ClientSession, StdioServerParameters, stdio_client
@@ -246,7 +247,15 @@ class MockACPAgent(Agent):
         dashkit_server = next((s for s in session.mcp_servers if s.name == "dashkit"), None)
         if dashkit_server is None:
             await self._send_chunk(session_id, "No dashkit MCP server configured.")
-            return PromptResponse(stop_reason="end_turn")
+            return PromptResponse(
+            stop_reason="end_turn",
+            usage=Usage(
+                input_tokens=8_500 * session.turn_count,
+                output_tokens=2_000 * session.turn_count,
+                thought_tokens=1_500 * session.turn_count,
+                total_tokens=12_000 * session.turn_count,
+            ),
+        )
 
         merged_env = dict(os.environ)
         for env_var in dashkit_server.env:
@@ -310,7 +319,7 @@ class MockACPAgent(Agent):
                     {
                         "node_id": sub_id,
                         "name": "Metrics Strip",
-                        "container_type": "webapp",
+                        "container_type": "frontend",
                         "description": "Child UI strip inside focused container",
                         "tags": ["metrics", "ui"],
                         "summary": "Stage Metrics Strip inside focused node",
@@ -383,7 +392,15 @@ class MockACPAgent(Agent):
                 session_update="usage_update",
             ),
         )
-        return PromptResponse(stop_reason="end_turn")
+        return PromptResponse(
+            stop_reason="end_turn",
+            usage=Usage(
+                input_tokens=8_500 * session.turn_count,
+                output_tokens=2_000 * session.turn_count,
+                thought_tokens=1_500 * session.turn_count,
+                total_tokens=12_000 * session.turn_count,
+            ),
+        )
 
 
 def main() -> None:

@@ -2,7 +2,7 @@
 
 export type NodeKind = "system" | "component";
 export type ContainerType =
-  | "webapp"
+  | "frontend"
   | "service"
   | "database"
   | "queue"
@@ -37,6 +37,7 @@ export interface GraphNode {
   isolatedSession: boolean;
   collapsed: boolean;
   createdBy: NodeAuthor;
+  createdAt?: string | null;
 }
 
 export interface GraphEdge {
@@ -73,6 +74,12 @@ export interface SessionContextUsage {
   percent: number;
   costAmount?: number | null;
   costCurrency?: string | null;
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+  thoughtTokens?: number | null;
+  cachedReadTokens?: number | null;
+  cachedWriteTokens?: number | null;
+  totalTokens?: number | null;
 }
 
 export interface PromptEntry {

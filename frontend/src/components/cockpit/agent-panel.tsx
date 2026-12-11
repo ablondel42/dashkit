@@ -1,11 +1,11 @@
 /** Right-hand collapsible Agent chat panel built on shadcn AI Elements Chat primitives. */
 
-import { memo, useCallback, useRef, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { ScrollArea as ScrollAreaPrimitive } from "@base-ui/react/scroll-area";
 import {
   AlertCircle,
-  ArrowUp,
+  ArrowRight,
   MessageCircleDashed,
   Sparkles,
   Square,
@@ -14,6 +14,10 @@ import {
   AgentTurnMessages,
   ContextUsageIndicator,
 } from "@/components/cockpit/agent/agent-turn-messages";
+import {
+  HoverScrollBar,
+  HoverScrollBottomBlur,
+} from "@/components/cockpit/hover-scroll-area";
 import {
   Empty,
   EmptyDescription,
@@ -34,19 +38,11 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
-import { ScrollBar } from "@/components/ui/scroll-area";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import {
   useScopeContextUsage,
   useSelectedNode,
   useSelectedNodeHistory,
 } from "@/hooks/use-selected-node";
-import { formatTokenCount } from "@/lib/inspector";
 import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
 import type {
@@ -89,14 +85,19 @@ const AgentMessageList = memo(function AgentMessageList({
       <MessageScroller>
         <ScrollAreaPrimitive.Root
           data-slot="scroll-area"
-          className="relative size-full min-h-0 overflow-hidden"
+          overflowEdgeThreshold={{ yEnd: 2 }}
+          className="relative size-full min-h-0 overflow-hidden data-overflow-y-end:*:data-[slot=scroll-area-bottom-blur]:opacity-100"
         >
           <ScrollAreaPrimitive.Viewport
             role="region"
             aria-label="Messages"
-            style={{ overflowX: "hidden", overflowY: "auto" }}
+            style={{
+              overflowX: "hidden",
+              overflowY: "auto",
+              scrollbarWidth: "none",
+            }}
             render={<MessageScrollerViewport />}
-            className="size-full rounded-[inherit] outline-none"
+            className="no-scrollbar scroll-fade-none dashkit-scroll-fade-b size-full rounded-[inherit] outline-none"
           >
             <ScrollAreaPrimitive.Content
               role="log"
@@ -118,7 +119,8 @@ const AgentMessageList = memo(function AgentMessageList({
               ))}
             </ScrollAreaPrimitive.Content>
           </ScrollAreaPrimitive.Viewport>
-          <ScrollBar />
+          <HoverScrollBottomBlur />
+          <HoverScrollBar />
         </ScrollAreaPrimitive.Root>
         <MessageScrollerButton />
       </MessageScroller>
@@ -150,6 +152,11 @@ function AgentPanelBody({
   );
   const [revertingEntryId, setRevertingEntryId] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useLayoutEffect(() => {
+    textareaRef.current?.dispatchEvent(new Event("scroll"));
+  }, [promptText]);
 
   const canSendPrompt =
     wsStatus === "connected" && promptText.trim().length > 0 && !isRunning;
@@ -229,43 +236,44 @@ function AgentPanelBody({
         >
           <InputGroup
             className={cn(
+              "rounded-xl focus-within:border-input! focus-within:ring-0!",
               !isRunning &&
                 "has-disabled:bg-transparent! has-disabled:opacity-100! dark:has-disabled:bg-input/30!",
             )}
           >
-            <InputGroupTextarea
-              value={promptText}
-              onChange={(event) => setPromptText(event.target.value)}
-              onKeyDown={handlePromptKeyDown}
-              placeholder={`Message ${node.name}…`}
-              aria-label={`Message ${node.name}`}
-              className="min-h-14 max-h-40 text-xs leading-relaxed"
-              disabled={isRunning}
-            />
+            <ScrollAreaPrimitive.Root
+              data-slot="scroll-area"
+              className="relative w-full min-w-0 overflow-hidden rounded-t-[inherit]"
+            >
+              <ScrollAreaPrimitive.Viewport
+                role={undefined}
+                tabIndex={undefined}
+                data-slot="input-group-control"
+                style={{
+                  overflowX: "hidden",
+                  overflowY: "auto",
+                  scrollbarWidth: "none",
+                }}
+                render={
+                  <InputGroupTextarea
+                    ref={textareaRef}
+                    value={promptText}
+                    onChange={(event) => setPromptText(event.target.value)}
+                    onKeyDown={handlePromptKeyDown}
+                    placeholder={`Message ${node.name}…`}
+                    aria-label={`Message ${node.name}`}
+                    className="no-scrollbar min-h-14 max-h-[calc(10lh+1rem+1px)] w-full pr-3 text-xs leading-relaxed"
+                    disabled={isRunning}
+                  />
+                }
+              />
+              <HoverScrollBar className="py-1.5" />
+            </ScrollAreaPrimitive.Root>
             <InputGroupAddon
               align="block-end"
-              className="pt-1"
+              className="p-1.5"
             >
-              <TooltipProvider delay={300}>
-                <Tooltip>
-                  <TooltipTrigger
-                    render={<span className="inline-flex cursor-default" />}
-                  >
-                    <ContextUsageIndicator
-                      usage={activeUsage}
-                      showTitle={false}
-                    />
-                  </TooltipTrigger>
-                  <TooltipContent
-                    side="top"
-                    sideOffset={6}
-                  >
-                    {activeUsage && activeUsage.size > 0
-                      ? `${formatTokenCount(activeUsage.used)} / ${formatTokenCount(activeUsage.size)} tokens (${activeUsage.percent}% of context window)`
-                      : "0% of context window"}
-                  </TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
+              <ContextUsageIndicator usage={activeUsage} />
 
               {isRunning ? (
                 <InputGroupButton
@@ -275,9 +283,9 @@ function AgentPanelBody({
                   aria-label="Cancel agent run"
                   title="Cancel"
                   onClick={() => cancelPrompt(node.id, node.isolatedSession)}
-                  className="ml-auto"
+                  className="ml-auto size-6.5 rounded-md"
                 >
-                  <Square className="size-3.5 fill-current" />
+                  <Square className="size-3 fill-current" />
                 </InputGroupButton>
               ) : (
                 <InputGroupButton
@@ -287,9 +295,9 @@ function AgentPanelBody({
                   disabled={!canSendPrompt}
                   aria-label="Send prompt"
                   title="Send (Enter)"
-                  className="ml-auto"
+                  className="ml-auto size-6.5 rounded-md"
                 >
-                  <ArrowUp className="size-4" />
+                  <ArrowRight className="size-3.5" />
                 </InputGroupButton>
               )}
             </InputGroupAddon>
