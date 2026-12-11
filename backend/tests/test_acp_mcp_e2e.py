@@ -422,3 +422,68 @@ async def test_e2e_non_root_prompt_nests_created_node_via_mcp_default_parent(
         assert created_node["sourceNodeId"] == "dashboard"
         assert created_hier["payload"]["source"] == "dashboard"
         assert created_hier["payload"]["target"] == "metrics-strip"
+
+
+async def test_e2e_prompt_on_proposed_node_then_single_accept(tmp_path: Path) -> None:
+    """Verify prompting a proposed node refines its spec and single-change Accept commits it."""
+    async with (
+        _running_server(tmp_path) as (_app, base_url, ws_base_url),
+        httpx.AsyncClient(base_url=base_url, timeout=10.0) as http,
+    ):
+        project_id = (await http.post("/api/projects", json={"name": "ProposedPromptE2E"})).json()[
+            "id"
+        ]
+
+        async with websockets.connect(f"{ws_base_url}/ws/projects/{project_id}") as ws:
+            await asyncio.wait_for(ws.recv(), timeout=5.0)  # project.snapshot
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "prompt.send",
+                        "nodeId": "system",
+                        "prompt": "Generate initial architecture",
+                    }
+                )
+            )
+            root_events = await _collect_until_turn_finished(ws, target_node_id="system")
+            assert root_events[-1]["status"] == "completed"
+
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "prompt.send",
+                        "nodeId": "api-gateway",
+                        "prompt": "refine_proposed rate limiting and auth",
+                    }
+                )
+            )
+            proposed_events = await _collect_until_turn_finished(ws, target_node_id="api-gateway")
+            assert proposed_events[-1]["status"] == "completed"
+
+        project = (await http.get(f"/api/projects/{project_id}")).json()
+        assert any(
+            entry["nodeId"] == "api-gateway" and entry["status"] == "completed"
+            for entry in project["promptHistory"]
+        )
+        create_api = next(
+            c
+            for c in project["stagedChanges"]
+            if c["op"] == "create_node" and c["targetId"] == "api-gateway"
+        )
+        assert create_api["payload"]["prompt"] == "refine_proposed rate limiting and auth"
+
+        accept_resp = await http.post(
+            f"/api/projects/{project_id}/staging/{create_api['id']}/accept"
+        )
+        assert accept_resp.status_code == 200
+        accepted_project = accept_resp.json()["project"]
+        assert {n["id"] for n in accepted_project["nodes"]} == {"system", "api-gateway"}
+        committed_api = next(n for n in accepted_project["nodes"] if n["id"] == "api-gateway")
+        assert committed_api["description"] == "Refined API gateway before acceptance"
+        assert committed_api["tags"] == ["gateway", "refined"]
+        assert committed_api["prompt"] == "refine_proposed rate limiting and auth"
+        assert any(
+            c["op"] == "create_node" and c["targetId"] == "auth-service"
+            for c in accepted_project["stagedChanges"]
+        )
+

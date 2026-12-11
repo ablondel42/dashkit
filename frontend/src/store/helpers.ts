@@ -259,3 +259,51 @@ export function removeRunningNode(
   delete next[nodeId];
   return next;
 }
+
+/** Sync the latest prompt text onto either a committed node or an active proposed create_node. */
+export function syncNodePromptOnProject(
+  project: Project,
+  nodeId: string,
+  prompt: string,
+): Project {
+  const existingNode = project.nodes.find((node) => node.id === nodeId);
+  if (existingNode) {
+    if (existingNode.prompt === prompt) return project;
+    return {
+      ...project,
+      nodes: project.nodes.map((node) =>
+        node.id === nodeId ? { ...node, prompt } : node,
+      ),
+    };
+  }
+
+  let matched = false;
+  let changed = false;
+  const nextStaged = project.stagedChanges.map((change) => {
+    if (
+      matched ||
+      change.status === "rejected" ||
+      change.op !== "create_node" ||
+      (change.targetId !== nodeId && change.payload.id !== nodeId)
+    ) {
+      return change;
+    }
+    matched = true;
+    if (change.payload.prompt === prompt) {
+      return change;
+    }
+    changed = true;
+    return {
+      ...change,
+      payload: { ...change.payload, prompt },
+    };
+  });
+
+  if (!changed) {
+    return project;
+  }
+  return {
+    ...project,
+    stagedChanges: nextStaged,
+  };
+}

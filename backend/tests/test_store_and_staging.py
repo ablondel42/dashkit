@@ -23,6 +23,7 @@ from dashkit.models import (
     UpdateProjectRequest,
 )
 from dashkit.staging import (
+    apply_single_staged_change,
     apply_staged_changes,
     compute_projected_graph,
     discard_staged_changes,
@@ -1235,4 +1236,207 @@ async def test_staging_delete_node_cascades_subtree_without_reparenting(
     assert [(e.source, e.target, e.kind) for e in committed.edges] == [
         ("system", "service-b", "hierarchy")
     ]
+
+
+async def test_accept_single_node_commits_only_node_and_keeps_children_pending(
+    tmp_path: Path,
+) -> None:
+    """Verify single Accept commits target node and updates while keeping children pending."""
+    store = ProjectStore(data_dir=tmp_path)
+    project = await store.create_project(name="AcceptSingleNode")
+
+    gw_changes = stage_change(
+        project,
+        StageChangeRequest(
+            op="create_node",
+            target_id="api-gateway",
+            payload={"name": "API Gateway", "parentId": "system"},
+        ),
+    )
+    stage_change(
+        project,
+        StageChangeRequest(
+            op="update_node",
+            target_id="api-gateway",
+            payload={"description": "Refined gateway", "tags": ["edge", "refined"]},
+        ),
+    )
+    sat_changes = stage_change(
+        project,
+        StageChangeRequest(
+            op="create_node",
+            target_id="rate-limiter",
+            payload={"name": "Rate Limiter", "parentId": "api-gateway"},
+        ),
+    )
+    auth_changes = stage_change(
+        project,
+        StageChangeRequest(
+            op="create_node",
+            target_id="auth-service",
+            payload={"name": "Auth Service", "parentId": "system"},
+        ),
+    )
+    cross_edge = stage_change(
+        project,
+        StageChangeRequest(
+            op="create_edge",
+            payload={
+                "source": "api-gateway",
+                "target": "auth-service",
+                "label": "verifies",
+                "kind": "relation",
+            },
+        ),
+    )
+
+    updated, applied_ids, skipped_ids = apply_single_staged_change(project, gw_changes[0].id)
+    assert skipped_ids == []
+    assert gw_changes[0].id in applied_ids
+    assert {n.id for n in updated.nodes} == {"system", "api-gateway"}
+    gw = next(n for n in updated.nodes if n.id == "api-gateway")
+    assert gw.description == "Refined gateway"
+    assert gw.tags == ["edge", "refined"]
+    assert [(e.source, e.target, e.kind) for e in updated.edges] == [
+        ("system", "api-gateway", "hierarchy")
+    ]
+    remaining_ids = {c.id for c in updated.staged_changes}
+    assert sat_changes[0].id in remaining_ids
+    assert auth_changes[0].id in remaining_ids
+    assert cross_edge[0].id in remaining_ids
+
+
+async def test_accept_proposed_child_commits_pending_parent_keeps_sibling_and_rejected(
+    tmp_path: Path,
+) -> None:
+    """Verify accepting a proposed child commits its pending parent and keeps siblings/rejected."""
+    store = ProjectStore(data_dir=tmp_path)
+    project = await store.create_project(name="AcceptPendingParent")
+
+    parent_changes = stage_change(
+        project,
+        StageChangeRequest(
+            op="create_node",
+            target_id="parent-box",
+            payload={"name": "Parent Box", "parentId": "system"},
+        ),
+    )
+    child_changes = stage_change(
+        project,
+        StageChangeRequest(
+            op="create_node",
+            target_id="child-box",
+            payload={"name": "Child Box", "parentId": "parent-box"},
+        ),
+    )
+    sibling_changes = stage_change(
+        project,
+        StageChangeRequest(
+            op="create_node",
+            target_id="sibling-box",
+            payload={"name": "Sibling Box", "parentId": "parent-box"},
+        ),
+    )
+    unrelated_rejected = stage_change(
+        project,
+        StageChangeRequest(
+            op="create_node",
+            target_id="rejected-box",
+            payload={"name": "Rejected Box", "parentId": "system"},
+        ),
+    )
+    set_change_status(project, unrelated_rejected[0].id, "rejected")
+
+    updated, _, _ = apply_single_staged_change(project, child_changes[0].id)
+    assert {n.id for n in updated.nodes} == {"system", "parent-box", "child-box"}
+    assert {(e.source, e.target, e.kind) for e in updated.edges} == {
+        ("system", "parent-box", "hierarchy"),
+        ("parent-box", "child-box", "hierarchy"),
+    }
+    remaining = {c.id: c.status for c in updated.staged_changes}
+    assert sibling_changes[0].id in remaining
+    assert parent_changes[0].id not in remaining
+    assert child_changes[0].id not in remaining
+    assert remaining.get(unrelated_rejected[0].id) == "rejected"
+
+
+async def test_accept_child_fails_with_400_when_parent_rejected(tmp_path: Path) -> None:
+    """Verify POST .../accept rejects accepting a proposed child whose parent is rejected."""
+    app = create_app(data_dir=tmp_path, attach_acp=False)
+    store: ProjectStore = app.state.store
+    project = await store.create_project(name="AcceptRejectedParent")
+
+    parent_chg = stage_change(
+        project,
+        StageChangeRequest(
+            op="create_node",
+            target_id="parent-box",
+            payload={"name": "Parent Box", "parentId": "system"},
+        ),
+    )
+    child_chg = stage_change(
+        project,
+        StageChangeRequest(
+            op="create_node",
+            target_id="child-box",
+            payload={"name": "Child Box", "parentId": "parent-box"},
+        ),
+    )
+    set_change_status(project, parent_chg[0].id, "rejected")
+    await store.save_project(project)
+
+    with TestClient(app) as client:
+        resp = client.post(f"/api/projects/{project.id}/staging/{child_chg[0].id}/accept")
+        assert resp.status_code == 400
+        fetched = client.get(f"/api/projects/{project.id}").json()
+        assert [n["id"] for n in fetched["nodes"]] == ["system"]
+        assert len(fetched["stagedChanges"]) == 4
+
+
+async def test_accept_endpoint_handles_committed_update_and_delete(tmp_path: Path) -> None:
+    """Verify POST .../accept commits update_node and delete_node with linked delete_edge items."""
+    app = create_app(data_dir=tmp_path, attach_acp=False)
+    store: ProjectStore = app.state.store
+    project = await store.create_project(name="AcceptUpdateDelete")
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(id="svc-a", name="Service A", parent_id="system"),
+    )
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(id="svc-b", name="Service B", parent_id="system"),
+    )
+    project = await store.create_edge(
+        project.id,
+        CreateEdgeRequest(source="svc-a", target="svc-b", label="calls"),
+    )
+
+    upd = stage_change(
+        project,
+        StageChangeRequest(
+            op="update_node",
+            target_id="svc-a",
+            payload={"description": "Immediately committed update"},
+        ),
+    )
+    del_chg = stage_change(
+        project,
+        StageChangeRequest(op="delete_node", target_id="svc-b"),
+    )
+    await store.save_project(project)
+
+    with TestClient(app) as client:
+        upd_resp = client.post(f"/api/projects/{project.id}/staging/{upd[0].id}/accept")
+        assert upd_resp.status_code == 200
+        upd_project = upd_resp.json()["project"]
+        svc_a = next(n for n in upd_project["nodes"] if n["id"] == "svc-a")
+        assert svc_a["description"] == "Immediately committed update"
+        assert any(c["id"] == del_chg[0].id for c in upd_project["stagedChanges"])
+
+        del_resp = client.post(f"/api/projects/{project.id}/staging/{del_chg[0].id}/accept")
+        assert del_resp.status_code == 200
+        final_project = del_resp.json()["project"]
+        assert {n["id"] for n in final_project["nodes"]} == {"system", "svc-a"}
+        assert final_project["stagedChanges"] == []
+
 

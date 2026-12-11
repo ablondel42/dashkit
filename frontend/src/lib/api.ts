@@ -1,7 +1,6 @@
 /** Typed REST API helpers and reconnecting WebSocket client for Dashkit. */
 
 import type {
-  ApplyStagedMode,
   ApplyStagedResponse,
   CreateNodeInput,
   CreateProjectInput,
@@ -197,17 +196,28 @@ export function setStagedChangeStatus(
   );
 }
 
-/** Apply staged changes to the committed project graph. */
+/** Immediately accept and commit one staged change along with required dependencies. */
+export function acceptStagedChange(
+  projectId: string,
+  changeId: string,
+): Promise<ApplyStagedResponse> {
+  return requestJson<ApplyStagedResponse>(
+    `${projectPath(projectId)}/staging/${encodeURIComponent(changeId)}/accept`,
+    {
+      method: "POST",
+    },
+  );
+}
+
+/** Apply all non-rejected staged changes to the committed project graph. */
 export function applyStagedChanges(
   projectId: string,
-  mode?: ApplyStagedMode,
 ): Promise<ApplyStagedResponse> {
-  const payload = mode ? { mode } : {};
   return requestJson<ApplyStagedResponse>(
     `${projectPath(projectId)}/staging/apply`,
     {
       method: "POST",
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ mode: "all_non_rejected" }),
     },
   );
 }

@@ -29,6 +29,7 @@ from dashkit.models import (
     UpdateProjectRequest,
 )
 from dashkit.staging import (
+    apply_single_staged_change,
     apply_staged_changes,
     compute_projected_graph,
     discard_staged_changes,
@@ -299,6 +300,30 @@ def create_app(
             },
         )
         return project
+
+    @application.post(
+        "/api/projects/{project_id}/staging/{change_id}/accept",
+        response_model=ApplyStagingResponse,
+    )
+    async def accept_staged_change(project_id: str, change_id: str) -> ApplyStagingResponse:
+        """Immediately apply one staged change plus required dependencies and broadcast."""
+        try:
+            async with store.get_lock(project_id):
+                project = store.load_unlocked(project_id)
+                updated, applied_ids, skipped_ids = apply_single_staged_change(project, change_id)
+                updated = store.save_unlocked(updated)
+        except (ProjectNotFoundError, EntityNotFoundError, ValueError) as exc:
+            _raise_http_for_domain_error(exc)
+            raise
+        await ws_hub.broadcast(
+            project_id,
+            {"type": "project.updated", "project": _dump_camel(updated)},
+        )
+        return ApplyStagingResponse(
+            project=updated,
+            applied_ids=applied_ids,
+            skipped_ids=skipped_ids,
+        )
 
     @application.post(
         "/api/projects/{project_id}/staging/apply",

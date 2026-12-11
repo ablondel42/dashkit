@@ -24,7 +24,6 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { mergeTags, tagsEqual, withoutPromptDraft } from "@/lib/inspector";
-import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
 import type {
   GraphEdge,
@@ -73,6 +72,9 @@ export function NodeInspectorEditor({
   const deleteNode = useCockpitStore((state) => state.deleteNode);
   const flipEdge = useCockpitStore((state) => state.flipEdge);
   const deleteEdge = useCockpitStore((state) => state.deleteEdge);
+  const acceptStagedChange = useCockpitStore(
+    (state) => state.acceptStagedChange,
+  );
   const setStagedStatus = useCockpitStore((state) => state.setStagedStatus);
   const setActiveTab = useCockpitStore((state) => state.setActiveTab);
   const setSelectedNodeId = useCockpitStore((state) => state.setSelectedNodeId);
@@ -92,6 +94,9 @@ export function NodeInspectorEditor({
   const [deletingEdgeId, setDeletingEdgeId] = useState<string | null>(null);
   const [flippingEdgeId, setFlippingEdgeId] = useState<string | null>(null);
   const [isUpdatingSession, setIsUpdatingSession] = useState(false);
+  const [proposedIsolatedSession, setProposedIsolatedSession] = useState<
+    boolean | null
+  >(null);
   const [pendingStagedDecision, setPendingStagedDecision] = useState<
     "accepted" | "rejected" | null
   >(null);
@@ -223,6 +228,10 @@ export function NodeInspectorEditor({
   const handleIsolatedSessionChange = async (
     checked: boolean,
   ): Promise<void> => {
+    if (isProposed) {
+      setProposedIsolatedSession(checked);
+      return;
+    }
     if (isUpdatingSession) return;
     setIsUpdatingSession(true);
     try {
@@ -232,12 +241,20 @@ export function NodeInspectorEditor({
     }
   };
 
+  const effectiveIsolatedSession = isProposed
+    ? (proposedIsolatedSession ?? node.isolatedSession)
+    : node.isolatedSession;
+
   const canSendPrompt =
     wsStatus === "connected" && promptText.trim().length > 0 && !isRunning;
 
   const handleSendPrompt = (): void => {
     if (!canSendPrompt) return;
-    const sent = sendPrompt(node.id, promptText.trim(), node.isolatedSession);
+    const sent = sendPrompt(
+      node.id,
+      promptText.trim(),
+      effectiveIsolatedSession,
+    );
     if (sent) {
       setDraft((prev) => withoutPromptDraft(prev));
     }
@@ -275,12 +292,16 @@ export function NodeInspectorEditor({
   const handleStagedDecision = async (
     status: "accepted" | "rejected",
   ): Promise<void> => {
-    if (!stagedCreateChange || pendingStagedDecision !== null) return;
-    const nextStatus =
-      stagedCreateChange.status === status ? "pending" : status;
+    if (!stagedCreateChange || pendingStagedDecision !== null || isRunning) {
+      return;
+    }
     setPendingStagedDecision(status);
     try {
-      await setStagedStatus(stagedCreateChange.id, nextStatus);
+      if (status === "accepted") {
+        await acceptStagedChange(stagedCreateChange.id);
+      } else {
+        await setStagedStatus(stagedCreateChange.id, "rejected");
+      }
     } finally {
       setPendingStagedDecision(null);
     }
@@ -323,15 +344,6 @@ export function NodeInspectorEditor({
                 </Badge>
               )}
 
-              {isProposed && stagedCreateChange?.status === "accepted" && (
-                <Badge
-                  variant="outline"
-                  className="border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300"
-                >
-                  Accepted
-                </Badge>
-              )}
-
               {isRunning && (
                 <Badge
                   variant="outline"
@@ -358,18 +370,12 @@ export function NodeInspectorEditor({
           <div className="flex items-center gap-2">
             <Button
               type="button"
-              variant={
-                stagedCreateChange?.status === "accepted"
-                  ? "default"
-                  : "outline"
-              }
+              variant="default"
               size="sm"
-              className={cn(
-                "flex-1 gap-1.5",
-                stagedCreateChange?.status === "accepted" &&
-                  "bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500",
-              )}
-              disabled={!stagedCreateChange || pendingStagedDecision !== null}
+              className="flex-1 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+              disabled={
+                !stagedCreateChange || pendingStagedDecision !== null || isRunning
+              }
               onClick={() => void handleStagedDecision("accepted")}
             >
               {pendingStagedDecision === "accepted" ? (
@@ -385,7 +391,9 @@ export function NodeInspectorEditor({
               variant="outline"
               size="sm"
               className="flex-1 gap-1.5 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
-              disabled={!stagedCreateChange || pendingStagedDecision !== null}
+              disabled={
+                !stagedCreateChange || pendingStagedDecision !== null || isRunning
+              }
               onClick={() => void handleStagedDecision("rejected")}
             >
               {pendingStagedDecision === "rejected" ? (
@@ -590,36 +598,32 @@ export function NodeInspectorEditor({
             )}
           </section>
 
-          {!isProposed && (
-            <>
-              <Separator />
+          <Separator />
 
-              <NodePromptSection
-                nodeId={node.id}
-                nodeName={node.name}
-                isolatedSession={node.isolatedSession}
-                promptText={promptText}
-                wsStatus={wsStatus}
-                storeError={storeError}
-                isRunning={isRunning}
-                isUpdatingSession={isUpdatingSession}
-                canSendPrompt={canSendPrompt}
-                history={history}
-                onIsolatedSessionChange={handleIsolatedSessionChange}
-                onPromptChange={(value) =>
-                  setDraft((prev) => ({ ...prev, prompt: value }))
-                }
-                onPromptKeyDown={handlePromptKeyDown}
-                onClearPrompt={() =>
-                  setDraft((prev) => ({ ...prev, prompt: "" }))
-                }
-                onSendPrompt={handleSendPrompt}
-                onCancelPrompt={() =>
-                  cancelPrompt(node.id, node.isolatedSession)
-                }
-              />
-            </>
-          )}
+          <NodePromptSection
+            nodeId={node.id}
+            nodeName={node.name}
+            isolatedSession={effectiveIsolatedSession}
+            promptText={promptText}
+            wsStatus={wsStatus}
+            storeError={storeError}
+            isRunning={isRunning}
+            isUpdatingSession={isUpdatingSession}
+            canSendPrompt={canSendPrompt}
+            history={history}
+            onIsolatedSessionChange={handleIsolatedSessionChange}
+            onPromptChange={(value) =>
+              setDraft((prev) => ({ ...prev, prompt: value }))
+            }
+            onPromptKeyDown={handlePromptKeyDown}
+            onClearPrompt={() =>
+              setDraft((prev) => ({ ...prev, prompt: "" }))
+            }
+            onSendPrompt={handleSendPrompt}
+            onCancelPrompt={() =>
+              cancelPrompt(node.id, effectiveIsolatedSession)
+            }
+          />
         </div>
       </ScrollArea>
     </div>

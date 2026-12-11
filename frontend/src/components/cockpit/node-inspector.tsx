@@ -145,11 +145,11 @@ export function NodeInspector() {
   }, [activePreviewEdges]);
 
   const nodeHistory = useMemo(() => {
-    if (!activeProject || !selectedNode || isProposed) return [];
+    if (!activeProject || !selectedNode) return [];
     return activeProject.promptHistory.filter(
       (entry) => entry.nodeId === selectedNode.id,
     );
-  }, [activeProject, selectedNode, isProposed]);
+  }, [activeProject, selectedNode]);
 
   const subtreeNodeIds = useMemo(() => {
     if (!activeProject || !selectedNode || isProposed) return new Set<string>();
@@ -190,9 +190,8 @@ export function NodeInspector() {
   }
 
   const isRunning =
-    !isProposed &&
-    (Boolean(runningNodeIds[selectedNode.id]) ||
-      nodeHistory.some((entry) => entry.status === "running"));
+    Boolean(runningNodeIds[selectedNode.id]) ||
+    nodeHistory.some((entry) => entry.status === "running");
 
   return (
     <NodeInspectorEditor

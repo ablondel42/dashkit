@@ -9,6 +9,7 @@ import {
   removeRunningNode,
   resolveArchitectureFocusNodeId,
   resolveSelectedNodeId,
+  syncNodePromptOnProject,
   upsertProjectSummary,
   upsertPromptEntry,
   upsertToolCall,
@@ -97,14 +98,14 @@ export function applyWsServerEvent(
         };
 
         const promptText = startedEntry.prompt.trim();
-        const nextNodes =
+        const syncedProject =
           promptText.length > 0
-            ? state.activeProject.nodes.map((node) =>
-                node.id === event.nodeId
-                  ? { ...node, prompt: promptText }
-                  : node,
+            ? syncNodePromptOnProject(
+                state.activeProject,
+                event.nodeId,
+                promptText,
               )
-            : state.activeProject.nodes;
+            : state.activeProject;
 
         const nextHistory = upsertPromptEntry(
           state.activeProject.promptHistory,
@@ -118,8 +119,7 @@ export function applyWsServerEvent(
           error: null,
           runningNodeIds: nextRunning,
           activeProject: {
-            ...state.activeProject,
-            nodes: nextNodes,
+            ...syncedProject,
             promptHistory: nextHistory,
           },
         };

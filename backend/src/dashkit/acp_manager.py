@@ -57,12 +57,25 @@ def parse_acp_command(raw: str | None) -> list[str]:
     return parts
 
 
+def _find_node_for_prompt(project: Project, node_id: str) -> tuple[GraphNode | None, bool]:
+    """Resolve a committed or projected node for prompting and report whether it is proposed."""
+    committed = next((n for n in project.nodes if n.id == node_id), None)
+    proj_nodes, _ = compute_projected_graph(project)
+    projected = next((n for n in proj_nodes if n.id == node_id), None)
+    if committed is not None:
+        return (projected or committed, False)
+    if projected is not None:
+        return (projected, True)
+    return (None, False)
+
+
 def build_prompt_envelope(
     project: Project,
     node: GraphNode,
     user_prompt: str,
     *,
     diagram_view: str = "architecture",
+    is_proposed: bool = False,
 ) -> str:
     """Build a structured graph-context prompt envelope instructing graph-only MCP usage."""
     view = "graph" if diagram_view == "graph" else "architecture"
@@ -131,7 +144,18 @@ def build_prompt_envelope(
             ]
         )
     else:
+        proposed_rule = (
+            [
+                f"- This node {node.id!r} is currently a PROPOSED (staged, awaiting acceptance) "
+                "node. To modify its name, description, tags, container_type, or parent before "
+                f"acceptance, call stage_update_node(node_id={node.id!r}, ...). To add "
+                f"sub-components beneath it, call stage_create_node(parent_id={node.id!r}, ...)."
+            ]
+            if is_proposed
+            else []
+        )
         view_rules = [
+            *proposed_rule,
             f"- You are decomposing or refining the focused node {node.id!r} ({node.name}), "
             "NOT redesigning the top-level system.",
             "- Attach every new sub-component or module you create beneath this node by "
@@ -171,6 +195,7 @@ def build_prompt_envelope(
             f"- parentId: {node.parent_id}",
             f"- tags: {tags_text}",
             f"- description: {node.description or '(none)'}",
+            *(["- status: proposed (staged, awaiting acceptance)"] if is_proposed else []),
             "Direct Neighbors:",
             *neighbor_lines,
             "",
@@ -390,10 +415,20 @@ class SessionManager:
         async with self.store.get_lock(project_id):
             project = self.store.load_unlocked(project_id)
             if sync_node_prompt:
+                matched_committed = False
                 for node in project.nodes:
                     if node.id == entry.node_id:
                         node.prompt = entry.prompt
+                        matched_committed = True
                         break
+                if not matched_committed:
+                    for change in project.staged_changes:
+                        if change.status == "rejected" or change.op != "create_node":
+                            continue
+                        payload_id = change.payload.get("id")
+                        if change.target_id == entry.node_id or payload_id == entry.node_id:
+                            change.payload["prompt"] = entry.prompt
+                            break
             for idx, existing in enumerate(project.prompt_history):
                 if existing.id == entry.id:
                     project.prompt_history[idx] = entry.model_copy(deep=True)
@@ -417,7 +452,7 @@ class SessionManager:
             raise ValueError("Prompt text cannot be empty")
 
         project = await self.store.get_project(project_id)
-        node = next((n for n in project.nodes if n.id == node_id), None)
+        node, _ = _find_node_for_prompt(project, node_id)
         if node is None:
             raise EntityNotFoundError(f"Node '{node_id}' not found in project '{project_id}'")
 
@@ -454,12 +489,14 @@ class SessionManager:
                 assert session.session_id is not None
 
                 fresh_project = await self.store.get_project(project_id)
-                fresh_node = next((n for n in fresh_project.nodes if n.id == node_id), node)
+                found_fresh, is_proposed = _find_node_for_prompt(fresh_project, node_id)
+                fresh_node = found_fresh or node
                 envelope = build_prompt_envelope(
                     fresh_project,
                     fresh_node,
                     cleaned_prompt,
                     diagram_view=diagram_view,
+                    is_proposed=is_proposed,
                 )
 
                 session.active_node_id = node_id

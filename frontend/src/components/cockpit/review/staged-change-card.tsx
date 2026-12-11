@@ -11,7 +11,7 @@ import {
 } from "@/lib/payload";
 import { computeUpdateDiffs, getOpBadgeMeta } from "@/lib/review-diff";
 import { cn } from "@/lib/utils";
-import type { StagedChange, StagedStatus } from "@/types/cockpit";
+import type { StagedChange } from "@/types/cockpit";
 
 interface StagedChangeCardProps {
   change: StagedChange;
@@ -19,20 +19,21 @@ interface StagedChangeCardProps {
   warning: string | null;
   isUpdating: boolean;
   onSelectSourceNode: (nodeId: string) => void;
-  onSetStatus: (changeId: string, status: StagedStatus) => void;
+  onAccept: (changeId: string) => void;
+  onToggleReject: (changeId: string, nextStatus: "rejected" | "pending") => void;
 }
 
-/** Render one staged node change proposal with diff details and status toggle buttons. */
+/** Render one staged node change proposal with diff details and accept/reject buttons. */
 export function StagedChangeCard({
   change,
   nodeNameById,
   warning,
   isUpdating,
   onSelectSourceNode,
-  onSetStatus,
+  onAccept,
+  onToggleReject,
 }: StagedChangeCardProps) {
   const opMeta = getOpBadgeMeta(change.op);
-  const isAccepted = change.status === "accepted";
   const isRejected = change.status === "rejected";
 
   const nodeTitle =
@@ -76,9 +77,7 @@ export function StagedChangeCard({
         "space-y-2.5 rounded-lg border p-3 transition-colors",
         isRejected
           ? "border-dashed border-border bg-muted/25 opacity-65"
-          : isAccepted
-            ? "border-emerald-500/40 bg-emerald-500/[0.04]"
-            : "border-border bg-background/70",
+          : "border-border bg-background/70",
       )}
     >
       {/* Top Badges & Target */}
@@ -92,14 +91,6 @@ export function StagedChangeCard({
               {opMeta.label}
             </Badge>
 
-            {isAccepted && (
-              <Badge
-                variant="outline"
-                className="h-5 border-emerald-500/30 bg-emerald-500/10 px-1.5 text-[10px] text-emerald-700 dark:text-emerald-300"
-              >
-                Accepted
-              </Badge>
-            )}
             {isRejected && (
               <Badge
                 variant="outline"
@@ -221,18 +212,13 @@ export function StagedChangeCard({
         <Button
           type="button"
           size="xs"
-          variant={isAccepted ? "default" : "outline"}
+          variant="default"
           disabled={isUpdating}
-          onClick={() =>
-            onSetStatus(change.id, isAccepted ? "pending" : "accepted")
-          }
-          className={cn(
-            isAccepted &&
-              "bg-emerald-600 text-white hover:bg-emerald-600/90 dark:bg-emerald-600 dark:hover:bg-emerald-600/90",
-          )}
+          onClick={() => onAccept(change.id)}
+          className="bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500"
         >
           <Check className="size-3" />
-          {isAccepted ? "Accepted" : "Accept"}
+          Accept
         </Button>
 
         <Button
@@ -241,7 +227,7 @@ export function StagedChangeCard({
           variant={isRejected ? "destructive" : "outline"}
           disabled={isUpdating}
           onClick={() =>
-            onSetStatus(change.id, isRejected ? "pending" : "rejected")
+            onToggleReject(change.id, isRejected ? "pending" : "rejected")
           }
         >
           <X className="size-3" />

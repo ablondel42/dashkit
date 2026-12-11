@@ -272,7 +272,29 @@ class MockACPAgent(Agent):
             )
             existing_ids = {n["id"] for n in graph.get("nodes", [])}
 
-            if "decompose_child" in text:
+            if "refine_proposed" in text:
+                focused_id = "system"
+                for line in text.splitlines():
+                    if line.startswith("- id: "):
+                        focused_id = line[len("- id: ") :].strip()
+                        break
+                await self._call_tracked_mcp_tool(
+                    session_id,
+                    mcp_session,
+                    f"tc-refine-{session.turn_count}",
+                    "stage_update_node",
+                    {
+                        "node_id": focused_id,
+                        "description": "Refined API gateway before acceptance",
+                        "tags": ["gateway", "refined"],
+                        "summary": "Refine proposed node spec",
+                    },
+                )
+                summary = (
+                    f"Refined proposed node {focused_id} "
+                    f"(session={session_id}, turn={session.turn_count})."
+                )
+            elif "decompose_child" in text:
                 prefix = f"t{session.turn_count}-{session_id[-4:]}"
                 sub_id = (
                     "metrics-strip"

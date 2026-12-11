@@ -24,7 +24,6 @@ export type EdgeFilterMode = "all" | "hierarchy" | "relation";
 export type GhostDiffKind = "proposed" | "modified" | "deleted";
 export type WsConnectionStatus = "connecting" | "connected" | "disconnected";
 export type CockpitTab = "inspector" | "review";
-export type ApplyStagedMode = "all_non_rejected" | "accepted_only";
 
 export interface GraphNode {
   id: string;

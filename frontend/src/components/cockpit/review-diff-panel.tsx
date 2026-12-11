@@ -19,7 +19,6 @@ import { computeDependencyWarnings } from "@/lib/review-diff";
 import { isNodeStagedChange } from "@/lib/staging";
 import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
-import type { ApplyStagedMode, StagedStatus } from "@/types/cockpit";
 import type { ApplyFeedback } from "@/types/review";
 
 /**
@@ -29,6 +28,9 @@ import type { ApplyFeedback } from "@/types/review";
 export function ReviewDiffPanel() {
   const activeProject = useCockpitStore((state) => state.activeProject);
   const storeError = useCockpitStore((state) => state.error);
+  const acceptStagedChange = useCockpitStore(
+    (state) => state.acceptStagedChange,
+  );
   const setStagedStatus = useCockpitStore((state) => state.setStagedStatus);
   const applyStaged = useCockpitStore((state) => state.applyStaged);
   const discardStaged = useCockpitStore((state) => state.discardStaged);
@@ -62,14 +64,12 @@ export function ReviewDiffPanel() {
 
   const counts = useMemo(() => {
     let pending = 0;
-    let accepted = 0;
     let rejected = 0;
     for (const change of nodeChanges) {
-      if (change.status === "pending") pending += 1;
-      else if (change.status === "accepted") accepted += 1;
-      else rejected += 1;
+      if (change.status === "rejected") rejected += 1;
+      else pending += 1;
     }
-    return { pending, accepted, rejected, applicable: pending + accepted };
+    return { pending, rejected, applicable: pending };
   }, [nodeChanges]);
 
   const canApplyAll =
@@ -105,9 +105,9 @@ export function ReviewDiffPanel() {
     [activeProject?.nodes, stagedChanges, nodeNameById],
   );
 
-  const handleSetStatus = async (
+  const handleToggleReject = async (
     changeId: string,
-    status: StagedStatus,
+    status: "rejected" | "pending",
   ): Promise<void> => {
     setApplyFeedback(null);
     setUpdatingIds((prev) => ({ ...prev, [changeId]: true }));
@@ -122,13 +122,40 @@ export function ReviewDiffPanel() {
     }
   };
 
-  const handleApply = async (mode: ApplyStagedMode): Promise<void> => {
+  const handleAccept = async (changeId: string): Promise<void> => {
+    if (isApplying || isDiscarding) return;
+    setApplyFeedback(null);
+    setUpdatingIds((prev) => ({ ...prev, [changeId]: true }));
+    const nodeChangeIds = new Set(nodeChanges.map((change) => change.id));
+    try {
+      const result = await acceptStagedChange(changeId);
+      if (result) {
+        const appliedNodeCount = result.appliedIds.filter((id) =>
+          nodeChangeIds.has(id),
+        ).length;
+        const appliedCount =
+          appliedNodeCount > 0 ? appliedNodeCount : result.appliedIds.length;
+        setApplyFeedback({
+          appliedCount,
+          skippedCount: 0,
+        });
+      }
+    } finally {
+      setUpdatingIds((prev) => {
+        const next = { ...prev };
+        delete next[changeId];
+        return next;
+      });
+    }
+  };
+
+  const handleApply = async (): Promise<void> => {
     if (isApplying || isDiscarding) return;
     setIsApplying(true);
     setApplyFeedback(null);
     const nodeChangeIds = new Set(nodeChanges.map((change) => change.id));
     try {
-      const result = await applyStaged(mode);
+      const result = await applyStaged();
       if (result) {
         const appliedCount =
           nodeChangeIds.size > 0
@@ -166,10 +193,8 @@ export function ReviewDiffPanel() {
 
   const primaryApplyLabel =
     nodeChanges.length === 0 && hasApplicableEdges
-      ? "Apply Changes"
-      : counts.accepted > 0 && counts.pending === 0
-        ? `Apply Accepted (${counts.accepted})`
-        : `Apply Changes (${counts.applicable})`;
+      ? "Accept All"
+      : `Accept All (${counts.applicable})`;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -192,17 +217,6 @@ export function ReviewDiffPanel() {
             variant="outline"
             className={cn(
               "h-5 px-2 text-[10px]",
-              counts.accepted > 0
-                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                : "text-muted-foreground",
-            )}
-          >
-            {counts.accepted} accepted
-          </Badge>
-          <Badge
-            variant="outline"
-            className={cn(
-              "h-5 px-2 text-[10px]",
               counts.rejected > 0
                 ? "border-destructive/30 bg-destructive/10 text-destructive"
                 : "text-muted-foreground",
@@ -219,7 +233,7 @@ export function ReviewDiffPanel() {
             size="sm"
             className="flex-1"
             disabled={!canApplyAll || isApplying || isDiscarding}
-            onClick={() => void handleApply("all_non_rejected")}
+            onClick={() => void handleApply()}
           >
             {isApplying ? (
               <Loader2 className="size-3.5 animate-spin" />
@@ -245,21 +259,6 @@ export function ReviewDiffPanel() {
             Discard All
           </Button>
         </div>
-
-        {counts.accepted > 0 && counts.pending > 0 && (
-          <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] text-muted-foreground">
-            <span>Only commit explicitly accepted items?</span>
-            <Button
-              type="button"
-              size="xs"
-              variant="secondary"
-              disabled={isApplying || isDiscarding}
-              onClick={() => void handleApply("accepted_only")}
-            >
-              Apply Accepted Only ({counts.accepted})
-            </Button>
-          </div>
-        )}
 
         {applyFeedback && (
           <div
@@ -348,8 +347,9 @@ export function ReviewDiffPanel() {
                 warning={dependencyWarnings.get(change.id) ?? null}
                 isUpdating={Boolean(updatingIds[change.id])}
                 onSelectSourceNode={handleSelectSourceNode}
-                onSetStatus={(changeId, status) =>
-                  void handleSetStatus(changeId, status)
+                onAccept={(changeId) => void handleAccept(changeId)}
+                onToggleReject={(changeId, status) =>
+                  void handleToggleReject(changeId, status)
                 }
               />
             ))}

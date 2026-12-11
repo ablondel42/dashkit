@@ -2,7 +2,6 @@
 
 import type { StoreApi } from "zustand";
 import type {
-  ApplyStagedMode,
   ApplyStagedResponse,
   CockpitTab,
   CreateNodeInput,
@@ -55,7 +54,8 @@ export interface CockpitState {
   ) => boolean;
   cancelPrompt: (nodeId?: string, isolatedSession?: boolean) => boolean;
   setStagedStatus: (changeId: string, status: StagedStatus) => Promise<void>;
-  applyStaged: (mode?: ApplyStagedMode) => Promise<ApplyStagedResponse | null>;
+  acceptStagedChange: (changeId: string) => Promise<ApplyStagedResponse | null>;
+  applyStaged: () => Promise<ApplyStagedResponse | null>;
   discardStaged: () => Promise<void>;
   setSelectedNodeId: (
     nodeId: string | null,

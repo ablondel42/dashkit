@@ -1,18 +1,20 @@
 /** Staging review, apply, and discard actions for the cockpit Zustand store. */
 
 import {
+  acceptStagedChange as apiAcceptStagedChange,
   applyStagedChanges as apiApplyStagedChanges,
   discardStagedChanges as apiDiscardStagedChanges,
   setStagedChangeStatus as apiSetStagedChangeStatus,
 } from "@/lib/api";
-import {
-  computeAcceptedOnlyEdgeStatusUpdates,
-  computeLinkedDeleteEdgeStatusUpdates,
-} from "@/lib/staging";
+import { computeLinkedDeleteEdgeStatusUpdates } from "@/lib/staging";
 import { buildStagingMutationPatch, toErrorMessage } from "@/store/helpers";
 import type { CockpitGet, CockpitSet, CockpitState } from "@/types/store";
 
-type StagingActionKeys = "setStagedStatus" | "applyStaged" | "discardStaged";
+type StagingActionKeys =
+  | "setStagedStatus"
+  | "acceptStagedChange"
+  | "applyStaged"
+  | "discardStaged";
 
 /** Create staged diff review, apply, and discard actions with edge status synchronization. */
 export function createStagingActions(
@@ -48,22 +50,26 @@ export function createStagingActions(
       }
     },
 
-    applyStaged: async (mode = "all_non_rejected") => {
+    acceptStagedChange: async (changeId) => {
       const project = get().activeProject;
       if (!project) return null;
       set({ error: null });
       try {
-        if (mode === "accepted_only") {
-          const edgeUpdates = computeAcceptedOnlyEdgeStatusUpdates(project);
-          for (const item of edgeUpdates) {
-            await apiSetStagedChangeStatus(
-              project.id,
-              item.changeId,
-              item.status,
-            );
-          }
-        }
-        const result = await apiApplyStagedChanges(project.id, mode);
+        const result = await apiAcceptStagedChange(project.id, changeId);
+        set((state) => buildStagingMutationPatch(state, result.project));
+        return result;
+      } catch (err) {
+        set({ error: toErrorMessage(err) });
+        return null;
+      }
+    },
+
+    applyStaged: async () => {
+      const project = get().activeProject;
+      if (!project) return null;
+      set({ error: null });
+      try {
+        const result = await apiApplyStagedChanges(project.id);
         set((state) => buildStagingMutationPatch(state, result.project));
         return result;
       } catch (err) {

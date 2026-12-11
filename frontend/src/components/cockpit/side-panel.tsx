@@ -27,15 +27,13 @@ export function SidePanel() {
     (state) => state.activeProject?.stagedChanges,
   );
 
-  const { pendingCount, acceptedCount } = useMemo(() => {
+  const pendingCount = useMemo(() => {
     let pending = 0;
-    let accepted = 0;
     for (const change of stagedChanges ?? []) {
       if (!isNodeStagedChange(change)) continue;
-      if (change.status === "pending") pending += 1;
-      else if (change.status === "accepted") accepted += 1;
+      if (change.status !== "rejected") pending += 1;
     }
-    return { pendingCount: pending, acceptedCount: accepted };
+    return pending;
   }, [stagedChanges]);
 
   if (!sidePanelOpen) {
@@ -47,8 +45,6 @@ export function SidePanel() {
       setActiveTab(value);
     }
   };
-
-  const badgeCount = pendingCount > 0 ? pendingCount : acceptedCount;
 
   return (
     <aside
@@ -76,19 +72,14 @@ export function SidePanel() {
                   "h-4 min-w-4 px-1 text-[10px] leading-none",
                   pendingCount > 0 &&
                     "bg-amber-500 text-white dark:bg-amber-400 dark:text-zinc-950",
-                  pendingCount === 0 &&
-                    acceptedCount > 0 &&
-                    "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
                 )}
                 title={
                   pendingCount > 0
                     ? `${pendingCount} pending staged change${pendingCount === 1 ? "" : "s"}`
-                    : acceptedCount > 0
-                      ? `${acceptedCount} accepted change${acceptedCount === 1 ? "" : "s"} ready to apply`
-                      : "No pending staged changes"
+                    : "No pending staged changes"
                 }
               >
-                {badgeCount}
+                {pendingCount}
               </Badge>
             </TabsTrigger>
           </TabsList>

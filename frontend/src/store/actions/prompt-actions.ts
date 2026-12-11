@@ -1,5 +1,6 @@
 /** Prompt send and cancellation actions routed over the active project WebSocket. */
 
+import { syncNodePromptOnProject } from "@/store/helpers";
 import type {
   CockpitGet,
   CockpitSet,
@@ -36,12 +37,7 @@ export function createPromptActions(
         error: null,
         runningNodeIds: { ...state.runningNodeIds, [nodeId]: true },
         activeProject: state.activeProject
-          ? {
-              ...state.activeProject,
-              nodes: state.activeProject.nodes.map((node) =>
-                node.id === nodeId ? { ...node, prompt: trimmed } : node,
-              ),
-            }
+          ? syncNodePromptOnProject(state.activeProject, nodeId, trimmed)
           : state.activeProject,
       }));
       return true;
