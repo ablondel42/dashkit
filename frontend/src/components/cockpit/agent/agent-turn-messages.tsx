@@ -22,6 +22,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { ResponseInspectorDialog } from "@/components/cockpit/response-inspector-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import {
   Message,
@@ -71,7 +72,7 @@ interface AgentTurnMessagesProps {
 const RING_RADIUS = 5.5;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
-/** Compact circular progress indicator showing percentage of ACP context window used. */
+/** Compact colored badge with circular progress ring showing ACP context window usage. */
 export const ContextUsageIndicator = memo(function ContextUsageIndicator({
   usage,
   showTitle = true,
@@ -83,27 +84,27 @@ export const ContextUsageIndicator = memo(function ContextUsageIndicator({
   const clampedPercent = hasUsage
     ? Math.max(0, Math.min(100, usage.percent))
     : 0;
+  const roundedPercent = Math.round(clampedPercent);
   const dashOffset = RING_CIRCUMFERENCE * (1 - clampedPercent / 100);
   const label =
-    clampedPercent > 0 && clampedPercent < 1
-      ? "<1%"
-      : `${Math.round(clampedPercent)}%`;
+    clampedPercent > 0 && clampedPercent < 1 ? "<1%" : `${roundedPercent}%`;
   const toneClass =
-    clampedPercent >= 90
-      ? "text-destructive"
-      : clampedPercent >= 75
-        ? "text-amber-600 dark:text-amber-400"
-        : "text-muted-foreground";
+    roundedPercent > 70
+      ? "border-red-500/40 bg-red-500/15 text-red-600 dark:text-red-400"
+      : roundedPercent >= 50
+        ? "border-orange-500/40 bg-orange-500/15 text-orange-600 dark:text-orange-400"
+        : "border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400";
   const tooltip = hasUsage
     ? `${formatTokenCount(usage.used)} / ${formatTokenCount(usage.size)} tokens (${clampedPercent}% of context window)`
     : "0% of context window";
 
   return (
-    <span
+    <Badge
+      variant="outline"
       title={showTitle ? tooltip : undefined}
       aria-label={`Context usage ${label}`}
       className={cn(
-        "inline-flex items-center gap-1 font-mono text-[10px] tabular-nums",
+        "h-5 cursor-default gap-1 px-2 font-mono text-[11px] font-medium tabular-nums",
         toneClass,
       )}
     >
@@ -118,7 +119,7 @@ export const ContextUsageIndicator = memo(function ContextUsageIndicator({
           r={RING_RADIUS}
           fill="none"
           stroke="currentColor"
-          strokeOpacity="0.25"
+          strokeOpacity="0.3"
           strokeWidth="2"
         />
         <circle
@@ -134,7 +135,7 @@ export const ContextUsageIndicator = memo(function ContextUsageIndicator({
         />
       </svg>
       <span>{label}</span>
-    </span>
+    </Badge>
   );
 });
 
@@ -728,10 +729,7 @@ function AgentTurnMessagesInner({
   return (
     <>
       {hasPrompt && (
-        <MessageScrollerItem
-          messageId={`${entry.id}:user`}
-          scrollAnchor
-        >
+        <MessageScrollerItem messageId={`${entry.id}:user`}>
           <Message align="end">
             <MessageContent className="gap-1">
               <Bubble

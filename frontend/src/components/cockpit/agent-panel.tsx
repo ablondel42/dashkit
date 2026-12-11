@@ -1,12 +1,11 @@
 /** Right-hand collapsible Agent chat panel built on shadcn AI Elements Chat primitives. */
 
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { ScrollArea as ScrollAreaPrimitive } from "@base-ui/react/scroll-area";
 import {
   AlertCircle,
   ArrowUp,
-  Check,
   MessageCircleDashed,
   Sparkles,
   Square,
@@ -80,10 +79,6 @@ const AgentMessageList = memo(function AgentMessageList({
             <MessageCircleDashed />
           </EmptyMedia>
           <EmptyTitle>Ask the agent</EmptyTitle>
-          <EmptyDescription>
-            Send a prompt below to analyze code or propose staged updates for{" "}
-            {nodeName}.
-          </EmptyDescription>
         </EmptyHeader>
       </Empty>
     );
@@ -107,7 +102,9 @@ const AgentMessageList = memo(function AgentMessageList({
               role="log"
               aria-busy={isRunning}
               style={{ minWidth: 0 }}
-              render={<MessageScrollerContent className="gap-5 px-4 py-4" />}
+              render={
+                <MessageScrollerContent className="justify-end gap-5 px-4 py-4" />
+              }
             >
               {history.map((entry) => (
                 <AgentTurnMessages
@@ -144,7 +141,6 @@ function AgentPanelBody({
   wsStatus,
 }: AgentPanelBodyProps) {
   const storeError = useCockpitStore((state) => state.error);
-  const clearNodeContext = useCockpitStore((state) => state.clearNodeContext);
   const sendPrompt = useCockpitStore((state) => state.sendPrompt);
   const cancelPrompt = useCockpitStore((state) => state.cancelPrompt);
   const revertPrompt = useCockpitStore((state) => state.revertPrompt);
@@ -153,51 +149,16 @@ function AgentPanelBody({
     history.length === 0 ? node.prompt : "",
   );
   const [revertingEntryId, setRevertingEntryId] = useState<string | null>(null);
-  const [isClearingContext, setIsClearingContext] = useState(false);
-  const [contextCleared, setContextCleared] = useState(false);
-  const clearTimerRef = useRef<number | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
-
-  useEffect(() => {
-    return () => {
-      if (clearTimerRef.current !== null) {
-        window.clearTimeout(clearTimerRef.current);
-      }
-    };
-  }, []);
 
   const canSendPrompt =
     wsStatus === "connected" && promptText.trim().length > 0 && !isRunning;
   const activeScope = node.isolatedSession ? `node:${node.id}` : "project";
   const activeUsage = useScopeContextUsage(activeScope);
 
-  const handleClearContext = async (): Promise<void> => {
-    if (isRunning || isClearingContext) return;
-    setIsClearingContext(true);
-    try {
-      const cleared = await clearNodeContext(node.id);
-      if (cleared) {
-        setContextCleared(true);
-        if (clearTimerRef.current !== null) {
-          window.clearTimeout(clearTimerRef.current);
-        }
-        clearTimerRef.current = window.setTimeout(() => {
-          setContextCleared(false);
-          clearTimerRef.current = null;
-        }, 1500);
-      }
-    } finally {
-      setIsClearingContext(false);
-    }
-  };
-
   const handleSendPrompt = (): void => {
     if (!canSendPrompt) return;
-    const sent = sendPrompt(
-      node.id,
-      promptText.trim(),
-      node.isolatedSession,
-    );
+    const sent = sendPrompt(node.id, promptText.trim(), node.isolatedSession);
     if (sent) {
       setPromptText("");
     }
@@ -253,7 +214,7 @@ function AgentPanelBody({
       </div>
 
       {/* Pinned Bottom InputGroup Composer */}
-      <div className="shrink-0 space-y-2 border-t border-border bg-card p-3">
+      <div className="shrink-0 space-y-2 bg-card p-4">
         {storeError && (
           <div className="flex items-start gap-1.5 rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
             <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
@@ -261,11 +222,15 @@ function AgentPanelBody({
           </div>
         )}
 
-        <form ref={formRef} onSubmit={handleSubmit} className="w-full">
+        <form
+          ref={formRef}
+          onSubmit={handleSubmit}
+          className="w-full"
+        >
           <InputGroup
             className={cn(
               !isRunning &&
-                "has-disabled:bg-transparent has-disabled:opacity-100 dark:has-disabled:bg-input/30",
+                "has-disabled:bg-transparent! has-disabled:opacity-100! dark:has-disabled:bg-input/30!",
             )}
           >
             <InputGroupTextarea
@@ -277,41 +242,27 @@ function AgentPanelBody({
               className="min-h-14 max-h-40 text-xs leading-relaxed"
               disabled={isRunning}
             />
-            <InputGroupAddon align="block-end" className="pt-1">
+            <InputGroupAddon
+              align="block-end"
+              className="pt-1"
+            >
               <TooltipProvider delay={300}>
                 <Tooltip>
                   <TooltipTrigger
-                    render={
-                      <InputGroupButton
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        disabled={isRunning || isClearingContext}
-                        onClick={() => void handleClearContext()}
-                        aria-label="Clear context and start a new isolated session"
-                        className="text-xs text-muted-foreground hover:text-foreground"
-                      />
-                    }
+                    render={<span className="inline-flex cursor-default" />}
                   >
-                    {contextCleared ? (
-                      <>
-                        <Check className="size-3.5 text-emerald-500" />
-                        <span>Context cleared</span>
-                      </>
-                    ) : (
-                      <>
-                        <ContextUsageIndicator
-                          usage={activeUsage}
-                          showTitle={false}
-                        />
-                        <span>Clear context</span>
-                      </>
-                    )}
+                    <ContextUsageIndicator
+                      usage={activeUsage}
+                      showTitle={false}
+                    />
                   </TooltipTrigger>
-                  <TooltipContent side="top" sideOffset={6}>
+                  <TooltipContent
+                    side="top"
+                    sideOffset={6}
+                  >
                     {activeUsage && activeUsage.size > 0
-                      ? `${formatTokenCount(activeUsage.used)} / ${formatTokenCount(activeUsage.size)} tokens (${activeUsage.percent}%) — Click to start a fresh isolated session for this node.`
-                      : "Start a fresh isolated agent session for this node."}
+                      ? `${formatTokenCount(activeUsage.used)} / ${formatTokenCount(activeUsage.size)} tokens (${activeUsage.percent}% of context window)`
+                      : "0% of context window"}
                   </TooltipContent>
                 </Tooltip>
               </TooltipProvider>
