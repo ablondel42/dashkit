@@ -9,7 +9,7 @@ import type { GraphNode, StagedChange, StagedOp } from "@/types/cockpit";
 import type { FieldDiffEntry, OpBadgeMeta } from "@/types/review";
 
 /** Format a node reference ID with its human-readable name when known. */
-export function formatNodeReference(
+function formatNodeReference(
   nodeId: unknown,
   nodeNameById: Map<string, string>,
 ): string {
@@ -20,7 +20,7 @@ export function formatNodeReference(
 }
 
 /** Format a before/after field value from a staged node diff into readable text. */
-export function formatDiffValue(
+function formatDiffValue(
   key: string,
   value: unknown,
   nodeNameById: Map<string, string>,

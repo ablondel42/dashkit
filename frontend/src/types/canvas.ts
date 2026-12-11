@@ -5,7 +5,6 @@ import type {
   CockpitEdgeData,
   CockpitNodeData,
   MiniSatelliteNodeData,
-  SystemBoundaryNodeData,
 } from "@/types/cockpit";
 import type {
   ArchitectureBreadcrumb,
@@ -14,12 +13,6 @@ import type {
 
 /** React Flow node wrapping a primary cockpit system or component card. */
 export type CockpitFlowNode = Node<CockpitNodeData, "cockpit">;
-
-/** React Flow node wrapping a system boundary frame container. */
-export type SystemBoundaryFlowNode = Node<
-  SystemBoundaryNodeData,
-  "systemBoundary"
->;
 
 /** React Flow node wrapping a compact satellite badge around a ring node. */
 export type MiniSatelliteFlowNode = Node<
@@ -30,7 +23,6 @@ export type MiniSatelliteFlowNode = Node<
 /** Union of all node variants rendered on the React Flow cockpit canvas. */
 export type CockpitCanvasNode =
   | CockpitFlowNode
-  | SystemBoundaryFlowNode
   | MiniSatelliteFlowNode;
 
 /** React Flow edge rendered through Dashkit's custom RoutedEdge component. */

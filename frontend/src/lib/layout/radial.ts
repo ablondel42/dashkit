@@ -5,7 +5,6 @@ import type { Edge, Node } from "@xyflow/react";
 import {
   DEFAULT_NODE_HEIGHT,
   DEFAULT_NODE_WIDTH,
-  ENABLE_EDGE_ANIMATIONS,
   MINI_SATELLITE_SIZE,
   ROOT_NODE_HEIGHT,
   ROOT_NODE_WIDTH,
@@ -48,22 +47,16 @@ export function computeRadialLayout<
 ): RadialLayoutResult<TNode | TSatNode, TEdge> {
   const ROOT_DELAY_MS = 0;
   const ROOT_DURATION_MS = 160;
-  const RING_EDGE_DELAY_MS = 160;
-  const RING_EDGE_DURATION_MS = 190;
   const RING_NODE_DELAY_MS = 260;
   const RING_NODE_DURATION_MS = 220;
   const RING_VISIBLE_MS = RING_NODE_DELAY_MS + RING_NODE_DURATION_MS;
-  const SAT_EDGE_DELAY_MS = RING_VISIBLE_MS;
-  const SAT_EDGE_DURATION_MS = 240;
   const SAT_NODE_LEAD_MS = 120;
   const SAT_NODE_DURATION_MS = 360;
 
   const LIVE_GEN_RING_EDGE_STAGGER_MS = 140;
-  const LIVE_GEN_RING_EDGE_DURATION_MS = 520;
   const LIVE_GEN_RING_NODE_LEAD_MS = 200;
   const LIVE_GEN_RING_NODE_DURATION_MS = 560;
   const LIVE_GEN_SAT_EDGE_STAGGER_MS = 90;
-  const LIVE_GEN_SAT_EDGE_DURATION_MS = 460;
   const LIVE_GEN_SAT_NODE_LEAD_MS = 160;
   const LIVE_GEN_SAT_NODE_DURATION_MS = 520;
 
@@ -398,36 +391,28 @@ export function computeRadialLayout<
       : isSameScopeUpdate
         ? isLiveGen
           ? (() => {
-              const edgeDelayMs = newRingIdx * LIVE_GEN_RING_EDGE_STAGGER_MS;
+              const nodeDelayMs =
+                newRingIdx * LIVE_GEN_RING_EDGE_STAGGER_MS +
+                LIVE_GEN_RING_NODE_LEAD_MS;
               newRingIdx += 1;
               return {
-                edgeDelayMs,
-                edgeDurationMs: LIVE_GEN_RING_EDGE_DURATION_MS,
-                nodeDelayMs: edgeDelayMs + LIVE_GEN_RING_NODE_LEAD_MS,
+                nodeDelayMs,
                 nodeDurationMs: LIVE_GEN_RING_NODE_DURATION_MS,
               };
             })()
           : {
-              edgeDelayMs: 0,
-              edgeDurationMs: RING_EDGE_DURATION_MS,
               nodeDelayMs: 100,
               nodeDurationMs: RING_NODE_DURATION_MS,
             }
         : {
-            edgeDelayMs: RING_EDGE_DELAY_MS,
-            edgeDurationMs: RING_EDGE_DURATION_MS,
             nodeDelayMs: RING_NODE_DELAY_MS,
             nodeDurationMs: RING_NODE_DURATION_MS,
           };
 
     ringSchedulesById.set(node.id, ringSchedule);
     edgeScheduleByTargetId.set(node.id, {
-      delayMs: ENABLE_EDGE_ANIMATIONS
-        ? ringSchedule.edgeDelayMs
-        : ringSchedule.nodeDelayMs,
-      durationMs: ENABLE_EDGE_ANIMATIONS
-        ? ringSchedule.edgeDurationMs
-        : ringSchedule.nodeDurationMs,
+      delayMs: ringSchedule.nodeDelayMs,
+      durationMs: ringSchedule.nodeDurationMs,
     });
 
     positionedRing.push({
@@ -464,7 +449,7 @@ export function computeRadialLayout<
         ? Math.max(0, parentRemainingMs)
         : isSameScopeUpdate
           ? 0
-          : SAT_EDGE_DELAY_MS;
+          : RING_VISIBLE_MS;
     let newSatIdx = 0;
 
     satNodes.forEach((satNode, satIdx) => {
@@ -474,31 +459,25 @@ export function computeRadialLayout<
         ? preserved
         : isSameScopeUpdate && isLiveGen
           ? (() => {
-              const edgeDelayMs =
-                parentWaitMs + newSatIdx * LIVE_GEN_SAT_EDGE_STAGGER_MS;
+              const nodeDelayMs =
+                parentWaitMs +
+                newSatIdx * LIVE_GEN_SAT_EDGE_STAGGER_MS +
+                LIVE_GEN_SAT_NODE_LEAD_MS;
               newSatIdx += 1;
               return {
-                edgeDelayMs,
-                edgeDurationMs: LIVE_GEN_SAT_EDGE_DURATION_MS,
-                nodeDelayMs: edgeDelayMs + LIVE_GEN_SAT_NODE_LEAD_MS,
+                nodeDelayMs,
                 nodeDurationMs: LIVE_GEN_SAT_NODE_DURATION_MS,
               };
             })()
           : {
-              edgeDelayMs: parentWaitMs,
-              edgeDurationMs: SAT_EDGE_DURATION_MS,
               nodeDelayMs: parentWaitMs + SAT_NODE_LEAD_MS,
               nodeDurationMs: SAT_NODE_DURATION_MS,
             };
 
       satelliteSchedulesById.set(satNode.id, satSchedule);
       edgeScheduleByTargetId.set(satNode.id, {
-        delayMs: ENABLE_EDGE_ANIMATIONS
-          ? satSchedule.edgeDelayMs
-          : satSchedule.nodeDelayMs,
-        durationMs: ENABLE_EDGE_ANIMATIONS
-          ? satSchedule.edgeDurationMs
-          : satSchedule.nodeDurationMs,
+        delayMs: satSchedule.nodeDelayMs,
+        durationMs: satSchedule.nodeDurationMs,
       });
 
       positionedSatellites.push({

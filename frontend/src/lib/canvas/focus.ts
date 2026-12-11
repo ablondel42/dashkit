@@ -93,20 +93,6 @@ export function decorateDisplayNodes(
     const isSelected = selectedNodeId === node.id;
     const isRunning = Boolean(runningNodeIds[node.id]);
 
-    if (node.type === "systemBoundary") {
-      if (node.selected === isSelected && node.data.isRunning === isRunning) {
-        return node;
-      }
-      return {
-        ...node,
-        selected: isSelected,
-        data: {
-          ...node.data,
-          isRunning,
-        },
-      };
-    }
-
     if (node.type === "miniSatellite") {
       const highlighted = focusState.hover.highlightedNodeIds.has(node.id);
       const subtleHighlighted = focusState.hover.subtleHighlightedNodeIds.has(
@@ -116,14 +102,12 @@ export function decorateDisplayNodes(
         focusState.selection.highlightedNodeIds.has(node.id);
       const subtleSelectionHighlighted =
         focusState.selection.subtleHighlightedNodeIds.has(node.id);
-      const dimmed = false;
       if (
         Boolean(node.data.highlighted) === highlighted &&
         Boolean(node.data.subtleHighlighted) === subtleHighlighted &&
         Boolean(node.data.selectionHighlighted) === selectionHighlighted &&
         Boolean(node.data.subtleSelectionHighlighted) ===
           subtleSelectionHighlighted &&
-        Boolean(node.data.dimmed) === dimmed &&
         node.data.entranceReady === isArchEntranceReady
       ) {
         return node;
@@ -137,7 +121,6 @@ export function decorateDisplayNodes(
           subtleHighlighted,
           selectionHighlighted,
           subtleSelectionHighlighted,
-          dimmed,
         },
       };
     }
@@ -147,14 +130,12 @@ export function decorateDisplayNodes(
     const selectionHighlighted = focusState.selection.highlightedNodeIds.has(
       node.id,
     );
-    const dimmed = false;
     if (
       node.selected === isSelected &&
       node.data.isRunning === isRunning &&
       Boolean(node.data.highlighted) === highlighted &&
       Boolean(node.data.isFocusTarget) === isFocusTarget &&
       Boolean(node.data.selectionHighlighted) === selectionHighlighted &&
-      Boolean(node.data.dimmed) === dimmed &&
       node.data.entranceReady === isArchEntranceReady
     ) {
       return node;
@@ -169,7 +150,6 @@ export function decorateDisplayNodes(
         highlighted,
         isFocusTarget,
         selectionHighlighted,
-        dimmed,
       },
     };
   });
@@ -195,7 +175,6 @@ export function decorateDisplayEdges(
     );
     const subtleSelectionHighlighted =
       focusState.selection.subtleHighlightedEdgeIds.has(edge.id);
-    const dimmed = false;
     const nextZIndex = selectionHighlighted
       ? 6
       : highlighted
@@ -211,7 +190,6 @@ export function decorateDisplayEdges(
       Boolean(edge.data.selectionHighlighted) === selectionHighlighted &&
       Boolean(edge.data.subtleSelectionHighlighted) ===
         subtleSelectionHighlighted &&
-      Boolean(edge.data.dimmed) === dimmed &&
       edge.data.entranceReady === isArchEntranceReady &&
       (edge.zIndex ?? 0) === nextZIndex
     ) {
@@ -229,7 +207,6 @@ export function decorateDisplayEdges(
             subtleHighlighted,
             selectionHighlighted,
             subtleSelectionHighlighted,
-            dimmed,
           }
         : edge.data,
     };

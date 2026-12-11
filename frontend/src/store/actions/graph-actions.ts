@@ -1,7 +1,6 @@
 /** Committed node and edge mutation actions for the cockpit Zustand store. */
 
 import {
-  createEdge as apiCreateEdge,
   createNode as apiCreateNode,
   deleteEdge as apiDeleteEdge,
   deleteNode as apiDeleteNode,
@@ -10,13 +9,12 @@ import {
 } from "@/lib/api";
 import {
   buildGraphMutationPatch,
+  ensureRootExpanded,
   isRootSystemNode,
   preserveSelectionAfterMutation,
   resolveArchitectureFocusNodeId,
-  resolveNextRootCollapsed,
   toErrorMessage,
   upsertProjectSummary,
-  withRootCollapseState,
 } from "@/store/helpers";
 import type { CockpitGet, CockpitSet, CockpitState } from "@/types/store";
 
@@ -25,7 +23,6 @@ type GraphActionKeys =
   | "addChildNode"
   | "deleteNode"
   | "toggleCollapseNode"
-  | "connectNodes"
   | "deleteEdge"
   | "flipEdge";
 
@@ -66,25 +63,12 @@ export function createGraphActions(
         const createdNode = updated.nodes.find(
           (node) => !previousIds.has(node.id),
         );
-        set((state) => {
-          const rootNode = updated.nodes.find(isRootSystemNode);
-          const isAddingToRoot =
-            parentId === "system" || rootNode?.id === parentId;
-          const nextRootCollapsed = isAddingToRoot
-            ? false
-            : resolveNextRootCollapsed(
-                state.activeProject,
-                updated,
-                state.rootCollapsed,
-              );
-          return {
-            activeProject: withRootCollapseState(updated, nextRootCollapsed),
-            projects: upsertProjectSummary(state.projects, updated),
-            rootCollapsed: nextRootCollapsed,
-            selectedNodeId: createdNode?.id ?? state.selectedNodeId,
-            canvasFocusNodeId: null,
-          };
-        });
+        set((state) => ({
+          activeProject: ensureRootExpanded(updated),
+          projects: upsertProjectSummary(state.projects, updated),
+          selectedNodeId: createdNode?.id ?? state.selectedNodeId,
+          canvasFocusNodeId: null,
+        }));
       } catch (err) {
         set({ error: toErrorMessage(err) });
       }
@@ -97,11 +81,6 @@ export function createGraphActions(
       try {
         const updated = await apiDeleteNode(project.id, nodeId);
         set((state) => {
-          const nextRootCollapsed = resolveNextRootCollapsed(
-            state.activeProject,
-            updated,
-            state.rootCollapsed,
-          );
           const nextSelectedId =
             state.selectedNodeId === nodeId
               ? null
@@ -111,9 +90,8 @@ export function createGraphActions(
             state.architectureFocusNodeId,
           );
           return {
-            activeProject: withRootCollapseState(updated, nextRootCollapsed),
+            activeProject: ensureRootExpanded(updated),
             projects: upsertProjectSummary(state.projects, updated),
-            rootCollapsed: nextRootCollapsed,
             selectedNodeId: nextSelectedId,
             canvasFocusNodeId: null,
             architectureFocusNodeId: nextArchFocusId,
@@ -161,23 +139,6 @@ export function createGraphActions(
               ? { ...state.activeProject, nodes: previousNodes }
               : state.activeProject,
         }));
-      }
-    },
-
-    connectNodes: async (source, target, label = "", kind = "relation") => {
-      const project = get().activeProject;
-      if (!project || source === target) return;
-      set({ error: null });
-      try {
-        const updated = await apiCreateEdge(project.id, {
-          source,
-          target,
-          label,
-          kind,
-        });
-        set((state) => buildGraphMutationPatch(state, updated));
-      } catch (err) {
-        set({ error: toErrorMessage(err) });
       }
     },
 

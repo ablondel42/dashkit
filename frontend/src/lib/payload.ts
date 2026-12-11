@@ -1,5 +1,18 @@
 /** Pure helpers for reading dynamic camelCase or snake_case staging payload fields. */
 
+import type { ContainerType } from "@/types/cockpit";
+
+/** Verify whether an unknown value is a valid ContainerType string. */
+export function isContainerType(value: unknown): value is ContainerType {
+  return (
+    value === "webapp" ||
+    value === "service" ||
+    value === "database" ||
+    value === "queue" ||
+    value === "external"
+  );
+}
+
 /** Return a non-empty string as-is, or null otherwise. */
 export function readString(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;

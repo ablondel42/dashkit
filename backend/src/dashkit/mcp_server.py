@@ -10,7 +10,6 @@ import httpx
 from mcp.server.mcpserver import MCPServer
 
 logging.basicConfig(stream=sys.stderr, level=logging.WARNING)
-logger = logging.getLogger("dashkit.mcp_server")
 
 server = MCPServer(
     name="dashkit",

@@ -10,7 +10,7 @@ import type {
 } from "@/types/cockpit";
 
 /** Target change ID and desired review status for batch synchronization. */
-export interface StagedStatusUpdate {
+interface StagedStatusUpdate {
   changeId: string;
   status: StagedStatus;
 }

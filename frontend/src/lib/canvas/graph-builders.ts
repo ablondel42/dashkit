@@ -3,7 +3,6 @@
 import {
   DEFAULT_NODE_HEIGHT,
   DEFAULT_NODE_WIDTH,
-  ENABLE_EDGE_ANIMATIONS,
   GRAPH_STROKE_WIDTH,
   MAX_VISIBLE_SATELLITES,
   MINI_SATELLITE_SIZE,
@@ -11,7 +10,6 @@ import {
   ROOT_NODE_WIDTH,
 } from "@/constants/layout";
 import { extractPreservedArchSchedules } from "@/lib/canvas/entrance";
-import { resolveContainerType } from "@/lib/containerMeta";
 import { projectArchitectureGraph } from "@/lib/diagrams";
 import { filterCollapsedSubtrees } from "@/lib/layout/collapse";
 import { computeRadialLayout } from "@/lib/layout/radial";
@@ -31,7 +29,7 @@ import type {
 import type { PreviewEdge, PreviewGraph, PreviewNode } from "@/types/layout";
 
 /** Collect node IDs that act as hierarchy parents via parentId or hierarchy edges. */
-export function computeParentChildPresence(
+function computeParentChildPresence(
   nodes: PreviewNode[],
   edges: PreviewEdge[],
 ): Set<string> {
@@ -63,11 +61,9 @@ export function computeParentChildPresence(
 }
 
 /** Build a non-interactive styled React Flow edge from a preview edge descriptor. */
-export function buildFlowEdge(
+function buildFlowEdge(
   edge: PreviewEdge,
   options?: {
-    bidirectional?: boolean;
-    rolledUpCount?: number;
     entranceKey?: string;
     isSatellite?: boolean;
   },
@@ -113,10 +109,7 @@ export function buildFlowEdge(
       ghostState: edge.ghostState,
       route: null,
       ...(isSatellite ? { isSatellite: true } : {}),
-      bidirectional: options?.bidirectional ?? false,
-      rolledUpCount: options?.rolledUpCount ?? 1,
       highlighted: false,
-      dimmed: false,
       ...(options?.entranceKey ? { entranceKey: options.entranceKey } : {}),
     },
   };
@@ -128,35 +121,15 @@ export function assignEntranceDelays(
   direction: LayoutDirection,
   isLiveGeneration = false,
 ): CockpitCanvasNode[] {
-  const boundaryPosById = new Map<string, { x: number; y: number }>();
-  for (const node of nodes) {
-    if (node.type === "systemBoundary") {
-      boundaryPosById.set(node.id, node.position);
-    }
-  }
-
   const cardNodes = nodes.filter(
     (node): node is CockpitFlowNode => node.type === "cockpit",
   );
-  const absPosition = (node: CockpitFlowNode): { x: number; y: number } => {
-    const parentOffset = node.parentId
-      ? boundaryPosById.get(node.parentId)
-      : undefined;
-    return {
-      x: node.position.x + (parentOffset?.x ?? 0),
-      y: node.position.y + (parentOffset?.y ?? 0),
-    };
-  };
 
   const bucketSize = direction === "DOWN" ? 80 : 120;
-  const primaryCoord = (node: CockpitFlowNode): number => {
-    const abs = absPosition(node);
-    return direction === "DOWN" ? abs.y : abs.x;
-  };
-  const secondaryCoord = (node: CockpitFlowNode): number => {
-    const abs = absPosition(node);
-    return direction === "DOWN" ? abs.x : abs.y;
-  };
+  const primaryCoord = (node: CockpitFlowNode): number =>
+    direction === "DOWN" ? node.position.y : node.position.x;
+  const secondaryCoord = (node: CockpitFlowNode): number =>
+    direction === "DOWN" ? node.position.x : node.position.y;
 
   const layers = new Map<number, CockpitFlowNode[]>();
   for (const node of cardNodes) {
@@ -190,11 +163,8 @@ export function assignEntranceDelays(
     ...node,
     data: {
       ...node.data,
-      entranceDelayMs:
-        node.type === "systemBoundary" ? 0 : (delayById.get(node.id) ?? 0),
-      ...(isLiveGeneration && node.type !== "systemBoundary"
-        ? { entranceDurationMs: 520 }
-        : {}),
+      entranceDelayMs: delayById.get(node.id) ?? 0,
+      ...(isLiveGeneration ? { entranceDurationMs: 520 } : {}),
     },
   })) as CockpitCanvasNode[];
 }
@@ -211,23 +181,15 @@ export function applyFullGraphEdgeDelays(
       nodeDelayById.set(node.id, node.data.entranceDelayMs ?? 0);
     }
   }
-  const edgeDurationMs = ENABLE_EDGE_ANIMATIONS
-    ? isLiveGeneration
-      ? 480
-      : undefined
-    : isLiveGeneration
-      ? 520
-      : undefined;
+  const edgeDurationMs = isLiveGeneration ? 520 : undefined;
 
   return edges.map((edge) => {
     if (!edge.data) return edge;
-    if (ENABLE_EDGE_ANIMATIONS && edge.data.edge.kind !== "hierarchy") {
-      return edge;
-    }
     const targetDelay = nodeDelayById.get(edge.target) ?? 0;
-    const entranceDelayMs = ENABLE_EDGE_ANIMATIONS
-      ? Math.max(0, targetDelay - 100)
-      : Math.max(nodeDelayById.get(edge.source) ?? 0, targetDelay);
+    const entranceDelayMs = Math.max(
+      nodeDelayById.get(edge.source) ?? 0,
+      targetDelay,
+    );
     return {
       ...edge,
       data: {
@@ -323,20 +285,6 @@ export function buildArchitectureFlowGraph(options: {
     projection.breadcrumbs.length >= 2
       ? projection.breadcrumbs[projection.breadcrumbs.length - 2]
       : null;
-  const centerResolvedType =
-    projection.focusNode && projection.focusNode.kind !== "system"
-      ? (projection.resolvedTypesById.get(projection.focusNode.id) ??
-        resolveContainerType(projection.focusNode))
-      : undefined;
-
-  const hasProposedRootEdge = projection.focusNode
-    ? projection.edges.some(
-        (edge) =>
-          edge.ghostState === "proposed" &&
-          (edge.source === projection.focusNode!.id ||
-            edge.target === projection.focusNode!.id),
-      )
-    : false;
 
   const rootRfNode: CockpitFlowNode | null = projection.focusNode
     ? (() => {
@@ -352,15 +300,8 @@ export function buildArchitectureFlowGraph(options: {
           height: dims?.height ?? ROOT_NODE_HEIGHT,
           draggable: false,
           deletable: false,
-          ...(dims ? { measured: dims } : {}),
           data: {
             node: graphNode,
-            ...(centerResolvedType
-              ? {
-                  resolvedContainerType: centerResolvedType,
-                  isExternal: centerResolvedType === "external",
-                }
-              : {}),
             diagramView: "architecture",
             isFocusedSubtreeRoot: projection.isSubtree,
             parentFocusId: parentBreadcrumb?.id ?? null,
@@ -369,13 +310,12 @@ export function buildArchitectureFlowGraph(options: {
               projection.directChildCountById.get(previewNode.id) ?? 0,
             internalChildCount:
               projection.internalChildCountById.get(previewNode.id) ?? 0,
-            hiddenDescendantCount: projection.rootHiddenCount,
+            hiddenDescendantCount: 0,
             hasChildren: projection.rootHasChildren,
             isRunning: false,
             ghostState,
             layoutDirection,
             entranceKey: archScopeKey,
-            pulseWithEdgeSweep: hasProposedRootEdge,
           },
         };
       })()
@@ -385,9 +325,6 @@ export function buildArchitectureFlowGraph(options: {
     (previewNode) => {
       const dims = measuredDims.get(`${previewNode.id}:card`);
       const { ghostState, ...graphNode } = previewNode;
-      const resolvedType =
-        projection.resolvedTypesById.get(previewNode.id) ??
-        resolveContainerType(previewNode);
       return {
         id: previewNode.id,
         type: "cockpit",
@@ -397,11 +334,8 @@ export function buildArchitectureFlowGraph(options: {
         height: dims?.height ?? DEFAULT_NODE_HEIGHT,
         draggable: false,
         deletable: false,
-        ...(dims ? { measured: dims } : {}),
         data: {
           node: graphNode,
-          resolvedContainerType: resolvedType,
-          isExternal: resolvedType === "external",
           diagramView: "architecture",
           isFocusedSubtreeRoot: false,
           directChildCount:
@@ -443,9 +377,6 @@ export function buildArchitectureFlowGraph(options: {
     for (const child of shownChildren) {
       const satId = `sat:${container.id}:${child.id}`;
       nextSatelliteIds.add(satId);
-      const resolvedType =
-        projection.resolvedTypesById.get(child.id) ??
-        resolveContainerType(child);
       parentSatNodes.push({
         id: satId,
         type: "miniSatellite",
@@ -468,7 +399,6 @@ export function buildArchitectureFlowGraph(options: {
                 : child.ghostState === "deleted"
                   ? `${child.name} (Removed?)`
                   : child.name,
-          resolvedContainerType: resolvedType,
           ghostState: child.ghostState,
           entranceKey: archScopeKey,
         },
@@ -512,7 +442,6 @@ export function buildArchitectureFlowGraph(options: {
         data: {
           parentId: container.id,
           label: `+${overflowChildren.length} more component${overflowChildren.length === 1 ? "" : "s"}`,
-          resolvedContainerType: "service",
           ghostState: overflowGhostState,
           overflowCount: overflowChildren.length,
           entranceKey: archScopeKey,
@@ -635,11 +564,6 @@ export function buildFullFlowGraph(options: {
   const filteredByKind = filtered.edges.filter((edge) =>
     edgeFilter === "all" ? true : edge.kind === edgeFilter,
   );
-  const hasProposedSystemEdge = filteredByKind.some(
-    (edge) =>
-      edge.ghostState === "proposed" &&
-      (edge.source === "system" || edge.target === "system"),
-  );
 
   const initialNodes: CockpitFlowNode[] = filtered.nodes.map((previewNode) => {
     const isRootCard = previewNode.kind === "system";
@@ -647,10 +571,6 @@ export function buildFullFlowGraph(options: {
       `${previewNode.id}:${isRootCard ? "root" : "card"}`,
     );
     const { ghostState, ...graphNode } = previewNode;
-    const resolvedType =
-      previewNode.kind === "system"
-        ? undefined
-        : resolveContainerType(previewNode);
     return {
       id: previewNode.id,
       type: "cockpit",
@@ -662,15 +582,8 @@ export function buildFullFlowGraph(options: {
         dims?.height ?? (isRootCard ? ROOT_NODE_HEIGHT : DEFAULT_NODE_HEIGHT),
       draggable: false,
       deletable: false,
-      ...(dims ? { measured: dims } : {}),
       data: {
         node: graphNode,
-        ...(resolvedType
-          ? {
-              resolvedContainerType: resolvedType,
-              isExternal: resolvedType === "external",
-            }
-          : {}),
         diagramView: "graph",
         ...(isRootCard
           ? {
@@ -689,7 +602,6 @@ export function buildFullFlowGraph(options: {
         ghostState,
         layoutDirection,
         entranceKey,
-        pulseWithEdgeSweep: isRootCard && hasProposedSystemEdge,
       },
     };
   });

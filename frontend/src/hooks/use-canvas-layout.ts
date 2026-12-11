@@ -23,6 +23,7 @@ import {
   createArchEntranceTracker,
   formatViewportBoundsKey,
   mergeArchEntranceTracker,
+  preserveInitializedNodeMeasurements,
 } from "@/lib/canvas/entrance";
 import {
   applyFullGraphEdgeDelays,
@@ -111,6 +112,7 @@ export function useCanvasLayout({
   const dimsRafRef = useRef<number | null>(null);
   const lastFitSignatureRef = useRef<string | null>(null);
   const lastFitScopeRef = useRef<string | null>(null);
+  const lastLayoutScopeKeyRef = useRef<string | null>(null);
   const lastArchBoundsKeyRef = useRef<string | null>(null);
   const archEntranceTrackerRef = useRef<ArchEntranceTracker | null>(null);
   const pendingArchEntranceCommitRef = useRef<ArchEntranceCommit | null>(null);
@@ -165,6 +167,7 @@ export function useCanvasLayout({
     if (!activeProjectId || !projectNodes || !projectEdges || !effectiveStaged) {
       lastFitSignatureRef.current = null;
       lastFitScopeRef.current = null;
+      lastLayoutScopeKeyRef.current = null;
       lastArchBoundsKeyRef.current = null;
       archEntranceTrackerRef.current = null;
       pendingArchEntranceCommitRef.current = null;
@@ -279,10 +282,18 @@ export function useCanvasLayout({
           ? positioned
           : assignEntranceDelays(positioned, layoutDirection, isLiveGeneration);
 
+        const isSameLayoutScope = lastLayoutScopeKeyRef.current === viewScopeKey;
+        lastLayoutScopeKeyRef.current = viewScopeKey;
+        const hydratedNodes = preserveInitializedNodeMeasurements(
+          staggeredNodes,
+          storeApi.getState().nodeLookup,
+          isSameLayoutScope,
+        );
+
         const finalEdges = skipLayerDelays
           ? layoutedEdges
           : applyFullGraphEdgeDelays(
-              staggeredNodes,
+              hydratedNodes,
               layoutedEdges,
               isLiveGeneration,
             );
@@ -292,7 +303,7 @@ export function useCanvasLayout({
           scopeKey: viewScopeKey,
           breadcrumbs,
           activeRingCount,
-          nodes: staggeredNodes,
+          nodes: hydratedNodes,
           edges: finalEdges,
         });
 
@@ -303,14 +314,14 @@ export function useCanvasLayout({
           if (diagramView === "architecture") {
             if (!isFreshScope) {
               const boundsKey = formatViewportBoundsKey(
-                computeArchitectureViewportBounds(positioned),
+                computeArchitectureViewportBounds(hydratedNodes),
               );
               if (boundsKey !== lastArchBoundsKeyRef.current) {
                 lastArchBoundsKeyRef.current = boundsKey;
                 requestAnimationFrame(() => {
                   requestAnimationFrame(() => {
                     if (gen === layoutGenRef.current) {
-                      fitArchitectureViewport(positioned, 450, true);
+                      fitArchitectureViewport(hydratedNodes, 450, true);
                     }
                   });
                 });
@@ -343,6 +354,7 @@ export function useCanvasLayout({
     layoutDirection,
     edgeFilter,
     dimsVersion,
+    storeApi,
     fitView,
     fitArchitectureViewport,
     setArchitectureFocusNodeId,
@@ -369,6 +381,7 @@ export function useCanvasLayout({
         const internal = rfState.nodeLookup.get(node.id);
         return (
           internal !== undefined &&
+          internal.internals.handleBounds !== undefined &&
           (internal.measured?.width ?? 0) > 0 &&
           (internal.measured?.height ?? 0) > 0
         );

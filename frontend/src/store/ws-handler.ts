@@ -3,16 +3,15 @@
 import {
   buildStagingMutationPatch,
   deriveRunningNodeIds,
+  ensureRootExpanded,
   preserveCanvasFocus,
   preserveSelectionAfterMutation,
   removeRunningNode,
   resolveArchitectureFocusNodeId,
-  resolveNextRootCollapsed,
   resolveSelectedNodeId,
   upsertProjectSummary,
   upsertPromptEntry,
   upsertToolCall,
-  withRootCollapseState,
 } from "@/store/helpers";
 import type { Project, PromptEntry, WsServerEvent } from "@/types/cockpit";
 import type { CockpitSet } from "@/types/store";
@@ -29,11 +28,6 @@ export function applyWsServerEvent(
     case "project.snapshot":
     case "project.updated": {
       set((state) => {
-        const nextRootCollapsed = resolveNextRootCollapsed(
-          state.activeProject,
-          event.project,
-          state.rootCollapsed,
-        );
         const isDifferentProject =
           event.type === "project.snapshot" &&
           state.activeProject?.id !== event.project.id;
@@ -56,12 +50,8 @@ export function applyWsServerEvent(
               state.architectureFocusNodeId,
             );
         return {
-          activeProject: withRootCollapseState(
-            event.project,
-            nextRootCollapsed,
-          ),
+          activeProject: ensureRootExpanded(event.project),
           projects: upsertProjectSummary(state.projects, event.project),
-          rootCollapsed: nextRootCollapsed,
           selectedNodeId: nextSelectedId,
           canvasFocusNodeId: nextCanvasFocus,
           architectureFocusNodeId: nextArchFocusId,

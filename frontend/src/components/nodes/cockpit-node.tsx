@@ -1,6 +1,6 @@
 /** Custom memoized React Flow node card for Dashkit system and component nodes. */
 
-import { memo, useLayoutEffect, useRef } from "react";
+import { memo } from "react";
 import type { CSSProperties, MouseEvent } from "react";
 import { Handle, Position } from "@xyflow/react";
 import type { NodeProps } from "@xyflow/react";
@@ -19,7 +19,6 @@ import {
 } from "@/components/base/base-node";
 import { SingleLineTags } from "@/components/nodes/single-line-tags";
 import { Badge } from "@/components/ui/badge";
-import { EDGE_SWEEP_CYCLE_MS, ENABLE_EDGE_ANIMATIONS } from "@/constants/layout";
 import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
 import type { CockpitFlowNode } from "@/types/canvas";
@@ -49,16 +48,12 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
     highlighted = false,
     selectionHighlighted = false,
     isFocusTarget = false,
-    dimmed = false,
     entranceKey,
     entranceReady = true,
     entranceDelayMs = 0,
     entranceDurationMs,
     entranceOffset,
-    pulseWithEdgeSweep = false,
   } = data;
-
-  const rootNodeRef = useRef<HTMLDivElement>(null);
 
   const enterStyle: CSSProperties &
     Record<"--dashkit-enter-x" | "--dashkit-enter-y", string> = {
@@ -72,40 +67,6 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
 
   const isSystem = node.kind === "system";
   const isRootCard = isSystem || isFocusedSubtreeRoot;
-  const shouldPulseBorder = Boolean(
-    ENABLE_EDGE_ANIMATIONS && isRootCard && pulseWithEdgeSweep && entranceReady,
-  );
-  useLayoutEffect(() => {
-    const el = rootNodeRef.current;
-    if (!el) return;
-    if (shouldPulseBorder) {
-      el.style.animationDelay = `${-Math.round(performance.now() % EDGE_SWEEP_CYCLE_MS)}ms`;
-    } else {
-      el.style.removeProperty("animation-delay");
-    }
-  }, [shouldPulseBorder, entranceKey]);
-  const baseBorderColor = selected
-    ? "var(--selection-accent)"
-    : ghostState === "deleted"
-      ? "color-mix(in oklch, var(--destructive) 80%, transparent)"
-      : ghostState === "modified"
-        ? "rgb(245 158 11 / 0.8)"
-        : ghostState === "proposed"
-          ? "rgb(16 185 129 / 0.8)"
-          : isFocusTarget
-            ? "color-mix(in oklch, var(--foreground) 85%, transparent)"
-            : selectionHighlighted
-              ? "var(--selection-accent)"
-              : highlighted
-                ? "color-mix(in oklch, var(--foreground) 25%, transparent)"
-                : "color-mix(in oklch, var(--primary) 45%, transparent)";
-  const rootPulseStyle:
-    | (CSSProperties & Record<"--dashkit-root-base-border", string>)
-    | undefined = shouldPulseBorder
-    ? {
-        "--dashkit-root-base-border": baseBorderColor,
-      }
-    : undefined;
   const showRootNodeCount = isSystem && internalChildCount > 0;
   const showArchDrilldown =
     diagramView === "architecture" &&
@@ -173,8 +134,6 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
         style={entranceReady ? enterStyle : undefined}
       >
         <BaseNode
-          ref={rootNodeRef}
-          style={rootPulseStyle}
           className={cn(
             "flex select-none flex-col rounded-lg border border-border bg-card text-card-foreground shadow-xs ring-0 transition-all hover:ring-0",
             isRootCard ? "h-[204px] w-[352px]" : "h-[136px] w-[280px]",
@@ -202,7 +161,6 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
             selected &&
               ghostState !== "proposed" &&
               "border-blue-500 in-[.selected]:border-blue-500 shadow-md dark:border-blue-400 dark:in-[.selected]:border-blue-400",
-            dimmed && (selected ? "opacity-75" : "opacity-40"),
             ghostState === "proposed" &&
               (selected
                 ? "border-emerald-500 bg-emerald-500/8 shadow-md dark:border-emerald-400"
@@ -211,7 +169,6 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
               "border-dashed border-amber-500/80 dark:border-amber-500/80",
             ghostState === "deleted" &&
               "border-dashed border-destructive/80 bg-destructive/5 opacity-65 dark:border-destructive/80",
-            shouldPulseBorder && "dashkit-root-border-pulse",
           )}
         >
           <BaseNodeHeader

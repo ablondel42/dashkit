@@ -5,16 +5,14 @@ import {
   deleteProject as apiDeleteProject,
   getProject as apiGetProject,
   listProjects as apiListProjects,
-  updateProject as apiUpdateProject,
 } from "@/lib/api";
 import {
   deriveRunningNodeIds,
-  resolveNextRootCollapsed,
+  ensureRootExpanded,
   resolveSelectedNodeId,
   sortProjectsByUpdatedAt,
   toErrorMessage,
   upsertProjectSummary,
-  withRootCollapseState,
 } from "@/store/helpers";
 import type {
   CockpitGet,
@@ -27,7 +25,6 @@ type ProjectActionKeys =
   | "loadProjects"
   | "selectProject"
   | "createProject"
-  | "updateProject"
   | "deleteProject";
 
 /** Create project-level store actions with epoch-safe WebSocket switching. */
@@ -73,7 +70,6 @@ export function createProjectActions(
         runningNodeIds: {},
         canvasFocusNodeId: null,
         architectureFocusNodeId: null,
-        rootCollapsed: false,
       });
 
       try {
@@ -81,12 +77,11 @@ export function createProjectActions(
         if (epoch !== bridge.getConnectionEpoch()) return;
 
         set((state) => ({
-          activeProject: withRootCollapseState(project, false),
+          activeProject: ensureRootExpanded(project),
           projects: upsertProjectSummary(state.projects, project),
           selectedNodeId: resolveSelectedNodeId(project, state.selectedNodeId),
           canvasFocusNodeId: null,
           architectureFocusNodeId: null,
-          rootCollapsed: false,
           runningNodeIds: deriveRunningNodeIds(project.promptHistory),
           loading: false,
           error: null,
@@ -111,11 +106,10 @@ export function createProjectActions(
 
         set((state) => ({
           projects: upsertProjectSummary(state.projects, project),
-          activeProject: withRootCollapseState(project, false),
+          activeProject: ensureRootExpanded(project),
           selectedNodeId: resolveSelectedNodeId(project, null),
           canvasFocusNodeId: null,
           architectureFocusNodeId: null,
-          rootCollapsed: false,
           runningNodeIds: {},
           loading: false,
           error: null,
@@ -127,30 +121,6 @@ export function createProjectActions(
       } catch (err) {
         set({ loading: false, error: toErrorMessage(err) });
         return null;
-      }
-    },
-
-    updateProject: async (projectId, input) => {
-      set({ error: null });
-      try {
-        const updated = await apiUpdateProject(projectId, input);
-        set((state) => {
-          if (state.activeProject?.id !== updated.id) {
-            return { projects: upsertProjectSummary(state.projects, updated) };
-          }
-          const nextRootCollapsed = resolveNextRootCollapsed(
-            state.activeProject,
-            updated,
-            state.rootCollapsed,
-          );
-          return {
-            projects: upsertProjectSummary(state.projects, updated),
-            rootCollapsed: nextRootCollapsed,
-            activeProject: withRootCollapseState(updated, nextRootCollapsed),
-          };
-        });
-      } catch (err) {
-        set({ error: toErrorMessage(err) });
       }
     },
 
@@ -173,7 +143,6 @@ export function createProjectActions(
           architectureFocusNodeId: isActive
             ? null
             : state.architectureFocusNodeId,
-          rootCollapsed: isActive ? false : state.rootCollapsed,
         }));
         if (isActive && remaining.length > 0) {
           await get().selectProject(remaining[0].id);

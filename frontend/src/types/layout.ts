@@ -4,7 +4,6 @@ import type { Edge, Node, Position } from "@xyflow/react";
 import type {
   CockpitEdgeData,
   CockpitNodeData,
-  ContainerType,
   DiagramViewId,
   GhostDiffKind,
   GraphEdge,
@@ -89,8 +88,6 @@ export interface ViewportBounds {
 
 /** Staggered entrance delay and duration for a ring node or satellite and its edge. */
 export interface SatelliteEntranceSchedule {
-  edgeDelayMs: number;
-  edgeDurationMs: number;
   nodeDelayMs: number;
   nodeDurationMs: number;
 }
@@ -145,8 +142,6 @@ export interface ArchitectureProjection {
   breadcrumbs: ArchitectureBreadcrumb[];
   containers: PreviewNode[];
   rootHasChildren: boolean;
-  rootHiddenCount: number;
-  resolvedTypesById: Map<string, ContainerType>;
   directChildCountById: Map<string, number>;
   internalChildCountById: Map<string, number>;
   directChildrenById: Map<string, PreviewNode[]>;

@@ -1,7 +1,6 @@
 /** Extensible diagram view registry and pure Architecture / Container graph projection. */
 
-import { resolveContainerType } from "@/lib/containerMeta";
-import type { ContainerType, DiagramViewId } from "@/types/cockpit";
+import type { DiagramViewId } from "@/types/cockpit";
 import type {
   ArchitectureBreadcrumb,
   ArchitectureProjection,
@@ -198,11 +197,6 @@ export function projectArchitectureGraph(
     return descendants.size;
   };
 
-  const resolvedTypesById = new Map<string, ContainerType>();
-  if (focusNode && focusNode.id !== systemId) {
-    resolvedTypesById.set(focusNode.id, resolveContainerType(focusNode));
-  }
-
   const directChildCountById = new Map<string, number>();
   const internalChildCountById = new Map<string, number>();
   const directChildrenById = new Map<string, PreviewNode[]>();
@@ -217,11 +211,7 @@ export function projectArchitectureGraph(
   }
 
   for (const child of allChildren) {
-    resolvedTypesById.set(child.id, resolveContainerType(child));
     const subChildren = childrenByParent.get(child.id) ?? [];
-    for (const subChild of subChildren) {
-      resolvedTypesById.set(subChild.id, resolveContainerType(subChild));
-    }
     directChildCountById.set(child.id, subChildren.length);
     internalChildCountById.set(child.id, countStrictDescendants(child.id));
     if (subChildren.length > 0) {
@@ -248,7 +238,6 @@ export function projectArchitectureGraph(
 
   const rootHasChildren = allChildren.length > 0;
   const containers = allChildren;
-  const rootHiddenCount = 0;
 
   const edges: PreviewEdge[] = [];
   if (focusNode) {
@@ -279,8 +268,6 @@ export function projectArchitectureGraph(
     breadcrumbs,
     containers,
     rootHasChildren,
-    rootHiddenCount,
-    resolvedTypesById,
     directChildCountById,
     internalChildCountById,
     directChildrenById,

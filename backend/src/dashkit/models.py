@@ -8,7 +8,6 @@ from pydantic.alias_generators import to_camel
 
 NodeKind = Literal["system", "component"]
 ContainerType = Literal["webapp", "service", "database", "queue", "external"]
-DiagramView = Literal["architecture", "graph"]
 EdgeKind = Literal["hierarchy", "relation"]
 CreatedBy = Literal["user", "agent"]
 StagedOp = Literal["create_node", "update_node", "delete_node", "create_edge", "delete_edge"]

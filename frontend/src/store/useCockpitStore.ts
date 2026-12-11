@@ -9,8 +9,6 @@ import { createStagingActions } from "@/store/actions/staging-actions";
 import { applyWsServerEvent } from "@/store/ws-handler";
 import type { CockpitState, StoreSocketBridge } from "@/types/store";
 
-export type { CockpitState };
-
 let activeSocket: CockpitSocket | null = null;
 let connectionEpoch = 0;
 let loadProjectsEpoch = 0;
@@ -32,7 +30,7 @@ export const useCockpitStore = create<CockpitState>((set, get) => {
         projectId,
         onEvent: (event) => {
           if (epoch === connectionEpoch) {
-            get().handleWsEvent(event);
+            applyWsServerEvent(event, set);
           }
         },
         onStatusChange: (status) => {
@@ -68,7 +66,6 @@ export const useCockpitStore = create<CockpitState>((set, get) => {
     sidePanelOpen: true,
     diagramView: "architecture",
     architectureFocusNodeId: null,
-    rootCollapsed: false,
     layoutDirection: "DOWN",
     edgeFilter: "all",
     runningNodeIds: {},
@@ -95,8 +92,6 @@ export const useCockpitStore = create<CockpitState>((set, get) => {
     setLayoutDirection: (direction) => set({ layoutDirection: direction }),
     setEdgeFilter: (mode) => set({ edgeFilter: mode }),
     clearError: () => set({ error: null }),
-
-    handleWsEvent: (event) => applyWsServerEvent(event, set),
 
     disconnect: () => {
       bridge.nextConnectionEpoch();

@@ -59,7 +59,7 @@ export function shrinkDimensionDown(
 }
 
 /** Sample a point on a superellipse contour centered around the origin. */
-export function pointOnRoundedContour(
+function pointOnRoundedContour(
   angle: number,
   a: number,
   b: number,

@@ -15,7 +15,6 @@ import { ProjectSelector } from "@/components/cockpit/project-selector";
 import { RoutedEdge } from "@/components/edges/routed-edge";
 import { CockpitNode } from "@/components/nodes/cockpit-node";
 import { MiniSatelliteNode } from "@/components/nodes/mini-satellite-node";
-import { SystemBoundaryNode } from "@/components/nodes/system-boundary-node";
 import { useTheme } from "@/components/theme/theme-provider";
 import { CANVAS_FIT_VIEW_OPTIONS } from "@/constants/layout";
 import { useCanvasInteractions } from "@/hooks/use-canvas-interactions";
@@ -32,7 +31,6 @@ import type { CanvasFocusState } from "@/types/canvas";
 
 const nodeTypes = {
   cockpit: CockpitNode,
-  systemBoundary: SystemBoundaryNode,
   miniSatellite: MiniSatelliteNode,
 };
 
@@ -251,23 +249,6 @@ function CockpitCanvasInner() {
             color="var(--border)"
           />
           <CanvasControls onFitView={handleFitView} />
-          {/* <MiniMap
-            pannable
-            zoomable
-            className="!h-[96px] !w-[144px] !rounded-lg !border !border-border !bg-card/95 !shadow-sm"
-            maskColor="color-mix(in oklch, var(--background) 70%, transparent)"
-            nodeColor={(node) => {
-              const flowNode = node as CockpitFlowNode;
-              if (flowNode.data?.ghostState === "proposed") return "#10b981";
-              if (flowNode.data?.ghostState === "modified") return "#f59e0b";
-              if (flowNode.data?.ghostState === "deleted") {
-                return "var(--destructive)";
-              }
-              return flowNode.data?.node.kind === "system"
-                ? "var(--primary)"
-                : "var(--muted-foreground)";
-            }}
-          /> */}
         </ReactFlow>
       )}
     </div>

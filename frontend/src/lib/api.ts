@@ -3,7 +3,6 @@
 import type {
   ApplyStagedMode,
   ApplyStagedResponse,
-  CreateEdgeInput,
   CreateNodeInput,
   CreateProjectInput,
   DeleteProjectResponse,
@@ -11,7 +10,6 @@ import type {
   ProjectSummary,
   StagedStatus,
   UpdateNodeInput,
-  UpdateProjectInput,
   WsClientCommand,
   WsConnectionStatus,
   WsServerEvent,
@@ -22,7 +20,7 @@ const DEFAULT_INITIAL_RECONNECT_DELAY_MS = 500;
 const DEFAULT_MAX_RECONNECT_DELAY_MS = 10_000;
 
 /** Error thrown when a Dashkit REST API request returns a non-OK status. */
-export class ApiError extends Error {
+class ApiError extends Error {
   readonly status: number;
   readonly detail: string;
 
@@ -110,17 +108,6 @@ export function getProject(projectId: string): Promise<Project> {
   return requestJson<Project>(projectPath(projectId));
 }
 
-/** Update top-level project metadata such as name or repoPath. */
-export function updateProject(
-  projectId: string,
-  input: UpdateProjectInput,
-): Promise<Project> {
-  return requestJson<Project>(projectPath(projectId), {
-    method: "PATCH",
-    body: JSON.stringify(input),
-  });
-}
-
 /** Delete a project by ID. */
 export function deleteProject(
   projectId: string,
@@ -167,17 +154,6 @@ export function deleteNode(
       method: "DELETE",
     },
   );
-}
-
-/** Create a committed edge between two nodes inside a project. */
-export function createEdge(
-  projectId: string,
-  input: CreateEdgeInput,
-): Promise<Project> {
-  return requestJson<Project>(`${projectPath(projectId)}/edges`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
 }
 
 /** Delete a committed edge by ID. */
@@ -243,7 +219,7 @@ export function discardStagedChanges(projectId: string): Promise<Project> {
   });
 }
 
-export interface CockpitSocketOptions {
+interface CockpitSocketOptions {
   projectId: string;
   onEvent: (event: WsServerEvent) => void;
   onStatusChange?: (status: WsConnectionStatus) => void;
@@ -253,7 +229,7 @@ export interface CockpitSocketOptions {
 }
 
 /** Build the WebSocket URL for a project relative to window.location. */
-export function buildProjectWsUrl(projectId: string): string {
+function buildProjectWsUrl(projectId: string): string {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   return `${protocol}//${window.location.host}/ws/projects/${encodeURIComponent(projectId)}`;
 }

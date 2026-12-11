@@ -10,8 +10,6 @@ export const ARCH_AUTO_FIT_MAX_ZOOM = 1;
 export const MINI_SATELLITE_SIZE = 32;
 export const MAX_VISIBLE_SATELLITES = 8;
 export const GRAPH_STROKE_WIDTH = 1;
-export const EDGE_SWEEP_CYCLE_MS = 4800;
-export const ENABLE_EDGE_ANIMATIONS: boolean = false;
 
 export const GENERATION_BURST_COALESCE_MS = 350;
 export const GENERATION_WAVE_INTERVAL_MS = 650;

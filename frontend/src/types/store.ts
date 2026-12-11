@@ -9,16 +9,13 @@ import type {
   CreateProjectInput,
   DiagramViewId,
   EdgeFilterMode,
-  EdgeKind,
   LayoutDirection,
   Project,
   ProjectSummary,
   StagedStatus,
   UpdateNodeInput,
-  UpdateProjectInput,
   WsClientCommand,
   WsConnectionStatus,
-  WsServerEvent,
 } from "@/types/cockpit";
 
 /** Complete Zustand store state and action interface for Dashkit. */
@@ -34,7 +31,6 @@ export interface CockpitState {
   sidePanelOpen: boolean;
   diagramView: DiagramViewId;
   architectureFocusNodeId: string | null;
-  rootCollapsed: boolean;
   layoutDirection: LayoutDirection;
   edgeFilter: EdgeFilterMode;
   runningNodeIds: Record<string, boolean>;
@@ -42,10 +38,6 @@ export interface CockpitState {
   loadProjects: () => Promise<void>;
   selectProject: (projectId: string) => Promise<void>;
   createProject: (input?: CreateProjectInput) => Promise<Project | null>;
-  updateProject: (
-    projectId: string,
-    input: UpdateProjectInput,
-  ) => Promise<void>;
   deleteProject: (projectId: string) => Promise<void>;
   updateNode: (nodeId: string, input: UpdateNodeInput) => Promise<void>;
   addChildNode: (
@@ -54,12 +46,6 @@ export interface CockpitState {
   ) => Promise<void>;
   deleteNode: (nodeId: string) => Promise<void>;
   toggleCollapseNode: (nodeId: string) => Promise<void>;
-  connectNodes: (
-    source: string,
-    target: string,
-    label?: string,
-    kind?: EdgeKind,
-  ) => Promise<void>;
   deleteEdge: (edgeId: string) => Promise<void>;
   flipEdge: (edgeId: string) => Promise<void>;
   sendPrompt: (
@@ -82,7 +68,6 @@ export interface CockpitState {
   setLayoutDirection: (direction: LayoutDirection) => void;
   setEdgeFilter: (mode: EdgeFilterMode) => void;
   clearError: () => void;
-  handleWsEvent: (event: WsServerEvent) => void;
   disconnect: () => void;
 }
 

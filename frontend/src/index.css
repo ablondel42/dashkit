@@ -131,69 +131,6 @@
   }
 }
 
-@keyframes dashkit-edge-sweep-root {
-  0%,
-  2% {
-    stroke-dashoffset: 0.32;
-  }
-  30%,
-  70% {
-    stroke-dashoffset: -1;
-  }
-  98%,
-  100% {
-    stroke-dashoffset: 0.32;
-  }
-}
-
-@keyframes dashkit-edge-sweep-satellite {
-  0%,
-  22% {
-    stroke-dashoffset: 0.32;
-  }
-  48%,
-  52% {
-    stroke-dashoffset: -1;
-  }
-  78%,
-  100% {
-    stroke-dashoffset: 0.32;
-  }
-}
-
-@keyframes dashkit-root-border-pulse {
-  0%,
-  11%,
-  91%,
-  100% {
-    border-color: #10b981;
-    box-shadow:
-      0 0 18px 0 rgb(16 185 129 / 0.34),
-      inset 0 0 12px 0 rgb(16 185 129 / 0.08);
-  }
-  22%,
-  84% {
-    border-color: var(--dashkit-root-base-border);
-    box-shadow: var(--dashkit-root-base-shadow, 0 1px 2px 0 rgb(0 0 0 / 0.05));
-  }
-}
-
-@keyframes dashkit-edge-draw {
-  0% {
-    stroke-dasharray: 1.02;
-    stroke-dashoffset: 1.02;
-    opacity: 0;
-  }
-  12% {
-    opacity: 1;
-  }
-  100% {
-    stroke-dasharray: 1.02;
-    stroke-dashoffset: 0;
-    opacity: 1;
-  }
-}
-
 @keyframes dashkit-edge-fade-in {
   from {
     opacity: 0;
@@ -219,33 +156,12 @@
   }
 }
 
-.dashkit-edge-sweep-root {
-  animation: dashkit-edge-sweep-root 4.8s ease-in-out infinite;
-}
-
-.dashkit-edge-sweep-satellite {
-  animation: dashkit-edge-sweep-satellite 4.8s ease-in-out infinite;
-}
-
-.dashkit-root-border-pulse {
-  animation: dashkit-root-border-pulse 4.8s ease-in-out infinite;
-}
-
-.dashkit-edge-draw {
-  animation: dashkit-edge-draw 190ms ease-out backwards;
-}
-
 .dashkit-edge-fade-in {
   animation: dashkit-edge-fade-in 160ms ease-out backwards;
 }
 
 .dashkit-node-enter {
   animation: dashkit-node-enter 160ms ease-out backwards;
-}
-
-.react-flow .react-flow__node-systemBoundary {
-  pointer-events: none !important;
-  cursor: default !important;
 }
 
 .react-flow .react-flow__node-miniSatellite {

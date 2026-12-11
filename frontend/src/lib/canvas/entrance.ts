@@ -1,15 +1,15 @@
 /** Pure entrance schedule tracking and viewport bound key helpers for Architecture view. */
 
+import type { InternalNode } from "@xyflow/react";
 import type {
   ArchEntranceCommit,
   ArchEntranceEntry,
   ArchEntranceTracker,
+  CockpitCanvasNode,
 } from "@/types/canvas";
 import type { SatelliteEntranceSchedule, ViewportBounds } from "@/types/layout";
 
 const SETTLED_ENTRANCE_SCHEDULE: SatelliteEntranceSchedule = {
-  edgeDelayMs: 0,
-  edgeDurationMs: 180,
   nodeDelayMs: 0,
   nodeDurationMs: 180,
 };
@@ -148,4 +148,43 @@ export function mergeArchEntranceTracker(
 /** Serialize viewport bounds into a rounded key for same-scope auto-fit deduplication. */
 export function formatViewportBoundsKey(bounds: ViewportBounds): string {
   return `${Math.round(bounds.x)},${Math.round(bounds.y)},${Math.round(bounds.width)},${Math.round(bounds.height)}`;
+}
+
+/** Rehydrate live measured dimensions on same-scope updates so React Flow retains handleBounds. */
+export function preserveInitializedNodeMeasurements(
+  nodes: CockpitCanvasNode[],
+  nodeLookup: ReadonlyMap<string, InternalNode>,
+  isSameScope: boolean,
+): CockpitCanvasNode[] {
+  if (!isSameScope) {
+    return nodes;
+  }
+
+  return nodes.map((node) => {
+    const internal = nodeLookup.get(node.id);
+    if (
+      !internal ||
+      internal.type !== node.type ||
+      internal.internals.handleBounds === undefined
+    ) {
+      return node;
+    }
+
+    const width = internal.measured?.width;
+    const height = internal.measured?.height;
+    if (
+      width === undefined ||
+      height === undefined ||
+      width <= 0 ||
+      height <= 0
+    ) {
+      return node;
+    }
+
+    const measured = { width, height };
+    if (node.type === "miniSatellite") {
+      return { ...node, measured };
+    }
+    return { ...node, measured };
+  });
 }

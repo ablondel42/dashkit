@@ -1,7 +1,7 @@
 /** Pure staged-diff projection building ghost preview nodes and edges. */
 
-import { isContainerType } from "@/lib/containerMeta";
 import {
+  isContainerType,
   readParentIdField,
   readRecordField,
   readString,

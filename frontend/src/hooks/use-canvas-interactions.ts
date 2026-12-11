@@ -89,7 +89,7 @@ export function useCanvasInteractions({
   const handleNodeClick: NodeMouseHandler<CockpitCanvasNode> = useCallback(
     (_event, node) => {
       if (node.type === "miniSatellite") return;
-      setSelectedNodeId(node.id, { focusCanvas: node.type !== "systemBoundary" });
+      setSelectedNodeId(node.id, { focusCanvas: true });
       setActiveTab("inspector");
       scheduleSidePanelOpen(node);
     },
@@ -103,7 +103,7 @@ export function useCanvasInteractions({
         if (!picked || picked.type === "miniSatellite") return;
         if (picked.id !== useCockpitStore.getState().selectedNodeId) {
           setSelectedNodeId(picked.id, {
-            focusCanvas: picked.type !== "systemBoundary",
+            focusCanvas: true,
           });
           setActiveTab("inspector");
           scheduleSidePanelOpen(picked);
@@ -165,7 +165,7 @@ export function useCanvasInteractions({
 
   const handleNodeMouseEnter: NodeMouseHandler<CockpitCanvasNode> = useCallback(
     (_event, node) => {
-      if (node.type === "systemBoundary" || node.type === "miniSatellite") {
+      if (node.type === "miniSatellite") {
         return;
       }
       setHoveredNode({ scopeKey: canvasScopeKey, id: node.id });

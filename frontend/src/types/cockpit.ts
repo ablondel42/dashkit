@@ -8,8 +8,8 @@ export type ContainerType =
   | "queue"
   | "external";
 export type DiagramViewId = "architecture" | "graph";
-export type NodeAuthor = "user" | "agent";
-export type EdgeKind = "hierarchy" | "relation";
+type NodeAuthor = "user" | "agent";
+type EdgeKind = "hierarchy" | "relation";
 export type StagedOp =
   | "create_node"
   | "update_node"
@@ -116,8 +116,6 @@ export interface EdgeRouteData {
 
 export interface CockpitNodeData extends Record<string, unknown> {
   node: GraphNode;
-  resolvedContainerType?: ContainerType;
-  isExternal?: boolean;
   diagramView?: DiagramViewId;
   directChildCount?: number;
   internalChildCount?: number;
@@ -131,41 +129,28 @@ export interface CockpitNodeData extends Record<string, unknown> {
   layoutDirection: LayoutDirection;
   highlighted?: boolean;
   selectionHighlighted?: boolean;
-  dimmed?: boolean;
   isFocusTarget?: boolean;
   entranceKey?: string;
   entranceReady?: boolean;
   entranceDelayMs?: number;
   entranceDurationMs?: number;
   entranceOffset?: EdgeRoutePoint;
-  pulseWithEdgeSweep?: boolean;
 }
 
 export interface MiniSatelliteNodeData extends Record<string, unknown> {
   parentId: string;
   label: string;
-  resolvedContainerType: ContainerType;
   ghostState: GhostDiffKind | null;
   overflowCount?: number;
   highlighted?: boolean;
   subtleHighlighted?: boolean;
   selectionHighlighted?: boolean;
   subtleSelectionHighlighted?: boolean;
-  dimmed?: boolean;
   entranceKey?: string;
   entranceReady?: boolean;
   entranceDelayMs?: number;
   entranceDurationMs?: number;
   entranceOffset?: EdgeRoutePoint;
-}
-
-export interface SystemBoundaryNodeData extends Record<string, unknown> {
-  node: GraphNode;
-  containerCount: number;
-  externalCount: number;
-  isRunning: boolean;
-  layoutDirection: LayoutDirection;
-  entranceDelayMs?: number;
 }
 
 export interface CockpitEdgeData extends Record<string, unknown> {
@@ -174,13 +159,10 @@ export interface CockpitEdgeData extends Record<string, unknown> {
   route?: EdgeRouteData | null;
   edgeStyle?: "orthogonal" | "bezier";
   isSatellite?: boolean;
-  bidirectional?: boolean;
-  rolledUpCount?: number;
   highlighted?: boolean;
   subtleHighlighted?: boolean;
   selectionHighlighted?: boolean;
   subtleSelectionHighlighted?: boolean;
-  dimmed?: boolean;
   entranceKey?: string;
   entranceReady?: boolean;
   entranceDelayMs?: number;
@@ -190,11 +172,6 @@ export interface CockpitEdgeData extends Record<string, unknown> {
 /* REST Request / Response Payloads */
 
 export interface CreateProjectInput {
-  name?: string;
-  repoPath?: string | null;
-}
-
-export interface UpdateProjectInput {
   name?: string;
   repoPath?: string | null;
 }
@@ -228,14 +205,6 @@ export interface UpdateNodeInput {
   parentId?: string | null;
   isolatedSession?: boolean;
   collapsed?: boolean;
-}
-
-export interface CreateEdgeInput {
-  id?: string;
-  source: string;
-  target: string;
-  label?: string;
-  kind?: EdgeKind;
 }
 
 export interface ApplyStagedResponse {

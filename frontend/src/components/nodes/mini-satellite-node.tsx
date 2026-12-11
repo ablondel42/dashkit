@@ -19,7 +19,6 @@ function MiniSatelliteNodeInner({ data }: NodeProps<MiniSatelliteFlowNode>) {
     subtleHighlighted = false,
     selectionHighlighted = false,
     subtleSelectionHighlighted = false,
-    dimmed = false,
     entranceKey,
     entranceReady = true,
     entranceDelayMs = 0,
@@ -88,7 +87,6 @@ function MiniSatelliteNodeInner({ data }: NodeProps<MiniSatelliteFlowNode>) {
               (ghostState === "proposed"
                 ? "border-emerald-500/95 shadow-xs dark:border-emerald-400/95"
                 : !ghostState && "border-foreground/35 shadow-xs"),
-            dimmed && "opacity-35",
           )}
         >
           {isOverflow ? (
