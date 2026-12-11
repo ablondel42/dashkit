@@ -1,17 +1,15 @@
 /** Extensible diagram view registry and pure Architecture / Container graph projection. */
 
 import { resolveContainerType } from "@/lib/containerMeta";
-import type { PreviewEdge, PreviewGraph, PreviewNode } from "@/lib/layout";
-import type { ContainerType, DiagramViewId, NodeKind } from "@/types/cockpit";
-
-export interface DiagramViewMeta {
-  id: DiagramViewId;
-  label: string;
-  shortLabel: string;
-  description: string;
-  supportsDirection: boolean;
-  supportsEdgeFilter: boolean;
-}
+import type { ContainerType, DiagramViewId } from "@/types/cockpit";
+import type {
+  ArchitectureBreadcrumb,
+  ArchitectureProjection,
+  DiagramViewMeta,
+  PreviewEdge,
+  PreviewGraph,
+  PreviewNode,
+} from "@/types/layout";
 
 export const DIAGRAM_VIEWS: readonly DiagramViewMeta[] = [
   {
@@ -43,29 +41,6 @@ const DIAGRAM_VIEW_MAP = new Map<DiagramViewId, DiagramViewMeta>(
  */
 export function getDiagramViewMeta(id: DiagramViewId): DiagramViewMeta {
   return DIAGRAM_VIEW_MAP.get(id) ?? DIAGRAM_VIEWS[0];
-}
-
-export interface ArchitectureBreadcrumb {
-  id: string;
-  name: string;
-  kind: NodeKind;
-}
-
-export interface ArchitectureProjection {
-  systemNode: PreviewNode | null;
-  focusNode: PreviewNode | null;
-  isSubtree: boolean;
-  fallbackTriggered: boolean;
-  breadcrumbs: ArchitectureBreadcrumb[];
-  containers: PreviewNode[];
-  rootHasChildren: boolean;
-  rootHiddenCount: number;
-  resolvedTypesById: Map<string, ContainerType>;
-  directChildCountById: Map<string, number>;
-  internalChildCountById: Map<string, number>;
-  directChildrenById: Map<string, PreviewNode[]>;
-  satelliteEdgesByParentId: Map<string, PreviewEdge[]>;
-  edges: PreviewEdge[];
 }
 
 /**
@@ -233,6 +208,14 @@ export function projectArchitectureGraph(
   const directChildrenById = new Map<string, PreviewNode[]>();
   const satelliteEdgesByParentId = new Map<string, PreviewEdge[]>();
 
+  if (focusNode) {
+    directChildCountById.set(focusNode.id, allChildren.length);
+    internalChildCountById.set(
+      focusNode.id,
+      countStrictDescendants(focusNode.id),
+    );
+  }
+
   for (const child of allChildren) {
     resolvedTypesById.set(child.id, resolveContainerType(child));
     const subChildren = childrenByParent.get(child.id) ?? [];
@@ -264,12 +247,11 @@ export function projectArchitectureGraph(
   }
 
   const rootHasChildren = allChildren.length > 0;
-  const isRootCollapsed = !isSubtree && Boolean(focusNode?.collapsed);
-  const containers = isRootCollapsed ? [] : allChildren;
-  const rootHiddenCount = isRootCollapsed ? allChildren.length : 0;
+  const containers = allChildren;
+  const rootHiddenCount = 0;
 
   const edges: PreviewEdge[] = [];
-  if (focusNode && !isRootCollapsed) {
+  if (focusNode) {
     for (const container of containers) {
       const existingEdge = hierarchyEdgeByPair.get(
         `${focusId}->${container.id}`,

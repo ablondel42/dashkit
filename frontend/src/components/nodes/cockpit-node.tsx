@@ -1,16 +1,15 @@
 /** Custom memoized React Flow node card for Dashkit system and component nodes. */
 
-import { memo, useLayoutEffect, useRef, useState } from "react";
+import { memo, useLayoutEffect, useRef } from "react";
 import type { CSSProperties, MouseEvent } from "react";
 import { Handle, Position } from "@xyflow/react";
-import type { Node, NodeProps } from "@xyflow/react";
+import type { NodeProps } from "@xyflow/react";
 import {
+  Box,
   ChevronDown,
   ChevronRight,
   Layers,
   Loader2,
-  Maximize2,
-  Minimize2,
 } from "lucide-react";
 import {
   BaseNode,
@@ -18,141 +17,12 @@ import {
   BaseNodeHeader,
   BaseNodeHeaderTitle,
 } from "@/components/base/base-node";
-import { BoxIcon } from "@/components/ui/box";
-import type { BoxIconHandle } from "@/components/ui/box";
+import { SingleLineTags } from "@/components/nodes/single-line-tags";
 import { Badge } from "@/components/ui/badge";
+import { EDGE_SWEEP_CYCLE_MS, ENABLE_EDGE_ANIMATIONS } from "@/constants/layout";
 import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
-import type { CockpitNodeData } from "@/types/cockpit";
-
-type CockpitFlowNode = Node<CockpitNodeData, "cockpit">;
-
-function SingleLineTags({ tags }: { tags: string[] }) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const measureRef = useRef<HTMLDivElement>(null);
-  const overflowRef = useRef<HTMLSpanElement>(null);
-  const [visibleCount, setVisibleCount] = useState<number>(tags.length);
-
-  useLayoutEffect(() => {
-    if (tags.length === 0) return;
-
-    const measure = () => {
-      const container = containerRef.current;
-      const measureRow = measureRef.current;
-      if (!container || !measureRow) return;
-
-      const available = container.clientWidth;
-      if (available <= 0) {
-        setVisibleCount(tags.length);
-        return;
-      }
-
-      const gap = 4;
-      const tagEls = Array.from(
-        measureRow.querySelectorAll<HTMLElement>("[data-tag-measure]"),
-      );
-      const overflowWidth = overflowRef.current?.offsetWidth ?? 28;
-
-      let totalWidth = 0;
-      for (let i = 0; i < tagEls.length; i += 1) {
-        totalWidth += (i > 0 ? gap : 0) + tagEls[i].offsetWidth;
-      }
-
-      if (totalWidth <= available) {
-        setVisibleCount(tags.length);
-        return;
-      }
-
-      let usedWidth = 0;
-      let count = 0;
-      for (let i = 0; i < tagEls.length; i += 1) {
-        const nextWidth = (i > 0 ? gap : 0) + tagEls[i].offsetWidth;
-        if (usedWidth + nextWidth + gap + overflowWidth <= available) {
-          usedWidth += nextWidth;
-          count += 1;
-        } else {
-          break;
-        }
-      }
-
-      setVisibleCount(Math.max(1, count));
-    };
-
-    measure();
-
-    let cancelled = false;
-    void document.fonts?.ready.then(() => {
-      if (!cancelled) {
-        measure();
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [tags]);
-
-  if (tags.length === 0) return null;
-
-  const clampedVisible = Math.min(Math.max(1, visibleCount), tags.length);
-  const shownTags = tags.slice(0, clampedVisible);
-  const hiddenTags = tags.slice(clampedVisible);
-  const singleTruncatedTag = shownTags.length === 1 && hiddenTags.length > 0;
-
-  return (
-    <div ref={containerRef} className="relative h-4 shrink-0 overflow-hidden">
-      <div
-        ref={measureRef}
-        aria-hidden="true"
-        className="pointer-events-none invisible absolute top-0 left-0 flex flex-nowrap items-center gap-1 whitespace-nowrap"
-      >
-        {tags.map((tag) => (
-          <span key={tag} data-tag-measure="" className="inline-flex shrink-0">
-            <Badge
-              variant="secondary"
-              className="h-4 shrink-0 px-1.5 text-[10px] font-normal"
-            >
-              {tag}
-            </Badge>
-          </span>
-        ))}
-        <span ref={overflowRef} className="inline-flex shrink-0">
-          <Badge
-            variant="outline"
-            className="h-4 shrink-0 px-1.5 text-[10px] font-normal"
-          >
-            +{tags.length}
-          </Badge>
-        </span>
-      </div>
-
-      <div className="flex h-4 flex-nowrap items-center gap-1 overflow-hidden">
-        {shownTags.map((tag) => (
-          <Badge
-            key={tag}
-            variant="secondary"
-            className={cn(
-              "h-4 px-1.5 text-[10px] font-normal",
-              singleTruncatedTag ? "min-w-0 max-w-full shrink" : "shrink-0",
-            )}
-            title={tag}
-          >
-            <span className={cn(singleTruncatedTag && "truncate")}>{tag}</span>
-          </Badge>
-        ))}
-        {hiddenTags.length > 0 && (
-          <Badge
-            variant="outline"
-            className="h-4 shrink-0 px-1.5 text-[10px] font-normal text-muted-foreground"
-            title={hiddenTags.join(", ")}
-          >
-            +{hiddenTags.length}
-          </Badge>
-        )}
-      </div>
-    </div>
-  );
-}
+import type { CockpitFlowNode } from "@/types/canvas";
 
 function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
   const toggleCollapseNode = useCockpitStore(
@@ -185,9 +55,10 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
     entranceDelayMs = 0,
     entranceDurationMs,
     entranceOffset,
+    pulseWithEdgeSweep = false,
   } = data;
 
-  const boxIconRef = useRef<BoxIconHandle | null>(null);
+  const rootNodeRef = useRef<HTMLDivElement>(null);
 
   const enterStyle: CSSProperties &
     Record<"--dashkit-enter-x" | "--dashkit-enter-y", string> = {
@@ -200,16 +71,59 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
   };
 
   const isSystem = node.kind === "system";
+  const isRootCard = isSystem || isFocusedSubtreeRoot;
+  const shouldPulseBorder = Boolean(
+    ENABLE_EDGE_ANIMATIONS && isRootCard && pulseWithEdgeSweep && entranceReady,
+  );
+  useLayoutEffect(() => {
+    const el = rootNodeRef.current;
+    if (!el) return;
+    if (shouldPulseBorder) {
+      el.style.animationDelay = `${-Math.round(performance.now() % EDGE_SWEEP_CYCLE_MS)}ms`;
+    } else {
+      el.style.removeProperty("animation-delay");
+    }
+  }, [shouldPulseBorder, entranceKey]);
+  const baseBorderColor = selected
+    ? "var(--selection-accent)"
+    : ghostState === "deleted"
+      ? "color-mix(in oklch, var(--destructive) 80%, transparent)"
+      : ghostState === "modified"
+        ? "rgb(245 158 11 / 0.8)"
+        : ghostState === "proposed"
+          ? "rgb(16 185 129 / 0.8)"
+          : isFocusTarget
+            ? "color-mix(in oklch, var(--foreground) 85%, transparent)"
+            : selectionHighlighted
+              ? "var(--selection-accent)"
+              : highlighted
+                ? "color-mix(in oklch, var(--foreground) 25%, transparent)"
+                : "color-mix(in oklch, var(--primary) 45%, transparent)";
+  const rootPulseStyle:
+    | (CSSProperties & Record<"--dashkit-root-base-border", string>)
+    | undefined = shouldPulseBorder
+    ? {
+        "--dashkit-root-base-border": baseBorderColor,
+      }
+    : undefined;
+  const showRootNodeCount = isSystem && internalChildCount > 0;
   const showArchDrilldown =
     diagramView === "architecture" &&
     !isSystem &&
     !isFocusedSubtreeRoot &&
     internalChildCount > 0;
   const showArchReturn =
-    diagramView === "architecture" && isFocusedSubtreeRoot;
+    diagramView === "architecture" &&
+    isFocusedSubtreeRoot &&
+    internalChildCount > 0;
   const showCollapseControl =
-    (diagramView !== "architecture" || isSystem) &&
+    diagramView !== "architecture" &&
+    !isSystem &&
     (hasChildren || node.collapsed || hiddenDescendantCount > 0);
+  const countTooltip =
+    directChildCount > 0 && directChildCount !== internalChildCount
+      ? `${directChildCount} direct, ${internalChildCount} total nodes`
+      : `${internalChildCount} node${internalChildCount === 1 ? "" : "s"}`;
   const hasDescription = node.description.trim().length > 0;
 
   const targetPosition =
@@ -228,9 +142,7 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
     event.stopPropagation();
     if (event.detail > 1) return;
     setArchitectureFocusNodeId(node.id);
-    if (ghostState !== "proposed") {
-      setSelectedNodeId(node.id);
-    }
+    setSelectedNodeId(node.id);
   };
 
   const handleReturnToParent = (event: MouseEvent<HTMLButtonElement>) => {
@@ -261,66 +173,79 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
         style={entranceReady ? enterStyle : undefined}
       >
         <BaseNode
-          onMouseEnter={() => {
-            if (!isSystem) boxIconRef.current?.startAnimation();
-          }}
-          onMouseLeave={() => {
-            if (!isSystem) boxIconRef.current?.stopAnimation();
-          }}
+          ref={rootNodeRef}
+          style={rootPulseStyle}
           className={cn(
-            "flex h-[136px] w-[280px] select-none flex-col rounded-lg border-border bg-card text-card-foreground shadow-xs transition-all",
-            (isSystem || isFocusedSubtreeRoot) &&
+            "flex select-none flex-col rounded-lg border border-border bg-card text-card-foreground shadow-xs ring-0 transition-all hover:ring-0",
+            isRootCard ? "h-[204px] w-[352px]" : "h-[136px] w-[280px]",
+            isRootCard &&
               !selected &&
               !isFocusTarget &&
               !selectionHighlighted &&
+              !ghostState &&
               "border-primary/45 shadow-sm",
             highlighted &&
               !isFocusTarget &&
               !selected &&
               !selectionHighlighted &&
+              !ghostState &&
               "border-foreground/25 shadow-xs",
             selectionHighlighted &&
               !selected &&
               !isFocusTarget &&
-              "border-blue-500/65 ring-1 ring-blue-500/20 shadow-sm dark:border-blue-400/65 dark:ring-blue-400/20",
+              !ghostState &&
+              "border-blue-500/65 shadow-sm dark:border-blue-400/65",
             isFocusTarget &&
               !selected &&
-              "border-foreground/85 ring-1 ring-foreground/25 shadow-md",
+              !ghostState &&
+              "border-foreground/85 shadow-md",
             selected &&
-              "border-blue-500 in-[.selected]:border-blue-500 ring-2 hover:ring-2 ring-blue-500/35 shadow-md dark:border-blue-400 dark:in-[.selected]:border-blue-400 dark:ring-blue-400/30",
+              ghostState !== "proposed" &&
+              "border-blue-500 in-[.selected]:border-blue-500 shadow-md dark:border-blue-400 dark:in-[.selected]:border-blue-400",
             dimmed && (selected ? "opacity-75" : "opacity-40"),
             ghostState === "proposed" &&
-              "border-dashed border-emerald-500/80 bg-emerald-500/5",
+              (selected
+                ? "border-emerald-500 bg-emerald-500/8 shadow-md dark:border-emerald-400"
+                : "border-emerald-500/80 bg-emerald-500/5 dark:border-emerald-500/80"),
             ghostState === "modified" &&
-              "border-dashed border-amber-500/80 ring-2 ring-amber-500/20",
+              "border-dashed border-amber-500/80 dark:border-amber-500/80",
             ghostState === "deleted" &&
-              "border-dashed border-destructive/80 bg-destructive/5 opacity-65",
+              "border-dashed border-destructive/80 bg-destructive/5 opacity-65 dark:border-destructive/80",
+            shouldPulseBorder && "dashkit-root-border-pulse",
           )}
         >
-          <BaseNodeHeader className="mb-0 shrink-0 gap-2 border-b border-border/60 px-3 py-2.5">
+          <BaseNodeHeader
+            className={cn(
+              "mb-0 shrink-0 gap-2 border-b border-border/60",
+              isRootCard ? "px-4 py-3.5" : "px-3 py-2.5",
+            )}
+          >
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <span
                 className={cn(
-                  "flex size-6 shrink-0 items-center justify-center rounded-md",
+                  "flex shrink-0 items-center justify-center rounded-md",
+                  isRootCard ? "size-7" : "size-6",
                   isSystem
                     ? "bg-primary/12 text-primary"
                     : "bg-muted text-foreground/80",
                 )}
               >
                 {isSystem ? (
-                  <Layers className="size-3.5" aria-hidden="true" />
+                  <Layers
+                    className={isRootCard ? "size-4" : "size-3.5"}
+                    aria-hidden="true"
+                  />
                 ) : (
-                  <BoxIcon
-                    ref={boxIconRef}
-                    size={14}
-                    className="inline-flex items-center justify-center"
+                  <Box
+                    className={isRootCard ? "size-4" : "size-3.5"}
                     aria-hidden="true"
                   />
                 )}
               </span>
               <BaseNodeHeaderTitle
                 className={cn(
-                  "truncate text-sm leading-tight font-semibold text-foreground",
+                  "truncate leading-tight font-semibold text-foreground",
+                  isRootCard ? "text-base" : "text-sm",
                   ghostState === "deleted" &&
                     "line-through text-muted-foreground",
                 )}
@@ -338,15 +263,6 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
                 />
               )}
 
-              {ghostState === "proposed" && (
-                <Badge
-                  variant="outline"
-                  className="h-4 border-emerald-500/50 bg-emerald-500/10 px-1.5 text-[10px] text-emerald-700 dark:text-emerald-300"
-                >
-                  Proposed
-                </Badge>
-              )}
-
               {ghostState === "modified" && (
                 <Badge
                   variant="outline"
@@ -362,25 +278,26 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
                 </Badge>
               )}
 
+              {showRootNodeCount && (
+                <span
+                  aria-label={countTooltip}
+                  title={countTooltip}
+                  className="inline-flex h-5 items-center rounded-md border border-border bg-muted/70 px-1.5 text-[10px] font-medium tabular-nums text-muted-foreground"
+                >
+                  {internalChildCount}
+                </span>
+              )}
+
               {showArchDrilldown && (
                 <button
                   type="button"
                   onClick={handleDrillDown}
                   onDoubleClick={handleStopDoubleClick}
-                  aria-label={
-                    directChildCount > 0 && directChildCount !== internalChildCount
-                      ? `Expand subtree (${directChildCount} direct, ${internalChildCount} total)`
-                      : `Expand subtree (${internalChildCount} component${internalChildCount === 1 ? "" : "s"})`
-                  }
-                  title={
-                    directChildCount > 0 && directChildCount !== internalChildCount
-                      ? `Expand subtree (${directChildCount} direct, ${internalChildCount} total)`
-                      : `Expand subtree (${internalChildCount} component${internalChildCount === 1 ? "" : "s"})`
-                  }
-                  className="nodrag nopan inline-flex h-5 cursor-pointer items-center gap-0.5 rounded-md border border-border bg-muted/70 px-1.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+                  aria-label={`Expand subtree (${countTooltip})`}
+                  title={`Expand subtree (${countTooltip})`}
+                  className="nodrag nopan inline-flex h-5 cursor-pointer items-center rounded-md border border-border bg-muted/70 px-1.5 text-[10px] font-medium tabular-nums text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
                 >
-                  <Maximize2 className="size-2.5" aria-hidden="true" />
-                  <span>+{internalChildCount}</span>
+                  <span>{internalChildCount}</span>
                 </button>
               )}
 
@@ -389,11 +306,11 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
                   type="button"
                   onClick={handleReturnToParent}
                   onDoubleClick={handleStopDoubleClick}
-                  aria-label={`Return to ${parentFocusName ?? "parent"}`}
-                  title={`Return to ${parentFocusName ?? "parent"}`}
-                  className="nodrag nopan inline-flex h-5 cursor-pointer items-center gap-0.5 rounded-md border border-border bg-muted/70 px-1.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+                  aria-label={`Return to ${parentFocusName ?? "parent"} (${countTooltip})`}
+                  title={`Return to ${parentFocusName ?? "parent"} (${countTooltip})`}
+                  className="nodrag nopan inline-flex h-5 cursor-pointer items-center rounded-md border border-border bg-muted/70 px-1.5 text-[10px] font-medium tabular-nums text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
                 >
-                  <Minimize2 className="size-2.5" aria-hidden="true" />
+                  <span>{internalChildCount}</span>
                 </button>
               )}
 
@@ -427,9 +344,21 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
             </div>
           </BaseNodeHeader>
 
-          <BaseNodeContent className="flex min-h-0 flex-1 flex-col justify-between gap-2 overflow-hidden px-3 py-2.5">
+          <BaseNodeContent
+            className={cn(
+              "flex min-h-0 flex-1 flex-col justify-between overflow-hidden",
+              isRootCard ? "gap-3 px-4 py-3.5" : "gap-2 px-3 py-2.5",
+            )}
+          >
             {hasDescription ? (
-              <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+              <p
+                className={cn(
+                  isRootCard
+                    ? "line-clamp-4 text-[13px] leading-relaxed"
+                    : "line-clamp-2 text-xs leading-relaxed",
+                  "text-muted-foreground",
+                )}
+              >
                 {node.description}
               </p>
             ) : (
@@ -441,7 +370,7 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
               </span>
             )}
 
-            <SingleLineTags tags={node.tags} />
+            <SingleLineTags tags={node.tags} isExpandedWidth={isRootCard} />
           </BaseNodeContent>
         </BaseNode>
       </div>

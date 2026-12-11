@@ -4,7 +4,7 @@ import { memo } from "react";
 import type { CSSProperties } from "react";
 import { Handle, Position } from "@xyflow/react";
 import type { Node, NodeProps } from "@xyflow/react";
-import { BoxIcon } from "@/components/ui/box";
+import { Box } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { MiniSatelliteNodeData } from "@/types/cockpit";
 
@@ -59,33 +59,35 @@ function MiniSatelliteNodeInner({ data }: NodeProps<MiniSatelliteFlowNode>) {
           className={cn(
             "flex size-8 cursor-default select-none items-center justify-center rounded-full border border-border bg-card shadow-xs transition-all",
             ghostState === "proposed" &&
-              "border-dashed border-emerald-500/85 shadow-xs",
+              "border-emerald-500/85 shadow-xs dark:border-emerald-500/85",
             ghostState === "modified" &&
               "border-dashed border-amber-500/85",
             ghostState === "deleted" &&
               "border-dashed border-destructive/80 opacity-65",
             selectionHighlighted &&
               (ghostState === "proposed"
-                ? "border-emerald-400 ring-1 ring-emerald-500/35 shadow-sm"
-                : "border-blue-500/80 ring-1 ring-blue-500/25 shadow-sm dark:border-blue-400/80 dark:ring-blue-400/25"),
+                ? "border-emerald-500 shadow-sm dark:border-emerald-400"
+                : !ghostState &&
+                  "border-blue-500 shadow-sm dark:border-blue-400"),
             !selectionHighlighted &&
               highlighted &&
               (ghostState === "proposed"
-                ? "border-emerald-400 ring-1 ring-emerald-500/35 shadow-sm"
-                : "border-foreground/60 shadow-sm"),
+                ? "border-emerald-500 shadow-sm dark:border-emerald-400"
+                : !ghostState && "border-foreground/75 shadow-sm"),
             !selectionHighlighted &&
               !highlighted &&
               subtleSelectionHighlighted &&
               (ghostState === "proposed"
-                ? "border-emerald-500/95 shadow-xs"
-                : "border-blue-500/45 shadow-xs dark:border-blue-400/45"),
+                ? "border-emerald-500/95 shadow-xs dark:border-emerald-400/95"
+                : !ghostState &&
+                  "border-blue-500/55 shadow-xs dark:border-blue-400/55"),
             !selectionHighlighted &&
               !highlighted &&
               !subtleSelectionHighlighted &&
               subtleHighlighted &&
               (ghostState === "proposed"
-                ? "border-emerald-500/95 shadow-xs"
-                : "border-foreground/30 shadow-xs"),
+                ? "border-emerald-500/95 shadow-xs dark:border-emerald-400/95"
+                : !ghostState && "border-foreground/35 shadow-xs"),
             dimmed && "opacity-35",
           )}
         >
@@ -113,9 +115,8 @@ function MiniSatelliteNodeInner({ data }: NodeProps<MiniSatelliteFlowNode>) {
                       : "bg-muted/70 text-foreground/75",
               )}
             >
-              <BoxIcon
-                size={14}
-                className="pointer-events-none inline-flex items-center justify-center"
+              <Box
+                className="pointer-events-none size-3.5"
                 aria-hidden="true"
               />
             </span>

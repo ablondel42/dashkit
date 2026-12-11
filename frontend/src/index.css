@@ -131,22 +131,50 @@
   }
 }
 
-@keyframes dashkit-edge-flow {
-  from {
-    stroke-dashoffset: 24;
+@keyframes dashkit-edge-sweep-root {
+  0%,
+  2% {
+    stroke-dashoffset: 0.32;
   }
-  to {
-    stroke-dashoffset: 0;
+  30%,
+  70% {
+    stroke-dashoffset: -1;
+  }
+  98%,
+  100% {
+    stroke-dashoffset: 0.32;
   }
 }
 
-@keyframes dashkit-edge-pulse {
+@keyframes dashkit-edge-sweep-satellite {
   0%,
-  100% {
-    opacity: 0.45;
+  22% {
+    stroke-dashoffset: 0.32;
   }
-  50% {
-    opacity: 0.95;
+  48%,
+  52% {
+    stroke-dashoffset: -1;
+  }
+  78%,
+  100% {
+    stroke-dashoffset: 0.32;
+  }
+}
+
+@keyframes dashkit-root-border-pulse {
+  0%,
+  11%,
+  91%,
+  100% {
+    border-color: #10b981;
+    box-shadow:
+      0 0 18px 0 rgb(16 185 129 / 0.34),
+      inset 0 0 12px 0 rgb(16 185 129 / 0.08);
+  }
+  22%,
+  84% {
+    border-color: var(--dashkit-root-base-border);
+    box-shadow: var(--dashkit-root-base-shadow, 0 1px 2px 0 rgb(0 0 0 / 0.05));
   }
 }
 
@@ -191,20 +219,16 @@
   }
 }
 
-.dashkit-edge-flow-animated {
-  animation: dashkit-edge-flow 1.8s linear infinite;
+.dashkit-edge-sweep-root {
+  animation: dashkit-edge-sweep-root 4.8s ease-in-out infinite;
 }
 
-.dashkit-edge-flow-focused {
-  animation: dashkit-edge-flow 0.95s linear infinite;
+.dashkit-edge-sweep-satellite {
+  animation: dashkit-edge-sweep-satellite 4.8s ease-in-out infinite;
 }
 
-.dashkit-edge-bidirectional-animated {
-  animation: dashkit-edge-pulse 2.4s ease-in-out infinite;
-}
-
-.dashkit-edge-bidirectional-focused {
-  animation: dashkit-edge-pulse 1.4s ease-in-out infinite;
+.dashkit-root-border-pulse {
+  animation: dashkit-root-border-pulse 4.8s ease-in-out infinite;
 }
 
 .dashkit-edge-draw {
@@ -212,7 +236,7 @@
 }
 
 .dashkit-edge-fade-in {
-  animation: dashkit-edge-fade-in 190ms ease-out backwards;
+  animation: dashkit-edge-fade-in 160ms ease-out backwards;
 }
 
 .dashkit-node-enter {
@@ -247,11 +271,67 @@
   background: transparent !important;
 }
 
+.react-flow .react-flow__controls {
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background-color: color-mix(in oklab, var(--card) 90%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow:
+    0 1px 3px 0 rgb(0 0 0 / 0.1),
+    0 1px 2px -1px rgb(0 0 0 / 0.1);
+}
+
+.dark .react-flow .react-flow__controls {
+  border-color: var(--input);
+  background-color: color-mix(in oklab, var(--input) 30%, transparent);
+}
+
+.react-flow .react-flow__controls .react-flow__controls-button {
+  width: 28px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--foreground);
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+.react-flow .react-flow__controls .react-flow__controls-button:hover {
+  background: color-mix(in oklab, var(--accent) 90%, transparent);
+  color: var(--accent-foreground);
+}
+
+.dark .react-flow .react-flow__controls .react-flow__controls-button:hover {
+  background: color-mix(in oklab, var(--input) 50%, transparent);
+}
+
+.react-flow .react-flow__controls .react-flow__controls-button:focus-visible {
+  outline: 2px solid color-mix(in oklch, var(--ring) 50%, transparent);
+  outline-offset: -2px;
+}
+
+.react-flow .react-flow__controls.horizontal .react-flow__controls-button {
+  border-right: none;
+}
+
+.react-flow .react-flow__controls .react-flow__controls-button svg {
+  max-width: 14px;
+  max-height: 14px;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .dashkit-edge-flow-animated,
-  .dashkit-edge-flow-focused,
-  .dashkit-edge-bidirectional-animated,
-  .dashkit-edge-bidirectional-focused,
+  .dashkit-edge-sweep-root,
+  .dashkit-edge-sweep-satellite,
+  .dashkit-root-border-pulse {
+    animation: none;
+    stroke-dasharray: none;
+    stroke-dashoffset: 0;
+  }
   .dashkit-edge-draw,
   .dashkit-edge-fade-in,
   .dashkit-node-enter {

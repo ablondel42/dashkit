@@ -1,14 +1,19 @@
 /** Custom rounded orthogonal and floating Bezier edge component with clean endpoints. */
 
-import { memo } from "react";
+import { memo, useState } from "react";
 import {
-  BaseEdge,
   getBezierPath,
   getSmoothStepPath,
   useInternalNode,
 } from "@xyflow/react";
 import type { Edge, EdgeProps } from "@xyflow/react";
-import { buildRoundedOrthogonalPath, getFloatingEdgeParams } from "@/lib/layout";
+import {
+  EDGE_SWEEP_CYCLE_MS,
+  ENABLE_EDGE_ANIMATIONS,
+  GRAPH_STROKE_WIDTH,
+} from "@/constants/layout";
+import { buildRoundedOrthogonalPath } from "@/lib/layout/edge-path";
+import { getFloatingEdgeParams } from "@/lib/layout/floating-edge";
 import type { CockpitEdgeData } from "@/types/cockpit";
 
 type CockpitFlowEdge = Edge<CockpitEdgeData, "routed">;
@@ -28,6 +33,9 @@ function RoutedEdgeInner({
 }: EdgeProps<CockpitFlowEdge>) {
   const sourceNode = useInternalNode(source);
   const targetNode = useInternalNode(target);
+  const [sweepPhaseDelayMs] = useState(
+    () => -Math.round(performance.now() % EDGE_SWEEP_CYCLE_MS),
+  );
 
   const entranceReady = data?.entranceReady ?? true;
   if (!entranceReady) {
@@ -123,32 +131,13 @@ function RoutedEdgeInner({
         : isHierarchy
           ? "var(--muted-foreground)"
           : "var(--primary)";
-  let strokeDasharray: string | undefined = isHierarchy ? undefined : "6 6";
-  let strokeWidth = isSatellite
-    ? isFocused
-      ? isSelectionFocused && isHoverFocused
-        ? 1.9
-        : 1.75
-      : isSubtleFocused
-        ? 1.35
-        : 1.15
-    : isHierarchy
-      ? isFocused
-        ? isSelectionFocused && isHoverFocused
-          ? 2.25
-          : 2
-        : 1.25
-      : isFocused
-        ? 2.25
-        : 1.6;
+  let strokeDasharray: string | undefined =
+    isHierarchy || isBidirectional ? undefined : "6 6";
+  const strokeWidth = GRAPH_STROKE_WIDTH;
   let opacity = isDimmed
     ? 0.12
     : isSelectionFocused
-      ? isHierarchy
-        ? isHoverFocused
-          ? 1
-          : 0.95
-        : 1
+      ? 1
       : isHoverFocused
         ? isHierarchy
           ? 0.9
@@ -161,71 +150,64 @@ function RoutedEdgeInner({
               ? isSatellite
                 ? 0.48
                 : 0.42
-              : 0.82;
+              : isBidirectional
+                ? 0.85
+                : 0.82;
 
   if (ghostState === "proposed") {
     stroke = "#10b981";
-    strokeDasharray = "6 6";
-    strokeWidth = isSatellite
-      ? isFocused
-        ? 1.9
-        : isSubtleFocused
-          ? 1.55
-          : 1.35
-      : isFocused
-        ? 2.25
-        : 1.75;
-    opacity = isDimmed ? 0.18 : 0.95;
+    strokeDasharray = undefined;
+    opacity = isDimmed ? 0.18 : 1;
   } else if (ghostState === "deleted") {
     stroke = "var(--destructive)";
     strokeDasharray = "4 4";
-    strokeWidth = isSatellite
-      ? isFocused
-        ? 1.6
-        : isSubtleFocused
-          ? 1.3
-          : 1.15
-      : isFocused
-        ? 2
-        : 1.5;
     opacity = isDimmed ? 0.12 : isSubtleFocused && isSatellite ? 0.65 : 0.55;
   }
 
-  const isFlowStyle =
-    !isSatellite &&
-    (!isHierarchy || ghostState === "proposed") &&
-    ghostState !== "deleted";
+  if (ENABLE_EDGE_ANIMATIONS && ghostState === "proposed" && !isDimmed) {
+    const sweepGroup = (
+      <>
+        <path
+          id={id}
+          d={edgePath}
+          fill="none"
+          strokeLinecap="round"
+          pointerEvents="none"
+          className="react-flow__edge-path"
+          style={{
+            ...style,
+            stroke,
+            strokeWidth,
+            strokeDasharray: undefined,
+            opacity: isFocused ? 0.42 : 0.28,
+            pointerEvents: "none",
+            transition: "opacity 150ms ease, stroke 150ms ease",
+          }}
+        />
+        <path
+          d={edgePath}
+          pathLength={1}
+          fill="none"
+          strokeLinecap="round"
+          pointerEvents="none"
+          className={
+            isSatellite
+              ? "react-flow__edge-path dashkit-edge-sweep-satellite"
+              : "react-flow__edge-path dashkit-edge-sweep-root"
+          }
+          style={{
+            stroke,
+            strokeWidth,
+            strokeDasharray: "0.32 1.32",
+            animationDelay: `${sweepPhaseDelayMs}ms`,
+            opacity: isFocused ? 1 : 0.95,
+            pointerEvents: "none",
+            transition: "opacity 150ms ease, stroke 150ms ease",
+          }}
+        />
+      </>
+    );
 
-  if (!isFlowStyle) {
-    if (
-      entranceDelayMs !== undefined &&
-      ghostState !== "deleted" &&
-      strokeDasharray === undefined
-    ) {
-      return (
-        <g style={{ opacity, transition: "opacity 150ms ease" }}>
-          <path
-            key={entranceKey}
-            id={id}
-            d={edgePath}
-            pathLength={1}
-            fill="none"
-            strokeLinecap="round"
-            pointerEvents="none"
-            className="react-flow__edge-path dashkit-edge-draw"
-            style={{
-              stroke,
-              strokeWidth,
-              animationDelay: `${entranceDelayMs}ms`,
-              ...(entranceDurationMs !== undefined
-                ? { animationDuration: `${entranceDurationMs}ms` }
-                : {}),
-              transition: "stroke 150ms ease, stroke-width 150ms ease",
-            }}
-          />
-        </g>
-      );
-    }
     if (entranceDelayMs !== undefined) {
       return (
         <g
@@ -238,131 +220,96 @@ function RoutedEdgeInner({
               : {}),
           }}
         >
-          <BaseEdge
-            id={id}
-            path={edgePath}
-            interactionWidth={0}
-            style={{
-              ...style,
-              stroke,
-              strokeWidth,
-              strokeDasharray,
-              opacity,
-              pointerEvents: "none",
-              transition:
-                "opacity 150ms ease, stroke 150ms ease, stroke-width 150ms ease",
-            }}
-          />
+          {sweepGroup}
         </g>
       );
     }
+
+    return <g>{sweepGroup}</g>;
+  }
+
+  if (
+    ENABLE_EDGE_ANIMATIONS &&
+    entranceDelayMs !== undefined &&
+    ghostState !== "deleted" &&
+    strokeDasharray === undefined
+  ) {
     return (
-      <BaseEdge
-        id={id}
-        path={edgePath}
-        interactionWidth={0}
-        style={{
-          ...style,
-          stroke,
-          strokeWidth,
-          strokeDasharray,
-          opacity,
-          pointerEvents: "none",
-          transition:
-            "opacity 150ms ease, stroke 150ms ease, stroke-width 150ms ease",
-        }}
-      />
+      <g style={{ opacity, transition: "opacity 150ms ease" }}>
+        <path
+          key={entranceKey}
+          id={id}
+          d={edgePath}
+          pathLength={1}
+          fill="none"
+          strokeLinecap="round"
+          pointerEvents="none"
+          className="react-flow__edge-path dashkit-edge-draw"
+          style={{
+            stroke,
+            strokeWidth,
+            animationDelay: `${entranceDelayMs}ms`,
+            ...(entranceDurationMs !== undefined
+              ? { animationDuration: `${entranceDurationMs}ms` }
+              : {}),
+            transition: "stroke 150ms ease",
+          }}
+        />
+      </g>
     );
   }
 
-  if (isBidirectional) {
+  if (entranceDelayMs !== undefined) {
     return (
-      <path
-        id={id}
-        d={edgePath}
-        fill="none"
-        strokeLinecap="round"
-        pointerEvents="none"
-        className={
-          isDimmed
-            ? "react-flow__edge-path"
-            : isFocused
-              ? "react-flow__edge-path dashkit-edge-bidirectional-focused"
-              : "react-flow__edge-path dashkit-edge-bidirectional-animated"
-        }
+      <g
+        key={entranceKey}
+        className="dashkit-edge-fade-in"
         style={{
-          stroke,
-          strokeWidth: isFocused ? 2.4 : 1.75,
-          opacity: isDimmed ? 0.14 : isFocused ? 0.95 : 0.85,
-          transition:
-            "opacity 150ms ease, stroke 150ms ease, stroke-width 150ms ease",
+          animationDelay: `${entranceDelayMs}ms`,
+          ...(entranceDurationMs !== undefined
+            ? { animationDuration: `${entranceDurationMs}ms` }
+            : {}),
         }}
-      />
+      >
+        <path
+          id={id}
+          d={edgePath}
+          fill="none"
+          strokeLinecap="round"
+          pointerEvents="none"
+          className="react-flow__edge-path"
+          style={{
+            ...style,
+            stroke,
+            strokeWidth,
+            strokeDasharray,
+            opacity,
+            pointerEvents: "none",
+            transition: "opacity 150ms ease, stroke 150ms ease",
+          }}
+        />
+      </g>
     );
   }
 
   return (
-    <g
-      key={entranceKey}
-      className={
-        entranceDelayMs !== undefined ? "dashkit-edge-fade-in" : undefined
-      }
-      style={
-        entranceDelayMs !== undefined
-          ? {
-              animationDelay: `${entranceDelayMs}ms`,
-              ...(entranceDurationMs !== undefined
-                ? { animationDuration: `${entranceDurationMs}ms` }
-                : {}),
-            }
-          : undefined
-      }
-    >
-      <BaseEdge
-        id={id}
-        path={edgePath}
-        interactionWidth={0}
-        style={{
-          ...style,
-          stroke,
-          strokeWidth: isSatellite
-            ? isFocused
-              ? 1.65
-              : 1.1
-            : isFocused
-              ? 2.25
-              : 1.5,
-          strokeDasharray: undefined,
-          opacity: isDimmed ? 0.1 : isFocused ? 0.28 : 0.18,
-          pointerEvents: "none",
-          transition:
-            "opacity 150ms ease, stroke 150ms ease, stroke-width 150ms ease",
-        }}
-      />
-      <path
-        d={edgePath}
-        fill="none"
-        stroke={stroke}
-        strokeWidth={
-          isSatellite ? (isFocused ? 1.9 : 1.35) : isFocused ? 2.4 : 1.75
-        }
-        strokeDasharray="6 6"
-        strokeLinecap="round"
-        opacity={isDimmed ? 0.18 : isFocused ? 1 : 0.85}
-        pointerEvents="none"
-        className={
-          isDimmed
-            ? undefined
-            : isFocused
-              ? "dashkit-edge-flow-focused"
-              : "dashkit-edge-flow-animated"
-        }
-        style={{
-          transition:
-            "opacity 150ms ease, stroke 150ms ease, stroke-width 150ms ease",
-        }}
-      />
-    </g>
+    <path
+      id={id}
+      d={edgePath}
+      fill="none"
+      strokeLinecap="round"
+      pointerEvents="none"
+      className="react-flow__edge-path"
+      style={{
+        ...style,
+        stroke,
+        strokeWidth,
+        strokeDasharray,
+        opacity,
+        pointerEvents: "none",
+        transition: "opacity 150ms ease, stroke 150ms ease",
+      }}
+    />
   );
 }
 

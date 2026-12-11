@@ -20,7 +20,7 @@ function SystemBoundaryNodeInner({
       className={cn(
         "dashkit-node-enter pointer-events-none h-full w-full rounded-2xl border border-dashed transition-colors",
         selected
-          ? "border-blue-500/80 bg-blue-500/[0.04] ring-1 ring-blue-500/30 dark:border-blue-400/80 dark:ring-blue-400/25"
+          ? "border-blue-500/80 bg-blue-500/[0.04] dark:border-blue-400/80"
           : "border-border/80 bg-muted/15",
       )}
       style={{ animationDelay: `${entranceDelayMs}ms` }}
@@ -30,7 +30,7 @@ function SystemBoundaryNodeInner({
           className={cn(
             "pointer-events-auto inline-flex max-w-full cursor-pointer items-center gap-2 rounded-lg border bg-card/95 px-2.5 py-1 shadow-xs backdrop-blur transition-colors",
             selected
-              ? "border-blue-500 ring-2 ring-blue-500/30 dark:border-blue-400 dark:ring-blue-400/25"
+              ? "border-blue-500 dark:border-blue-400"
               : "border-border/90 hover:border-primary/50 hover:bg-card",
           )}
           title={`Inspect ${node.name} system prompt and spec`}

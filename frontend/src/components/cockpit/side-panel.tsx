@@ -11,6 +11,7 @@ import { ReviewDiffPanel } from "@/components/cockpit/review-diff-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { isNodeStagedChange } from "@/lib/staging";
 import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
 
@@ -30,6 +31,7 @@ export function SidePanel() {
     let pending = 0;
     let accepted = 0;
     for (const change of stagedChanges ?? []) {
+      if (!isNodeStagedChange(change)) continue;
       if (change.status === "pending") pending += 1;
       else if (change.status === "accepted") accepted += 1;
     }

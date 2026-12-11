@@ -138,6 +138,7 @@ export interface CockpitNodeData extends Record<string, unknown> {
   entranceDelayMs?: number;
   entranceDurationMs?: number;
   entranceOffset?: EdgeRoutePoint;
+  pulseWithEdgeSweep?: boolean;
 }
 
 export interface MiniSatelliteNodeData extends Record<string, unknown> {
