@@ -21,10 +21,16 @@ from acp.schema import (
     ToolCallProgress,
     ToolCallStart,
     ToolCallUpdate,
+    UsageUpdate,
     WriteTextFileResponse,
 )
 
-from dashkit.models import PromptEntry, ToolCallRecord, ToolCallStatus
+from dashkit.models import (
+    PromptEntry,
+    SessionContextUsage,
+    ToolCallRecord,
+    ToolCallStatus,
+)
 from dashkit.ws_hub import WebSocketHub
 
 DASHKIT_MCP_TOOL_NAMES = frozenset(
@@ -136,6 +142,7 @@ class _PendingMcpToolResult:
 
     canonical_name: str
     args: dict[str, Any]
+    raw_args: dict[str, Any] | None
     status: ToolCallStatus
     output: str | None
 
@@ -243,8 +250,8 @@ class DashkitACPClient(Client):
         name: str,
         input_args: dict[str, Any] | None,
         status: ToolCallStatus,
-    ) -> str | None:
-        """Pop and return the correlated MCP tool output for a finished ACP tool call."""
+    ) -> _PendingMcpToolResult | None:
+        """Pop and return the correlated MCP tool result for a finished ACP tool call."""
         canonical_name = _canonical_tool_name(name)
         comp_args = _comparable_args(input_args)
         candidates = [
@@ -254,7 +261,7 @@ class DashkitACPClient(Client):
         matched_idx = _find_best_tool_match(candidates, canonical_name, comp_args, status)
         if matched_idx is None:
             return None
-        return self._pending_mcp_results.pop(matched_idx).output
+        return self._pending_mcp_results.pop(matched_idx)
 
     async def record_mcp_tool_result(
         self,
@@ -281,7 +288,7 @@ class DashkitACPClient(Client):
                 id=existing.id,
                 name=existing.name,
                 status=existing.status,
-                input=existing.input,
+                input=existing.input if existing.input is not None else arguments,
                 output=output,
             )
             entry.tool_calls[matched_idx] = updated
@@ -299,6 +306,7 @@ class DashkitACPClient(Client):
             _PendingMcpToolResult(
                 canonical_name=canonical_name,
                 args=comp_args,
+                raw_args=arguments,
                 status=status,
                 output=output,
             )
@@ -348,19 +356,26 @@ class DashkitACPClient(Client):
                 if tool_id in self._denied_tool_call_ids
                 else _map_tool_status(update.status)
             )
-            name = update.name or update.title or tool_id
-            normalized_input = _normalize_tool_input(update.raw_input)
             existing = next((tc for tc in entry.tool_calls if tc.id == tool_id), None)
+            existing_name = (
+                existing.name if existing is not None and existing.name != tool_id else None
+            )
+            name = update.name or existing_name or update.title or tool_id
+            normalized_input = _normalize_tool_input(update.raw_input)
             effective_input = (
                 normalized_input
                 if normalized_input is not None
                 else (existing.input if existing is not None else None)
             )
             output = _extract_tool_output(update.raw_output, update.content)
+            mcp_input: dict[str, Any] | None = None
             if status in ("completed", "error"):
-                mcp_output = self._consume_mcp_tool_result(name, effective_input, status)
-                if output is None and mcp_output is not None:
-                    output = mcp_output
+                mcp_result = self._consume_mcp_tool_result(name, effective_input, status)
+                if mcp_result is not None:
+                    if output is None and mcp_result.output is not None:
+                        output = mcp_result.output
+                    if effective_input is None and mcp_result.raw_args is not None:
+                        mcp_input = mcp_result.raw_args
             if status == "denied" and output is None:
                 output = _DENIED_MESSAGE
             record = _upsert_tool_call(
@@ -369,7 +384,7 @@ class DashkitACPClient(Client):
                     id=tool_id,
                     name=name,
                     status=status,
-                    input=normalized_input,
+                    input=normalized_input if normalized_input is not None else mcp_input,
                     output=output,
                 ),
             )
@@ -382,6 +397,32 @@ class DashkitACPClient(Client):
                     "toolCall": record.model_dump(mode="json", by_alias=True),
                 },
             )
+            return
+
+        if isinstance(update, UsageUpdate):
+            percent = (
+                round(min(100.0, (update.used / update.size) * 100.0), 1)
+                if update.size > 0
+                else 0.0
+            )
+            usage = SessionContextUsage(
+                used=update.used,
+                size=update.size,
+                percent=percent,
+                cost_amount=update.cost.amount if update.cost is not None else None,
+                cost_currency=update.cost.currency if update.cost is not None else None,
+            )
+            entry.context_usage = usage
+            await self.ws_hub.broadcast(
+                self.project_id,
+                {
+                    "type": "agent.usage",
+                    "nodeId": entry.node_id,
+                    "entryId": entry.id,
+                    "usage": usage.model_dump(mode="json", by_alias=True),
+                },
+            )
+            return
 
     async def request_permission(
         self,

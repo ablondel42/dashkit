@@ -16,7 +16,9 @@ import type { GraphEdge, GraphNode } from "@/types/cockpit";
  */
 export function NodeInspector() {
   const {
-    activeProject,
+    projectNodes,
+    projectEdges,
+    stagedChanges,
     preview,
     selectedPreviewNode,
     selectedNode,
@@ -25,9 +27,9 @@ export function NodeInspector() {
   } = useSelectedNode();
 
   const stagedCreateChange = useMemo(() => {
-    if (!activeProject || !selectedPreviewNode || !isProposed) return null;
+    if (!stagedChanges || !selectedPreviewNode || !isProposed) return null;
     return (
-      activeProject.stagedChanges.find(
+      stagedChanges.find(
         (change) =>
           change.status !== "rejected" &&
           change.op === "create_node" &&
@@ -35,7 +37,7 @@ export function NodeInspector() {
             change.payload.id === selectedPreviewNode.id),
       ) ?? null
     );
-  }, [activeProject, selectedPreviewNode, isProposed]);
+  }, [stagedChanges, selectedPreviewNode, isProposed]);
 
   const previewNodes = useMemo(() => preview?.nodes ?? [], [preview]);
 
@@ -113,24 +115,24 @@ export function NodeInspector() {
   }, [activePreviewEdges]);
 
   const subtreeNodeIds = useMemo(() => {
-    if (!activeProject || !selectedNode || isProposed) return new Set<string>();
-    return collectSubtreeNodeIds(
-      activeProject.nodes,
-      activeProject.edges,
-      selectedNode.id,
-    );
-  }, [activeProject, selectedNode, isProposed]);
+    if (!projectNodes || !projectEdges || !selectedNode || isProposed) {
+      return new Set<string>();
+    }
+    return collectSubtreeNodeIds(projectNodes, projectEdges, selectedNode.id);
+  }, [projectNodes, projectEdges, selectedNode, isProposed]);
 
   const descendantCount = Math.max(0, subtreeNodeIds.size - 1);
 
   const dependentStagedCount = useMemo(() => {
-    if (!activeProject || !selectedNode || isProposed) return 0;
+    if (!projectEdges || !stagedChanges || !selectedNode || isProposed) {
+      return 0;
+    }
     return countDependentStagedChanges(
       subtreeNodeIds,
-      activeProject.edges,
-      activeProject.stagedChanges,
+      projectEdges,
+      stagedChanges,
     );
-  }, [activeProject, selectedNode, subtreeNodeIds, isProposed]);
+  }, [projectEdges, stagedChanges, selectedNode, subtreeNodeIds, isProposed]);
 
   if (!selectedNode) {
     return (

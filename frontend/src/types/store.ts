@@ -46,6 +46,7 @@ export interface CockpitState {
   layoutDirection: LayoutDirection;
   edgeFilter: EdgeFilterMode;
   runningNodeIds: Record<string, boolean>;
+  clearedContextMarkers: Record<string, string>;
 
   loadProjects: () => Promise<void>;
   selectProject: (projectId: string) => Promise<void>;
@@ -66,6 +67,8 @@ export interface CockpitState {
     isolatedSession?: boolean,
   ) => boolean;
   cancelPrompt: (nodeId?: string, isolatedSession?: boolean) => boolean;
+  revertPrompt: (entryId: string) => Promise<boolean>;
+  clearNodeContext: (nodeId: string) => Promise<boolean>;
   setStagedStatus: (changeId: string, status: StagedStatus) => Promise<void>;
   acceptStagedChange: (changeId: string) => Promise<ApplyStagedResponse | null>;
   applyStaged: () => Promise<ApplyStagedResponse | null>;

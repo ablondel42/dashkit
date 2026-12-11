@@ -6,7 +6,7 @@ import { createGraphActions } from "@/store/actions/graph-actions";
 import { createProjectActions } from "@/store/actions/project-actions";
 import { createPromptActions } from "@/store/actions/prompt-actions";
 import { createStagingActions } from "@/store/actions/staging-actions";
-import { applyWsServerEvent } from "@/store/ws-handler";
+import { createWsEventDispatcher } from "@/store/ws-handler";
 import type { CockpitState, StoreSocketBridge } from "@/types/store";
 
 let activeSocket: CockpitSocket | null = null;
@@ -23,14 +23,17 @@ function closeActiveSocket(): void {
 
 /** Zustand store entry point for Dashkit UI components and hooks. */
 export const useCockpitStore = create<CockpitState>((set, get) => {
+  const wsDispatcher = createWsEventDispatcher(set);
+
   const bridge: StoreSocketBridge = {
     attachProjectSocket: (projectId, epoch) => {
       closeActiveSocket();
+      wsDispatcher.reset();
       activeSocket = new CockpitSocket({
         projectId,
         onEvent: (event) => {
           if (epoch === connectionEpoch) {
-            applyWsServerEvent(event, set);
+            wsDispatcher.dispatch(event);
           }
         },
         onStatusChange: (status) => {
@@ -40,7 +43,10 @@ export const useCockpitStore = create<CockpitState>((set, get) => {
         },
       });
     },
-    closeActiveSocket,
+    closeActiveSocket: () => {
+      wsDispatcher.reset();
+      closeActiveSocket();
+    },
     sendCommand: (command) => activeSocket?.send(command) ?? false,
     nextConnectionEpoch: () => {
       connectionEpoch += 1;
@@ -73,6 +79,7 @@ export const useCockpitStore = create<CockpitState>((set, get) => {
     layoutDirection: "DOWN",
     edgeFilter: "all",
     runningNodeIds: {},
+    clearedContextMarkers: {},
 
     ...createProjectActions(set, get, bridge),
     ...createGraphActions(set, get),
@@ -123,7 +130,11 @@ export const useCockpitStore = create<CockpitState>((set, get) => {
       bridge.nextConnectionEpoch();
       bridge.nextLoadProjectsEpoch();
       bridge.closeActiveSocket();
-      set({ wsStatus: "disconnected", runningNodeIds: {} });
+      set({
+        wsStatus: "disconnected",
+        runningNodeIds: {},
+        clearedContextMarkers: {},
+      });
     },
   };
 });

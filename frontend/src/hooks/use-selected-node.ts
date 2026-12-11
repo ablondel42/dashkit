@@ -4,38 +4,47 @@ import { useMemo } from "react";
 import { buildPreviewGraph } from "@/lib/layout/preview";
 import { useCockpitStore } from "@/store/useCockpitStore";
 import type {
+  GraphEdge,
   GraphNode,
-  Project,
   PromptEntry,
+  SessionContextUsage,
+  StagedChange,
 } from "@/types/cockpit";
 import type { PreviewGraph, PreviewNode } from "@/types/layout";
 
+const EMPTY_PROMPT_HISTORY: PromptEntry[] = [];
+
 interface SelectedNodeState {
-  activeProject: Project | null;
+  projectNodes: GraphNode[] | undefined;
+  projectEdges: GraphEdge[] | undefined;
+  stagedChanges: StagedChange[] | undefined;
   preview: PreviewGraph | null;
   selectedPreviewNode: PreviewNode | null;
   selectedNode: GraphNode | null;
   isProposed: boolean;
-  nodeHistory: PromptEntry[];
   isRunning: boolean;
 }
 
-/** Derive the selected node (committed or staged-proposed) and its prompt execution state. */
+/** Derive the selected node (committed or staged-proposed) without subscribing to promptHistory streaming. */
 export function useSelectedNode(): SelectedNodeState {
-  const activeProject = useCockpitStore((state) => state.activeProject);
+  const projectNodes = useCockpitStore((state) => state.activeProject?.nodes);
+  const projectEdges = useCockpitStore((state) => state.activeProject?.edges);
+  const stagedChanges = useCockpitStore(
+    (state) => state.activeProject?.stagedChanges,
+  );
   const selectedNodeId = useCockpitStore((state) => state.selectedNodeId);
-  const runningNodeIds = useCockpitStore((state) => state.runningNodeIds);
+  const isRunning = useCockpitStore((state) =>
+    state.selectedNodeId
+      ? Boolean(state.runningNodeIds[state.selectedNodeId])
+      : false,
+  );
 
   const preview = useMemo(
     () =>
-      activeProject
-        ? buildPreviewGraph(
-            activeProject.nodes,
-            activeProject.edges,
-            activeProject.stagedChanges,
-          )
+      projectNodes && projectEdges && stagedChanges
+        ? buildPreviewGraph(projectNodes, projectEdges, stagedChanges)
         : null,
-    [activeProject],
+    [projectNodes, projectEdges, stagedChanges],
   );
 
   const selectedPreviewNode = useMemo(() => {
@@ -62,25 +71,68 @@ export function useSelectedNode(): SelectedNodeState {
 
   const isProposed = selectedPreviewNode?.ghostState === "proposed";
 
-  const nodeHistory = useMemo(() => {
-    if (!activeProject || !selectedNode) return [];
-    return activeProject.promptHistory.filter(
-      (entry) => entry.nodeId === selectedNode.id,
-    );
-  }, [activeProject, selectedNode]);
-
-  const isRunning = selectedNode
-    ? Boolean(runningNodeIds[selectedNode.id]) ||
-      nodeHistory.some((entry) => entry.status === "running")
-    : false;
-
   return {
-    activeProject,
+    projectNodes,
+    projectEdges,
+    stagedChanges,
     preview,
     selectedPreviewNode,
     selectedNode,
     isProposed,
-    nodeHistory,
     isRunning,
   };
+}
+
+/** Subscribe strictly to prompt history entries belonging to one selected node ID. */
+export function useSelectedNodeHistory(nodeId: string | null): PromptEntry[] {
+  const promptHistory = useCockpitStore(
+    (state) => state.activeProject?.promptHistory,
+  );
+
+  return useMemo(() => {
+    if (!promptHistory || !nodeId) return EMPTY_PROMPT_HISTORY;
+    return promptHistory.filter((entry) => entry.nodeId === nodeId);
+  }, [promptHistory, nodeId]);
+}
+
+/** Resolve latest live context usage for an ACP scope respecting clear/revert cutoffs. */
+export function selectScopeContextUsage(
+  history: PromptEntry[] | undefined,
+  scope: string | null,
+  clearedMarkers: Record<string, string>,
+): SessionContextUsage | null {
+  if (!scope || !history || history.length === 0) return null;
+  const scopeCutoff = clearedMarkers[scope];
+  const globalCutoff = clearedMarkers["*"];
+
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const entry = history[i];
+    if (
+      (scopeCutoff && entry.id === scopeCutoff) ||
+      (globalCutoff && entry.id === globalCutoff)
+    ) {
+      return null;
+    }
+    if (
+      entry.sessionScope === scope &&
+      entry.contextUsage &&
+      entry.contextUsage.size > 0
+    ) {
+      return entry.contextUsage;
+    }
+  }
+  return null;
+}
+
+/** Subscribe strictly to the active ACP session's latest context usage for one scope. */
+export function useScopeContextUsage(
+  scope: string | null,
+): SessionContextUsage | null {
+  return useCockpitStore((state) =>
+    selectScopeContextUsage(
+      state.activeProject?.promptHistory,
+      scope,
+      state.clearedContextMarkers,
+    ),
+  );
 }

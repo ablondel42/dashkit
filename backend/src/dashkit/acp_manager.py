@@ -265,11 +265,23 @@ class SessionManager:
         )
         self._sessions: dict[tuple[str, str], _ManagedSession] = {}
         self._active_source_nodes: dict[str, str] = {}
+        self._active_project_turns: dict[str, int] = {}
         self._active_tasks: set[asyncio.Task[Any]] = set()
 
     def get_active_source_node(self, project_id: str) -> str | None:
         """Return the node ID currently prompting a project's shared session, if any."""
         return self._active_source_nodes.get(project_id)
+
+    def has_running_turn(self, project_id: str) -> bool:
+        """Return True if any prompt turn is active or queued for the project."""
+        if self._active_project_turns.get(project_id, 0) > 0:
+            return True
+        if project_id in self._active_source_nodes:
+            return True
+        return any(
+            pid == project_id and session.active_node_id is not None
+            for (pid, _scope), session in self._sessions.items()
+        )
 
     def is_node_prompt_running(self, project_id: str, node_id: str) -> bool:
         """Return True if an ACP prompt turn is currently active for the given node."""
@@ -443,10 +455,13 @@ class SessionManager:
         entry: PromptEntry,
         *,
         sync_node_prompt: bool = False,
+        save_checkpoint: bool = False,
     ) -> None:
-        """Upsert a PromptEntry (and optionally sync node.prompt) under lock."""
+        """Upsert a PromptEntry (and optionally save checkpoint / sync node.prompt) under lock."""
         async with self.store.get_lock(project_id):
             project = self.store.load_unlocked(project_id)
+            if save_checkpoint:
+                self.store.save_prompt_checkpoint_unlocked(project, entry.id)
             if sync_node_prompt:
                 matched_committed = False
                 for node in project.nodes:
@@ -498,95 +513,111 @@ class SessionManager:
             session_scope=scope,
             prompt=cleaned_prompt,
             status="running",
+            can_revert=True,
         )
-        await self._persist_prompt_entry(project_id, entry, sync_node_prompt=True)
-        await self.ws_hub.broadcast(
-            project_id,
-            {
-                "type": "agent.turn_started",
-                "nodeId": entry.node_id,
-                "entryId": entry.id,
-                "sessionScope": entry.session_scope,
-                "prompt": entry.prompt,
-                "entry": entry.model_dump(mode="json", by_alias=True),
-                "createdAt": entry.created_at,
-            },
-        )
+        self._active_project_turns[project_id] = self._active_project_turns.get(project_id, 0) + 1
+        try:
+            await self._persist_prompt_entry(
+                project_id,
+                entry,
+                sync_node_prompt=True,
+                save_checkpoint=True,
+            )
+            await self.ws_hub.broadcast(
+                project_id,
+                {
+                    "type": "agent.turn_started",
+                    "nodeId": entry.node_id,
+                    "entryId": entry.id,
+                    "sessionScope": entry.session_scope,
+                    "prompt": entry.prompt,
+                    "entry": entry.model_dump(mode="json", by_alias=True),
+                    "createdAt": entry.created_at,
+                },
+            )
 
-        session = self._get_or_create_slot(project_id, scope)
-        async with session.lock:
-            try:
-                await self._ensure_session_started(session)
-                assert session.client is not None
-                assert session.conn is not None
-                assert session.session_id is not None
+            session = self._get_or_create_slot(project_id, scope)
+            async with session.lock:
+                try:
+                    await self._ensure_session_started(session)
+                    assert session.client is not None
+                    assert session.conn is not None
+                    assert session.session_id is not None
 
-                fresh_project = await self.store.get_project(project_id)
-                found_fresh, is_proposed = _find_node_for_prompt(fresh_project, node_id)
-                fresh_node = found_fresh or node
-                envelope = build_prompt_envelope(
-                    fresh_project,
-                    fresh_node,
-                    cleaned_prompt,
-                    diagram_view=diagram_view,
-                    is_proposed=is_proposed,
-                )
+                    fresh_project = await self.store.get_project(project_id)
+                    found_fresh, is_proposed = _find_node_for_prompt(fresh_project, node_id)
+                    fresh_node = found_fresh or node
+                    envelope = build_prompt_envelope(
+                        fresh_project,
+                        fresh_node,
+                        cleaned_prompt,
+                        diagram_view=diagram_view,
+                        is_proposed=is_proposed,
+                    )
 
-                session.active_node_id = node_id
-                if scope == "project":
-                    self._active_source_nodes[project_id] = node_id
-                session.client.begin_turn(entry)
+                    session.active_node_id = node_id
+                    if scope == "project":
+                        self._active_source_nodes[project_id] = node_id
+                    session.client.begin_turn(entry)
 
-                response = await session.conn.prompt(
-                    session_id=session.session_id,
-                    prompt=[TextContentBlock(text=envelope, type="text")],
-                )
-                entry.status = "cancelled" if response.stop_reason == "cancelled" else "completed"
-            except asyncio.CancelledError:
-                entry.status = "cancelled"
-                if session.conn is not None and session.session_id is not None:
-                    with suppress(Exception):
-                        await asyncio.wait_for(
-                            session.conn.cancel(session.session_id),
-                            timeout=_SHUTDOWN_CONN_TIMEOUT,
-                        )
-            except Exception as exc:
-                entry.status = "error"
-                entry.error = str(exc)
-                if session.process is None or session.process.returncode is not None:
-                    await self._reap_session(session)
-            finally:
-                if session.client is not None:
-                    session.client.end_turn()
-                session.active_node_id = None
-                if scope == "project" and self._active_source_nodes.get(project_id) == node_id:
-                    self._active_source_nodes.pop(project_id, None)
+                    response = await session.conn.prompt(
+                        session_id=session.session_id,
+                        prompt=[TextContentBlock(text=envelope, type="text")],
+                    )
+                    entry.status = (
+                        "cancelled" if response.stop_reason == "cancelled" else "completed"
+                    )
+                except asyncio.CancelledError:
+                    entry.status = "cancelled"
+                    if session.conn is not None and session.session_id is not None:
+                        with suppress(Exception):
+                            await asyncio.wait_for(
+                                session.conn.cancel(session.session_id),
+                                timeout=_SHUTDOWN_CONN_TIMEOUT,
+                            )
+                except Exception as exc:
+                    entry.status = "error"
+                    entry.error = str(exc)
+                    if session.process is None or session.process.returncode is not None:
+                        await self._reap_session(session)
+                finally:
+                    if session.client is not None:
+                        session.client.end_turn()
+                    session.active_node_id = None
+                    if scope == "project" and self._active_source_nodes.get(project_id) == node_id:
+                        self._active_source_nodes.pop(project_id, None)
 
-                with suppress(ProjectNotFoundError, Exception):
-                    await self._persist_prompt_entry(project_id, entry, sync_node_prompt=True)
+                    with suppress(ProjectNotFoundError, Exception):
+                        await self._persist_prompt_entry(project_id, entry, sync_node_prompt=True)
 
-                await self.ws_hub.broadcast(
-                    project_id,
-                    {
-                        "type": "agent.turn_finished",
-                        "nodeId": entry.node_id,
-                        "entryId": entry.id,
-                        "status": entry.status,
-                        "error": entry.error,
-                        "entry": entry.model_dump(mode="json", by_alias=True),
-                    },
-                )
-                if entry.status == "error":
                     await self.ws_hub.broadcast(
                         project_id,
                         {
-                            "type": "agent.error",
+                            "type": "agent.turn_finished",
                             "nodeId": entry.node_id,
                             "entryId": entry.id,
-                            "error": entry.error or "Agent turn failed",
+                            "status": entry.status,
+                            "error": entry.error,
+                            "entry": entry.model_dump(mode="json", by_alias=True),
                         },
                     )
-        return entry
+                    if entry.status == "error":
+                        await self.ws_hub.broadcast(
+                            project_id,
+                            {
+                                "type": "agent.error",
+                                "nodeId": entry.node_id,
+                                "entryId": entry.id,
+                                "error": entry.error or "Agent turn failed",
+                            },
+                        )
+            return entry
+        finally:
+            remaining = self._active_project_turns.get(project_id, 0) - 1
+            if remaining > 0:
+                self._active_project_turns[project_id] = remaining
+            else:
+                self._active_project_turns.pop(project_id, None)
 
     async def handle_prompt_send(self, project_id: str, message: dict[str, Any]) -> None:
         """Validate a WebSocket prompt.send command and launch the turn asynchronously."""
@@ -666,6 +697,12 @@ class SessionManager:
                         timeout=_SHUTDOWN_CONN_TIMEOUT,
                     )
 
+    async def reset_node_session(self, project_id: str, node_id: str) -> None:
+        """Terminate and remove the isolated ACP session for node_id if currently open."""
+        session = self._sessions.pop((project_id, f"node:{node_id}"), None)
+        if session is not None:
+            await self._reap_session(session)
+
     async def close_project_sessions(self, project_id: str) -> None:
         """Terminate and remove all active ACP sessions belonging to a deleted project."""
         keys = [key for key in self._sessions if key[0] == project_id]
@@ -687,5 +724,6 @@ class SessionManager:
         sessions = list(self._sessions.values())
         self._sessions.clear()
         self._active_source_nodes.clear()
+        self._active_project_turns.clear()
         for session in sessions:
             await self._reap_session(session)

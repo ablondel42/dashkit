@@ -1,6 +1,6 @@
 /** Pre-canvas staging review panel with graph diffs and apply/discard controls. */
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCheck,
@@ -26,7 +26,10 @@ import type { ApplyFeedback } from "@/types/review";
  * accepting/rejecting individual items, and applying or discarding changes.
  */
 export function ReviewDiffPanel() {
-  const activeProject = useCockpitStore((state) => state.activeProject);
+  const projectNodes = useCockpitStore((state) => state.activeProject?.nodes);
+  const projectStaged = useCockpitStore(
+    (state) => state.activeProject?.stagedChanges,
+  );
   const storeError = useCockpitStore((state) => state.error);
   const acceptStagedChange = useCockpitStore(
     (state) => state.acceptStagedChange,
@@ -44,10 +47,7 @@ export function ReviewDiffPanel() {
     null,
   );
 
-  const stagedChanges = useMemo(
-    () => activeProject?.stagedChanges ?? [],
-    [activeProject?.stagedChanges],
-  );
+  const stagedChanges = useMemo(() => projectStaged ?? [], [projectStaged]);
 
   const nodeChanges = useMemo(
     () => stagedChanges.filter(isNodeStagedChange),
@@ -77,7 +77,7 @@ export function ReviewDiffPanel() {
 
   const nodeNameById = useMemo(() => {
     const map = new Map<string, string>();
-    for (const node of activeProject?.nodes ?? []) {
+    for (const node of projectNodes ?? []) {
       map.set(node.id, node.name);
     }
     for (const change of stagedChanges) {
@@ -93,61 +93,63 @@ export function ReviewDiffPanel() {
       }
     }
     return map;
-  }, [activeProject?.nodes, stagedChanges]);
+  }, [projectNodes, stagedChanges]);
 
   const dependencyWarnings = useMemo(
     () =>
       computeDependencyWarnings(
-        activeProject?.nodes ?? [],
+        projectNodes ?? [],
         stagedChanges,
         nodeNameById,
       ),
-    [activeProject?.nodes, stagedChanges, nodeNameById],
+    [projectNodes, stagedChanges, nodeNameById],
   );
 
-  const handleToggleReject = async (
-    changeId: string,
-    status: "rejected" | "pending",
-  ): Promise<void> => {
-    setApplyFeedback(null);
-    setUpdatingIds((prev) => ({ ...prev, [changeId]: true }));
-    try {
-      await setStagedStatus(changeId, status);
-    } finally {
-      setUpdatingIds((prev) => {
-        const next = { ...prev };
-        delete next[changeId];
-        return next;
-      });
-    }
-  };
-
-  const handleAccept = async (changeId: string): Promise<void> => {
-    if (isApplying || isDiscarding) return;
-    setApplyFeedback(null);
-    setUpdatingIds((prev) => ({ ...prev, [changeId]: true }));
-    const nodeChangeIds = new Set(nodeChanges.map((change) => change.id));
-    try {
-      const result = await acceptStagedChange(changeId);
-      if (result) {
-        const appliedNodeCount = result.appliedIds.filter((id) =>
-          nodeChangeIds.has(id),
-        ).length;
-        const appliedCount =
-          appliedNodeCount > 0 ? appliedNodeCount : result.appliedIds.length;
-        setApplyFeedback({
-          appliedCount,
-          skippedCount: 0,
+  const handleToggleReject = useCallback(
+    (changeId: string, status: "rejected" | "pending"): void => {
+      setApplyFeedback(null);
+      setUpdatingIds((prev) => ({ ...prev, [changeId]: true }));
+      void setStagedStatus(changeId, status).finally(() => {
+        setUpdatingIds((prev) => {
+          const next = { ...prev };
+          delete next[changeId];
+          return next;
         });
-      }
-    } finally {
-      setUpdatingIds((prev) => {
-        const next = { ...prev };
-        delete next[changeId];
-        return next;
       });
-    }
-  };
+    },
+    [setStagedStatus],
+  );
+
+  const handleAccept = useCallback(
+    (changeId: string): void => {
+      if (isApplying || isDiscarding) return;
+      setApplyFeedback(null);
+      setUpdatingIds((prev) => ({ ...prev, [changeId]: true }));
+      const nodeChangeIds = new Set(nodeChanges.map((change) => change.id));
+      void acceptStagedChange(changeId)
+        .then((result) => {
+          if (result) {
+            const appliedNodeCount = result.appliedIds.filter((id) =>
+              nodeChangeIds.has(id),
+            ).length;
+            const appliedCount =
+              appliedNodeCount > 0 ? appliedNodeCount : result.appliedIds.length;
+            setApplyFeedback({
+              appliedCount,
+              skippedCount: 0,
+            });
+          }
+        })
+        .finally(() => {
+          setUpdatingIds((prev) => {
+            const next = { ...prev };
+            delete next[changeId];
+            return next;
+          });
+        });
+    },
+    [acceptStagedChange, isApplying, isDiscarding, nodeChanges],
+  );
 
   const handleApply = async (): Promise<void> => {
     if (isApplying || isDiscarding) return;
@@ -186,10 +188,13 @@ export function ReviewDiffPanel() {
     }
   };
 
-  const handleSelectSourceNode = (nodeId: string): void => {
-    setSelectedNodeId(nodeId);
-    setActiveTab("inspector");
-  };
+  const handleSelectSourceNode = useCallback(
+    (nodeId: string): void => {
+      setSelectedNodeId(nodeId);
+      setActiveTab("inspector");
+    },
+    [setActiveTab, setSelectedNodeId],
+  );
 
   const primaryApplyLabel =
     nodeChanges.length === 0 && hasApplicableEdges
@@ -347,10 +352,8 @@ export function ReviewDiffPanel() {
                 warning={dependencyWarnings.get(change.id) ?? null}
                 isUpdating={Boolean(updatingIds[change.id])}
                 onSelectSourceNode={handleSelectSourceNode}
-                onAccept={(changeId) => void handleAccept(changeId)}
-                onToggleReject={(changeId, status) =>
-                  void handleToggleReject(changeId, status)
-                }
+                onAccept={handleAccept}
+                onToggleReject={handleToggleReject}
               />
             ))}
           </div>

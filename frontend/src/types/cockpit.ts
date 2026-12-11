@@ -67,6 +67,14 @@ export interface ToolCallRecord {
   output: string | null;
 }
 
+export interface SessionContextUsage {
+  used: number;
+  size: number;
+  percent: number;
+  costAmount?: number | null;
+  costCurrency?: string | null;
+}
+
 export interface PromptEntry {
   id: string;
   nodeId: string;
@@ -77,6 +85,8 @@ export interface PromptEntry {
   toolCalls: ToolCallRecord[];
   status: PromptStatus;
   error: string | null;
+  canRevert?: boolean;
+  contextUsage?: SessionContextUsage | null;
   createdAt: string;
 }
 
@@ -260,6 +270,13 @@ export interface WsAgentToolCallEvent {
   toolCall: ToolCallRecord;
 }
 
+export interface WsAgentUsageEvent {
+  type: "agent.usage";
+  nodeId: string;
+  entryId: string;
+  usage: SessionContextUsage;
+}
+
 export interface WsAgentTurnFinishedEvent {
   type: "agent.turn_finished";
   nodeId: string;
@@ -289,6 +306,7 @@ export type WsServerEvent =
   | WsAgentChunkEvent
   | WsAgentThoughtEvent
   | WsAgentToolCallEvent
+  | WsAgentUsageEvent
   | WsAgentTurnFinishedEvent
   | WsAgentErrorEvent
   | WsPongEvent;

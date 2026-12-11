@@ -249,6 +249,15 @@ export function upsertToolCall(
   return toolCalls.map((item, idx) => (idx === index ? toolCall : item));
 }
 
+/** Return runningNodeIds unchanged when nodeId is already marked running. */
+export function ensureRunningNode(
+  runningNodeIds: Record<string, boolean>,
+  nodeId: string,
+): Record<string, boolean> {
+  if (runningNodeIds[nodeId]) return runningNodeIds;
+  return { ...runningNodeIds, [nodeId]: true };
+}
+
 /** Return a copy of runningNodeIds without nodeId when present. */
 export function removeRunningNode(
   runningNodeIds: Record<string, boolean>,

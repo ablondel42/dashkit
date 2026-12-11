@@ -4,6 +4,7 @@ import {
   buildStagingMutationPatch,
   deriveRunningNodeIds,
   ensureRootExpanded,
+  ensureRunningNode,
   preserveCanvasFocus,
   preserveSelectionAfterMutation,
   removeRunningNode,
@@ -14,8 +15,181 @@ import {
   upsertPromptEntry,
   upsertToolCall,
 } from "@/store/helpers";
-import type { Project, PromptEntry, WsServerEvent } from "@/types/cockpit";
-import type { CockpitSet } from "@/types/store";
+import type {
+  Project,
+  PromptEntry,
+  ToolCallRecord,
+  WsServerEvent,
+} from "@/types/cockpit";
+import type { CockpitSet, CockpitState } from "@/types/store";
+
+const STREAM_FLUSH_INTERVAL_MS = 50;
+
+interface BufferedStreamDelta {
+  entryId: string;
+  nodeId: string;
+  response: string;
+  thoughts: string;
+  toolCalls: ToolCallRecord[];
+}
+
+/** Commit all coalesced chunk, thought, and toolCall stream deltas in one store update. */
+function applyBufferedStreamDeltas(
+  state: CockpitState,
+  deltas: BufferedStreamDelta[],
+): Partial<CockpitState> | CockpitState {
+  if (deltas.length === 0) return state;
+
+  let nextRunning = state.runningNodeIds;
+  for (const delta of deltas) {
+    nextRunning = ensureRunningNode(nextRunning, delta.nodeId);
+  }
+
+  if (!state.activeProject) {
+    return nextRunning === state.runningNodeIds
+      ? state
+      : { runningNodeIds: nextRunning };
+  }
+
+  let nextHistory = state.activeProject.promptHistory;
+  for (const delta of deltas) {
+    nextHistory = upsertPromptEntry(
+      nextHistory,
+      delta.entryId,
+      delta.nodeId,
+      (existing) => {
+        let mergedToolCalls = existing.toolCalls;
+        for (const tc of delta.toolCalls) {
+          mergedToolCalls = upsertToolCall(mergedToolCalls, tc);
+        }
+        return {
+          ...existing,
+          response:
+            delta.response.length > 0
+              ? existing.response + delta.response
+              : existing.response,
+          thoughts:
+            delta.thoughts.length > 0
+              ? existing.thoughts + delta.thoughts
+              : existing.thoughts,
+          toolCalls: mergedToolCalls,
+        };
+      },
+    );
+  }
+
+  return {
+    runningNodeIds: nextRunning,
+    activeProject: {
+      ...state.activeProject,
+      promptHistory: nextHistory,
+    },
+  };
+}
+
+/** Create a throttled WebSocket dispatcher coalescing rapid stream deltas across a 50ms window. */
+export function createWsEventDispatcher(set: CockpitSet): {
+  dispatch: (event: WsServerEvent) => void;
+  reset: () => void;
+} {
+  const pendingDeltas = new Map<string, BufferedStreamDelta>();
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastFlushAt = 0;
+
+  const clearTimer = (): void => {
+    if (flushTimer !== null) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+  };
+
+  const flush = (): void => {
+    clearTimer();
+    if (pendingDeltas.size === 0) return;
+    const deltas = Array.from(pendingDeltas.values());
+    pendingDeltas.clear();
+    lastFlushAt = performance.now();
+    set((state) => applyBufferedStreamDeltas(state, deltas));
+  };
+
+  const reset = (): void => {
+    clearTimer();
+    pendingDeltas.clear();
+    lastFlushAt = 0;
+  };
+
+  const bufferStreamEvent = (
+    event: Extract<
+      WsServerEvent,
+      { type: "agent.chunk" | "agent.thought" | "agent.tool_call" }
+    >,
+  ): void => {
+    const key = `${event.entryId}\0${event.nodeId}`;
+    let delta = pendingDeltas.get(key);
+    if (!delta) {
+      delta = {
+        entryId: event.entryId,
+        nodeId: event.nodeId,
+        response: "",
+        thoughts: "",
+        toolCalls: [],
+      };
+      pendingDeltas.set(key, delta);
+    }
+
+    if (event.type === "agent.chunk") {
+      delta.response += event.text;
+    } else if (event.type === "agent.thought") {
+      delta.thoughts += event.text;
+    } else {
+      delta.toolCalls = upsertToolCall(delta.toolCalls, event.toolCall);
+    }
+
+    if (flushTimer !== null) return;
+    const elapsed = performance.now() - lastFlushAt;
+    if (elapsed >= STREAM_FLUSH_INTERVAL_MS) {
+      flush();
+      return;
+    }
+    flushTimer = setTimeout(() => {
+      flushTimer = null;
+      flush();
+    }, STREAM_FLUSH_INTERVAL_MS - elapsed);
+  };
+
+  const dispatch = (event: WsServerEvent): void => {
+    switch (event.type) {
+      case "pong":
+        return;
+
+      case "agent.chunk":
+      case "agent.thought":
+      case "agent.tool_call":
+        bufferStreamEvent(event);
+        return;
+
+      case "project.snapshot":
+        reset();
+        applyWsServerEvent(event, set);
+        return;
+
+      case "staging.updated":
+        applyWsServerEvent(event, set);
+        return;
+
+      case "agent.turn_started":
+      case "agent.usage":
+      case "agent.turn_finished":
+      case "agent.error":
+      case "project.updated":
+        flush();
+        applyWsServerEvent(event, set);
+        return;
+    }
+  };
+
+  return { dispatch, reset };
+}
 
 /** Apply a single incoming server WebSocket event onto the Zustand cockpit store. */
 export function applyWsServerEvent(
@@ -57,6 +231,7 @@ export function applyWsServerEvent(
           canvasFocusNodeId: nextCanvasFocus,
           architectureFocusNodeId: nextArchFocusId,
           runningNodeIds: deriveRunningNodeIds(event.project.promptHistory),
+          ...(isDifferentProject ? { clearedContextMarkers: {} } : {}),
         };
       });
       return;
@@ -76,10 +251,10 @@ export function applyWsServerEvent(
 
     case "agent.turn_started": {
       set((state) => {
-        const nextRunning = {
-          ...state.runningNodeIds,
-          [event.nodeId]: true,
-        };
+        const nextRunning = ensureRunningNode(
+          state.runningNodeIds,
+          event.nodeId,
+        );
         if (!state.activeProject) {
           return { runningNodeIds: nextRunning, error: null };
         }
@@ -131,10 +306,10 @@ export function applyWsServerEvent(
     case "agent.thought": {
       const field = event.type === "agent.chunk" ? "response" : "thoughts";
       set((state) => {
-        const nextRunning = {
-          ...state.runningNodeIds,
-          [event.nodeId]: true,
-        };
+        const nextRunning = ensureRunningNode(
+          state.runningNodeIds,
+          event.nodeId,
+        );
         if (!state.activeProject) {
           return { runningNodeIds: nextRunning };
         }
@@ -162,10 +337,10 @@ export function applyWsServerEvent(
 
     case "agent.tool_call": {
       set((state) => {
-        const nextRunning = {
-          ...state.runningNodeIds,
-          [event.nodeId]: true,
-        };
+        const nextRunning = ensureRunningNode(
+          state.runningNodeIds,
+          event.nodeId,
+        );
         if (!state.activeProject) {
           return { runningNodeIds: nextRunning };
         }
@@ -182,6 +357,28 @@ export function applyWsServerEvent(
 
         return {
           runningNodeIds: nextRunning,
+          activeProject: {
+            ...state.activeProject,
+            promptHistory: nextHistory,
+          },
+        };
+      });
+      return;
+    }
+
+    case "agent.usage": {
+      set((state) => {
+        if (!state.activeProject) return state;
+        const nextHistory = upsertPromptEntry(
+          state.activeProject.promptHistory,
+          event.entryId,
+          event.nodeId,
+          (existing) => ({
+            ...existing,
+            contextUsage: event.usage,
+          }),
+        );
+        return {
           activeProject: {
             ...state.activeProject,
             promptHistory: nextHistory,

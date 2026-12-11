@@ -1,21 +1,27 @@
-/** Chat turn message items rendering user prompts, collapsible agent traces, and Markdown replies. */
+/** Chat turn message items rendering user prompts, collapsible Chain of Thought, and Markdown replies. */
 
-import { useEffect, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   AlertCircle,
   Ban,
+  BookOpen,
   Check,
+  CircleAlert,
   CircleCheck,
   Copy,
   LoaderCircle,
   Maximize2,
-  ShieldAlert,
-  Wrench,
-  XCircle,
+  Undo2,
 } from "lucide-react";
-import { MarkdownContent } from "@/components/cockpit/markdown-content";
 import { ResponseInspectorDialog } from "@/components/cockpit/response-inspector-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import {
   Message,
@@ -29,55 +35,187 @@ import {
   TraceCollapsible,
   TraceCollapsibleContent,
   TraceCollapsibleTrigger,
+  TraceDescription,
   TraceIcon,
   TraceLine,
   TraceTitle,
 } from "@/components/ui/trace";
 import {
+  extractResponsePreview,
+  formatRelativeTime,
   formatSessionScope,
   formatTimestamp,
+  formatTokenCount,
+  formatToolStepLabel,
   getPromptStatusMeta,
+  getToolCallTargetHint,
+  groupConsecutiveToolCalls,
 } from "@/lib/inspector";
+import type { ToolCallGroup } from "@/lib/inspector";
 import { cn, copyTextToClipboard } from "@/lib/utils";
-import type { PromptEntry, ToolCallRecord } from "@/types/cockpit";
+import type {
+  PromptEntry,
+  SessionContextUsage,
+  ToolCallRecord,
+  ToolCallStatus,
+} from "@/types/cockpit";
 
 interface AgentTurnMessagesProps {
   entry: PromptEntry;
   nodeName: string;
+  isUndoDisabled: boolean;
+  isReverting: boolean;
+  onUndoPrompt: (entry: PromptEntry) => Promise<void>;
 }
 
-/** Return visual status metadata for an agent tool call trace row. */
-function getToolTracePresentation(status: ToolCallRecord["status"]) {
-  switch (status) {
-    case "running":
-      return {
-        lineStatus: "running" as const,
-        verb: "Running",
-        icon: <LoaderCircle className="animate-spin" />,
-      };
-    case "denied":
-      return {
-        lineStatus: "error" as const,
-        verb: "Denied",
-        icon: <ShieldAlert />,
-      };
-    case "error":
-      return {
-        lineStatus: "error" as const,
-        verb: "Failed",
-        icon: <XCircle />,
-      };
-    case "completed":
-      return {
-        lineStatus: undefined,
-        verb: "Ran",
-        icon: <Wrench />,
-      };
+const RING_RADIUS = 5.5;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+/** Compact circular progress indicator showing percentage of ACP context window used. */
+export const ContextUsageIndicator = memo(function ContextUsageIndicator({
+  usage,
+  showTitle = true,
+}: {
+  usage: SessionContextUsage | null;
+  showTitle?: boolean;
+}) {
+  const hasUsage = usage != null && usage.size > 0;
+  const clampedPercent = hasUsage
+    ? Math.max(0, Math.min(100, usage.percent))
+    : 0;
+  const dashOffset = RING_CIRCUMFERENCE * (1 - clampedPercent / 100);
+  const label =
+    clampedPercent > 0 && clampedPercent < 1
+      ? "<1%"
+      : `${Math.round(clampedPercent)}%`;
+  const toneClass =
+    clampedPercent >= 90
+      ? "text-destructive"
+      : clampedPercent >= 75
+        ? "text-amber-600 dark:text-amber-400"
+        : "text-muted-foreground";
+  const tooltip = hasUsage
+    ? `${formatTokenCount(usage.used)} / ${formatTokenCount(usage.size)} tokens (${clampedPercent}% of context window)`
+    : "0% of context window";
+
+  return (
+    <span
+      title={showTitle ? tooltip : undefined}
+      aria-label={`Context usage ${label}`}
+      className={cn(
+        "inline-flex items-center gap-1 font-mono text-[10px] tabular-nums",
+        toneClass,
+      )}
+    >
+      <svg
+        viewBox="0 0 16 16"
+        aria-hidden="true"
+        className="size-3 -rotate-90 shrink-0"
+      >
+        <circle
+          cx="8"
+          cy="8"
+          r={RING_RADIUS}
+          fill="none"
+          stroke="currentColor"
+          strokeOpacity="0.25"
+          strokeWidth="2"
+        />
+        <circle
+          cx="8"
+          cy="8"
+          r={RING_RADIUS}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeDasharray={RING_CIRCUMFERENCE}
+          strokeDashoffset={dashOffset}
+        />
+      </svg>
+      <span>{label}</span>
+    </span>
+  );
+});
+
+const RELATIVE_CLOCK_INTERVAL_MS = 30_000;
+let relativeClockNow = Date.now();
+const relativeClockListeners = new Set<() => void>();
+let relativeClockTimer: ReturnType<typeof setInterval> | null = null;
+
+/** Subscribe to a shared 30s clock so elapsed labels stay fresh without per-message timers. */
+function subscribeRelativeClock(listener: () => void): () => void {
+  relativeClockListeners.add(listener);
+  if (relativeClockTimer === null) {
+    relativeClockTimer = setInterval(() => {
+      relativeClockNow = Date.now();
+      for (const notify of relativeClockListeners) {
+        notify();
+      }
+    }, RELATIVE_CLOCK_INTERVAL_MS);
   }
+  return () => {
+    relativeClockListeners.delete(listener);
+    if (relativeClockListeners.size === 0 && relativeClockTimer !== null) {
+      clearInterval(relativeClockTimer);
+      relativeClockTimer = null;
+    }
+  };
 }
 
-/** Render collapsible reasoning steps while thinking or after completion. */
-function ReasoningTraceRow({
+function getRelativeClockSnapshot(): number {
+  return relativeClockNow;
+}
+
+/** Leaf elapsed-time label driven by the shared 30-second clock. */
+const RelativeTime = memo(function RelativeTime({ iso }: { iso: string }) {
+  const nowMs = useSyncExternalStore(
+    subscribeRelativeClock,
+    getRelativeClockSnapshot,
+  );
+  const label = formatRelativeTime(iso, nowMs);
+  if (!label) return null;
+  const fullTimestamp = formatTimestamp(iso);
+
+  return (
+    <span
+      title={fullTimestamp || undefined}
+      className="tabular-nums text-[11px] text-muted-foreground"
+    >
+      {label}
+    </span>
+  );
+});
+
+type StepIconStatus = "running" | "error";
+
+/** Render the uniform status icon used on top-level Chain-of-Thought headers. */
+function StatusIcon({ status }: { status?: StepIconStatus }) {
+  if (status === "running") {
+    return <LoaderCircle className="animate-spin" />;
+  }
+  if (status === "error") {
+    return <CircleAlert />;
+  }
+  return <CircleCheck />;
+}
+
+/** Map a single ToolCallStatus onto TraceLine status styling. */
+function getSingleToolLineStatus(
+  status: ToolCallStatus,
+): "running" | "error" | undefined {
+  if (status === "running") return "running";
+  if (status === "error" || status === "denied") return "error";
+  return undefined;
+}
+
+/** Lazily mounted reasoning text wrapper inside collapsible content. */
+const ReasoningBody = memo(function ReasoningBody({ text }: { text: string }) {
+  return <>{text}</>;
+});
+
+/** Render collapsible reasoning step while thinking or after completion. */
+const ReasoningStepRow = memo(function ReasoningStepRow({
   text,
   running,
 }: {
@@ -89,29 +227,22 @@ function ReasoningTraceRow({
   return (
     <TraceCollapsible
       open={open ?? running}
-      onOpenChange={(next) => setOpen(next)}
+      onOpenChange={setOpen}
     >
       <TraceCollapsibleTrigger>
         <TraceLine
           status={running ? "running" : undefined}
           className="text-xs"
         >
-          <TraceIcon>
-            {running ? (
-              <LoaderCircle className="animate-spin" />
-            ) : (
-              <CircleCheck />
-            )}
-          </TraceIcon>
           <TraceTitle>{running ? "Thinking" : "Thought"}</TraceTitle>
         </TraceLine>
       </TraceCollapsibleTrigger>
       <TraceCollapsibleContent className="whitespace-pre-wrap text-xs">
-        {text}
+        <ReasoningBody text={text} />
       </TraceCollapsibleContent>
     </TraceCollapsible>
   );
-}
+});
 
 /** Pretty-print JSON tool output strings when possible, otherwise return trimmed text. */
 function formatToolOutput(raw: string): string {
@@ -127,7 +258,7 @@ function formatToolOutput(raw: string): string {
 }
 
 /** Render a bounded scrollable payload block styled with Dashkit's custom ScrollArea scrollbar. */
-function ToolPayloadBox({
+const ToolPayloadBox = memo(function ToolPayloadBox({
   text,
   variant = "default",
 }: {
@@ -148,28 +279,114 @@ function ToolPayloadBox({
       </pre>
     </ScrollArea>
   );
-}
+});
 
-/** Render one MCP tool invocation row with expandable input and output details. */
-function ToolTraceRow({ toolCall }: { toolCall: ToolCallRecord }) {
+/** Lazily formatted tool Input & Output details mounted only when the step is expanded. */
+const ToolCallDetails = memo(function ToolCallDetails({
+  toolCall,
+}: {
+  toolCall: ToolCallRecord;
+}) {
   const hasInput =
     toolCall.input !== null && Object.keys(toolCall.input).length > 0;
+  const formattedInput = useMemo(
+    () => (hasInput ? JSON.stringify(toolCall.input, null, 2) : null),
+    [hasInput, toolCall.input],
+  );
   const rawOutput = toolCall.output ?? "";
   const hasOutput = rawOutput.trim().length > 0;
+  const formattedOutput = useMemo(
+    () => (hasOutput ? formatToolOutput(rawOutput) : null),
+    [hasOutput, rawOutput],
+  );
   const isFinished = toolCall.status !== "running";
-  const isFailure = toolCall.status === "error" || toolCall.status === "denied";
+  const isFailure =
+    toolCall.status === "error" || toolCall.status === "denied";
+
+  return (
+    <>
+      <div className="truncate font-mono text-[10px] text-muted-foreground/80">
+        {toolCall.name}
+      </div>
+
+      {(formattedInput !== null || isFinished) && (
+        <div>
+          <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+            Input
+          </div>
+          {formattedInput !== null ? (
+            <ToolPayloadBox text={formattedInput} />
+          ) : (
+            <p className="rounded-md border border-dashed border-border/80 bg-muted/20 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+              No input parameters.
+            </p>
+          )}
+        </div>
+      )}
+
+      {(formattedOutput !== null || isFinished) && (
+        <div>
+          <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+            Output
+          </div>
+          {formattedOutput !== null ? (
+            <ToolPayloadBox
+              text={formattedOutput}
+              variant={isFailure ? "error" : "default"}
+            />
+          ) : (
+            <p className="rounded-md border border-dashed border-border/80 bg-muted/20 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+              No output recorded for this tool call.
+            </p>
+          )}
+        </div>
+      )}
+    </>
+  );
+});
+
+/** Render one standalone or grouped-child MCP tool invocation row. */
+const ToolStepRow = memo(function ToolStepRow({
+  toolCall,
+  groupedIndex,
+}: {
+  toolCall: ToolCallRecord;
+  groupedIndex?: number;
+}) {
+  const hasInput =
+    toolCall.input !== null && Object.keys(toolCall.input).length > 0;
+  const hasOutput = (toolCall.output ?? "").trim().length > 0;
+  const isFinished = toolCall.status !== "running";
   const hasDetails = hasInput || hasOutput || isFinished;
-  const { lineStatus, verb, icon } = getToolTracePresentation(toolCall.status);
+  const lineStatus = getSingleToolLineStatus(toolCall.status);
+  const targetHint = getToolCallTargetHint(toolCall);
+
+  let label: string;
+  if (groupedIndex === undefined) {
+    label = formatToolStepLabel(toolCall.name, toolCall.status, 1, targetHint);
+  } else {
+    const statusPrefix =
+      toolCall.status === "running"
+        ? "Running · "
+        : toolCall.status === "error"
+          ? "Failed · "
+          : toolCall.status === "denied"
+            ? "Denied · "
+            : "";
+    label = `${statusPrefix}${targetHint ?? toolCall.name}`;
+  }
 
   const line = (
     <TraceLine
       status={lineStatus}
       className="text-xs"
     >
-      <TraceIcon>{icon}</TraceIcon>
-      <TraceTitle>
-        {verb} <span className="font-mono text-xs">{toolCall.name}</span>
-      </TraceTitle>
+      <TraceTitle>{label}</TraceTitle>
+      {groupedIndex !== undefined && (
+        <TraceDescription className="font-mono text-[10px]">
+          #{groupedIndex}
+        </TraceDescription>
+      )}
     </TraceLine>
   );
 
@@ -181,66 +398,323 @@ function ToolTraceRow({ toolCall }: { toolCall: ToolCallRecord }) {
     <TraceCollapsible>
       <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
       <TraceCollapsibleContent className="space-y-2 text-xs">
-        {(hasInput || isFinished) && (
-          <div>
-            <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-              Input
-            </div>
-            {hasInput ? (
-              <ToolPayloadBox text={JSON.stringify(toolCall.input, null, 2)} />
-            ) : (
-              <p className="rounded-md border border-dashed border-border/80 bg-muted/20 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-                No input parameters.
-              </p>
-            )}
-          </div>
-        )}
-        {(hasOutput || isFinished) && (
-          <div>
-            <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-              Output
-            </div>
-            {hasOutput ? (
-              <ToolPayloadBox
-                text={formatToolOutput(rawOutput)}
-                variant={isFailure ? "error" : "default"}
-              />
-            ) : (
-              <p className="rounded-md border border-dashed border-border/80 bg-muted/20 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-                No output recorded for this tool call.
-              </p>
-            )}
-          </div>
-        )}
+        <ToolCallDetails toolCall={toolCall} />
       </TraceCollapsibleContent>
     </TraceCollapsible>
   );
-}
+});
+
+/** Lazily mounted nested list of tool calls inside an expanded identical-tool group. */
+const ToolGroupItems = memo(function ToolGroupItems({
+  items,
+}: {
+  items: ToolCallRecord[];
+}) {
+  return (
+    <Trace className="gap-1.5">
+      {items.map((item, idx) => (
+        <ToolStepRow
+          key={item.id}
+          toolCall={item}
+          groupedIndex={idx + 1}
+        />
+      ))}
+    </Trace>
+  );
+});
+
+/** Collapse a consecutive run of identically named tool calls into one expandable row with count badge. */
+const ToolGroupStepRow = memo(function ToolGroupStepRow({
+  group,
+}: {
+  group: ToolCallGroup;
+}) {
+  let runningCount = 0;
+  let deniedCount = 0;
+  let failedCount = 0;
+
+  for (const item of group.items) {
+    if (item.status === "running") {
+      runningCount += 1;
+    } else if (item.status === "denied") {
+      deniedCount += 1;
+      failedCount += 1;
+    } else if (item.status === "error") {
+      failedCount += 1;
+    }
+  }
+
+  const count = group.items.length;
+  let lineStatus: "running" | "error" | undefined;
+  let labelStatus: ToolCallStatus;
+
+  if (runningCount > 0) {
+    lineStatus = "running";
+    labelStatus = "running";
+  } else if (deniedCount === count) {
+    lineStatus = "error";
+    labelStatus = "denied";
+  } else if (failedCount > 0) {
+    lineStatus = "error";
+    labelStatus = failedCount === count ? "error" : "completed";
+  } else {
+    labelStatus = "completed";
+  }
+
+  const label = formatToolStepLabel(group.name, labelStatus, count);
+  const hasPartialFailure = failedCount > 0 && failedCount < count;
+  const countBadge = hasPartialFailure
+    ? `×${count} · ${failedCount} failed`
+    : `×${count}`;
+
+  return (
+    <TraceCollapsible>
+      <TraceCollapsibleTrigger>
+        <TraceLine
+          status={lineStatus}
+          className="text-xs"
+        >
+          <TraceTitle>{label}</TraceTitle>
+          <TraceDescription
+            className={cn(
+              "rounded px-1.5 py-0.5 font-mono text-[10px] leading-none",
+              failedCount > 0
+                ? "bg-destructive/15 text-destructive"
+                : "bg-muted text-muted-foreground",
+            )}
+          >
+            {countBadge}
+          </TraceDescription>
+        </TraceLine>
+      </TraceCollapsibleTrigger>
+      <TraceCollapsibleContent>
+        <ToolGroupItems items={group.items} />
+      </TraceCollapsibleContent>
+    </TraceCollapsible>
+  );
+});
+
+/** Lazily mounted structured steps inside an expanded Chain of Thought container. */
+const ChainOfThoughtSteps = memo(function ChainOfThoughtSteps({
+  thoughts,
+  hasThoughts,
+  toolCallGroups,
+}: {
+  thoughts: string;
+  hasThoughts: boolean;
+  toolCallGroups: ToolCallGroup[];
+}) {
+  return (
+    <Trace className="gap-2">
+      {hasThoughts && (
+        <ReasoningStepRow
+          text={thoughts}
+          running={false}
+        />
+      )}
+      {toolCallGroups.map((group) =>
+        group.items.length === 1 ? (
+          <ToolStepRow
+            key={group.items[0].id}
+            toolCall={group.items[0]}
+          />
+        ) : (
+          <ToolGroupStepRow
+            key={group.key}
+            group={group}
+          />
+        ),
+      )}
+    </Trace>
+  );
+});
+
+/** Render structured, collapsible Chain of Thought for an assistant prompt turn. */
+const ChainOfThought = memo(function ChainOfThought({
+  entry,
+}: {
+  entry: PromptEntry;
+}) {
+  const [open, setOpen] = useState<boolean | undefined>(undefined);
+  const toolCallGroups = useMemo(
+    () => groupConsecutiveToolCalls(entry.toolCalls),
+    [entry.toolCalls],
+  );
+
+  const hasThoughts = entry.thoughts.trim().length > 0;
+  const isRunningPhase =
+    entry.status === "running" && entry.response.length === 0;
+
+  if (!hasThoughts && toolCallGroups.length === 0) {
+    if (!isRunningPhase) return null;
+    return (
+      <Trace>
+        <TraceLine
+          status="running"
+          className="text-xs"
+        >
+          <TraceIcon>
+            <StatusIcon status="running" />
+          </TraceIcon>
+          <TraceTitle>Thinking…</TraceTitle>
+        </TraceLine>
+      </Trace>
+    );
+  }
+
+  if (hasThoughts && toolCallGroups.length === 0) {
+    return (
+      <Trace>
+        <TraceCollapsible
+          open={open ?? isRunningPhase}
+          onOpenChange={setOpen}
+        >
+          <TraceCollapsibleTrigger>
+            <TraceLine
+              status={isRunningPhase ? "running" : undefined}
+              className="text-xs"
+            >
+              <TraceIcon>
+                <StatusIcon status={isRunningPhase ? "running" : undefined} />
+              </TraceIcon>
+              <TraceTitle>{isRunningPhase ? "Thinking" : "Thought"}</TraceTitle>
+            </TraceLine>
+          </TraceCollapsibleTrigger>
+          <TraceCollapsibleContent className="whitespace-pre-wrap text-xs">
+            <ReasoningBody text={entry.thoughts} />
+          </TraceCollapsibleContent>
+        </TraceCollapsible>
+      </Trace>
+    );
+  }
+
+  const stepCount = (hasThoughts ? 1 : 0) + toolCallGroups.length;
+  const failedCalls = entry.toolCalls.filter(
+    (tc) => tc.status === "error" || tc.status === "denied",
+  ).length;
+  const lineStatus = isRunningPhase
+    ? "running"
+    : failedCalls > 0
+      ? "error"
+      : undefined;
+  const iconStatus: StepIconStatus | undefined = isRunningPhase
+    ? "running"
+    : failedCalls > 0
+      ? "error"
+      : undefined;
+  const title = isRunningPhase
+    ? "Working"
+    : `Worked in ${stepCount} ${stepCount === 1 ? "step" : "steps"}${
+        failedCalls > 0 ? `, ${failedCalls} failed` : ""
+      }`;
+
+  return (
+    <Trace>
+      <TraceCollapsible
+        open={open ?? isRunningPhase}
+        onOpenChange={setOpen}
+      >
+        <TraceCollapsibleTrigger>
+          <TraceLine
+            status={lineStatus}
+            className="text-xs"
+          >
+            <TraceIcon>
+              <StatusIcon status={iconStatus} />
+            </TraceIcon>
+            <TraceTitle>{title}</TraceTitle>
+          </TraceLine>
+        </TraceCollapsibleTrigger>
+        <TraceCollapsibleContent>
+          <ChainOfThoughtSteps
+            thoughts={entry.thoughts}
+            hasThoughts={hasThoughts}
+            toolCallGroups={toolCallGroups}
+          />
+        </TraceCollapsibleContent>
+      </TraceCollapsible>
+    </Trace>
+  );
+});
+
+/** Compact artifact-style summary block with an inline expand trigger for full Markdown inspection. */
+const ResponseSummaryCard = memo(function ResponseSummaryCard({
+  response,
+  onExpand,
+}: {
+  response: string;
+  onExpand: () => void;
+}) {
+  const preview = useMemo(() => extractResponsePreview(response), [response]);
+
+  return (
+    <div
+      onClick={onExpand}
+      className="group w-full max-w-[80%] cursor-pointer rounded-lg border border-border bg-card/70 px-3 py-2.5 transition-colors hover:border-foreground/20 hover:bg-muted/40"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <BookOpen className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="truncate text-xs font-semibold text-foreground">
+            {preview.title}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onExpand();
+          }}
+          aria-label="Expand agent response"
+          title="Expand full response"
+          className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <Maximize2 className="size-3.5" />
+        </button>
+      </div>
+      {preview.summary.length > 0 && (
+        <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-muted-foreground">
+          {preview.summary}
+        </p>
+      )}
+    </div>
+  );
+});
 
 /** Render a single prompt turn as a scroll-anchored user bubble and an assistant message row. */
-export function AgentTurnMessages({ entry, nodeName }: AgentTurnMessagesProps) {
+function AgentTurnMessagesInner({
+  entry,
+  nodeName,
+  isUndoDisabled,
+  isReverting,
+  onUndoPrompt,
+}: AgentTurnMessagesProps) {
   const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [copiedResponse, setCopiedResponse] = useState(false);
-  const copyTimerRef = useRef<number | null>(null);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const promptCopyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
+      if (promptCopyTimerRef.current !== null) {
+        window.clearTimeout(promptCopyTimerRef.current);
       }
     };
   }, []);
 
-  const handleCopyResponse = async () => {
-    const ok = await copyTextToClipboard(entry.response);
+  const handleOpenInspector = useCallback(() => {
+    setInspectorOpen(true);
+  }, []);
+
+  const handleCopyPrompt = async () => {
+    const ok = await copyTextToClipboard(entry.prompt);
     if (!ok) return;
-    setCopiedResponse(true);
-    if (copyTimerRef.current !== null) {
-      window.clearTimeout(copyTimerRef.current);
+    setCopiedPrompt(true);
+    if (promptCopyTimerRef.current !== null) {
+      window.clearTimeout(promptCopyTimerRef.current);
     }
-    copyTimerRef.current = window.setTimeout(() => {
-      setCopiedResponse(false);
-      copyTimerRef.current = null;
+    promptCopyTimerRef.current = window.setTimeout(() => {
+      setCopiedPrompt(false);
+      promptCopyTimerRef.current = null;
     }, 1500);
   };
 
@@ -249,22 +723,6 @@ export function AgentTurnMessages({ entry, nodeName }: AgentTurnMessagesProps) {
   const timestamp = formatTimestamp(entry.createdAt);
 
   const hasPrompt = entry.prompt.trim().length > 0;
-  const hasThoughts = entry.thoughts.trim().length > 0;
-  const hasRunningTool = entry.toolCalls.some(
-    (toolCall) => toolCall.status === "running",
-  );
-  const isReasoningStreaming =
-    entry.status === "running" &&
-    entry.response.length === 0 &&
-    !hasRunningTool &&
-    entry.toolCalls.length === 0;
-  const showFallbackThinking =
-    entry.status === "running" &&
-    entry.response.length === 0 &&
-    !hasRunningTool &&
-    !(hasThoughts && isReasoningStreaming);
-  const showTrace =
-    hasThoughts || entry.toolCalls.length > 0 || showFallbackThinking;
   const showFooter = entry.response.length > 0 || entry.status !== "running";
 
   return (
@@ -275,7 +733,7 @@ export function AgentTurnMessages({ entry, nodeName }: AgentTurnMessagesProps) {
           scrollAnchor
         >
           <Message align="end">
-            <MessageContent>
+            <MessageContent className="gap-1">
               <Bubble
                 align="end"
                 variant="muted"
@@ -284,6 +742,38 @@ export function AgentTurnMessages({ entry, nodeName }: AgentTurnMessagesProps) {
                   {entry.prompt}
                 </BubbleContent>
               </Bubble>
+              <MessageFooter className="gap-1.5 px-1 pt-0 text-[11px] font-normal text-muted-foreground">
+                <RelativeTime iso={entry.createdAt} />
+                <button
+                  type="button"
+                  onClick={() => void handleCopyPrompt()}
+                  aria-label="Copy prompt"
+                  title={copiedPrompt ? "Copied" : "Copy prompt"}
+                  className="inline-flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  {copiedPrompt ? (
+                    <Check className="size-3.5 text-emerald-500" />
+                  ) : (
+                    <Copy className="size-3.5" />
+                  )}
+                </button>
+                {Boolean(entry.canRevert) && (
+                  <button
+                    type="button"
+                    disabled={isUndoDisabled}
+                    onClick={() => void onUndoPrompt(entry)}
+                    aria-label="Undo prompt and revert changes"
+                    title="Undo prompt and revert changes"
+                    className="inline-flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                  >
+                    {isReverting ? (
+                      <LoaderCircle className="size-3.5 animate-spin" />
+                    ) : (
+                      <Undo2 className="size-3.5" />
+                    )}
+                  </button>
+                )}
+              </MessageFooter>
             </MessageContent>
           </Message>
         </MessageScrollerItem>
@@ -292,38 +782,12 @@ export function AgentTurnMessages({ entry, nodeName }: AgentTurnMessagesProps) {
       <MessageScrollerItem messageId={`${entry.id}:assistant`}>
         <Message>
           <MessageContent className="gap-2.5">
-            {showTrace && (
-              <Trace>
-                {hasThoughts && (
-                  <ReasoningTraceRow
-                    text={entry.thoughts}
-                    running={isReasoningStreaming}
-                  />
-                )}
-                {entry.toolCalls.map((toolCall) => (
-                  <ToolTraceRow
-                    key={toolCall.id}
-                    toolCall={toolCall}
-                  />
-                ))}
-                {showFallbackThinking && (
-                  <TraceLine
-                    status="running"
-                    className="text-xs"
-                  >
-                    <TraceIcon>
-                      <LoaderCircle className="animate-spin" />
-                    </TraceIcon>
-                    <TraceTitle>Thinking…</TraceTitle>
-                  </TraceLine>
-                )}
-              </Trace>
-            )}
+            <ChainOfThought entry={entry} />
 
             {entry.response.length > 0 && (
-              <MarkdownContent
-                content={entry.response}
-                variant="compact"
+              <ResponseSummaryCard
+                response={entry.response}
+                onExpand={handleOpenInspector}
               />
             )}
 
@@ -344,66 +808,12 @@ export function AgentTurnMessages({ entry, nodeName }: AgentTurnMessagesProps) {
             )}
 
             {showFooter && (
-              <MessageFooter className="justify-between gap-2 px-0 pt-0.5">
-                <div className="flex items-center gap-1">
-                  {entry.response.length > 0 && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyResponse()}
-                        aria-label="Copy response markdown"
-                        title="Copy Markdown"
-                        className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                      >
-                        {copiedResponse ? (
-                          <>
-                            <Check className="size-3 text-emerald-500" />
-                            <span>Copied</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="size-3" />
-                            <span>Copy</span>
-                          </>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setInspectorOpen(true)}
-                        aria-label="Inspect agent response"
-                        title="Open Markdown inspector"
-                        className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                      >
-                        <Maximize2 className="size-3" />
-                        <span>Inspect</span>
-                      </button>
-                    </>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  <Badge
-                    variant="secondary"
-                    className={cn(
-                      "h-5 px-1.5 text-[10px]",
-                      scopeInfo.isIsolated
-                        ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                        : "bg-secondary text-secondary-foreground",
-                    )}
-                  >
-                    {scopeInfo.label}
-                  </Badge>
-                  {timestamp && (
-                    <span className="font-mono text-[10px] text-muted-foreground">
-                      {timestamp}
-                    </span>
-                  )}
-                </div>
+              <MessageFooter className="w-full max-w-[80%] justify-start px-1 pt-0 text-[11px] font-normal text-muted-foreground">
+                <RelativeTime iso={entry.createdAt} />
               </MessageFooter>
             )}
 
-            {entry.response.length > 0 && (
+            {inspectorOpen && entry.response.length > 0 && (
               <ResponseInspectorDialog
                 open={inspectorOpen}
                 onOpenChange={setInspectorOpen}
@@ -422,3 +832,7 @@ export function AgentTurnMessages({ entry, nodeName }: AgentTurnMessagesProps) {
     </>
   );
 }
+
+/** Memoized chat turn item preventing unchanged historical turns from re-rendering during streaming. */
+export const AgentTurnMessages = memo(AgentTurnMessagesInner);
+AgentTurnMessages.displayName = "AgentTurnMessages";

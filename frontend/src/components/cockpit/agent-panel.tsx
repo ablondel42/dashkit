@@ -1,20 +1,20 @@
 /** Right-hand collapsible Agent chat panel built on shadcn AI Elements Chat primitives. */
 
-import { useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { ScrollArea as ScrollAreaPrimitive } from "@base-ui/react/scroll-area";
 import {
   AlertCircle,
   ArrowUp,
-  Box,
-  Layers,
-  Loader2,
+  Check,
   MessageCircleDashed,
   Sparkles,
   Square,
 } from "lucide-react";
-import { AgentTurnMessages } from "@/components/cockpit/agent/agent-turn-messages";
-import { Badge } from "@/components/ui/badge";
+import {
+  AgentTurnMessages,
+  ContextUsageIndicator,
+} from "@/components/cockpit/agent/agent-turn-messages";
 import {
   Empty,
   EmptyDescription,
@@ -36,14 +36,18 @@ import {
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
 import { ScrollBar } from "@/components/ui/scroll-area";
-import { Switch } from "@/components/ui/switch";
 import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { useSelectedNode } from "@/hooks/use-selected-node";
+import {
+  useScopeContextUsage,
+  useSelectedNode,
+  useSelectedNodeHistory,
+} from "@/hooks/use-selected-node";
+import { formatTokenCount } from "@/lib/inspector";
 import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
 import type {
@@ -52,56 +56,138 @@ import type {
   WsConnectionStatus,
 } from "@/types/cockpit";
 
+interface AgentMessageListProps {
+  history: PromptEntry[];
+  nodeName: string;
+  isRunning: boolean;
+  revertingEntryId: string | null;
+  onUndoPrompt: (entry: PromptEntry) => Promise<void>;
+}
+
+/** Memoized chat thread viewport isolated from composer input state updates. */
+const AgentMessageList = memo(function AgentMessageList({
+  history,
+  nodeName,
+  isRunning,
+  revertingEntryId,
+  onUndoPrompt,
+}: AgentMessageListProps) {
+  if (history.length === 0) {
+    return (
+      <Empty className="h-full">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <MessageCircleDashed />
+          </EmptyMedia>
+          <EmptyTitle>Ask the agent</EmptyTitle>
+          <EmptyDescription>
+            Send a prompt below to analyze code or propose staged updates for{" "}
+            {nodeName}.
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    );
+  }
+
+  return (
+    <MessageScrollerProvider autoScroll>
+      <MessageScroller>
+        <ScrollAreaPrimitive.Root
+          data-slot="scroll-area"
+          className="relative size-full min-h-0 overflow-hidden"
+        >
+          <ScrollAreaPrimitive.Viewport
+            role="region"
+            aria-label="Messages"
+            style={{ overflowX: "hidden", overflowY: "auto" }}
+            render={<MessageScrollerViewport />}
+            className="size-full rounded-[inherit] outline-none"
+          >
+            <ScrollAreaPrimitive.Content
+              role="log"
+              aria-busy={isRunning}
+              style={{ minWidth: 0 }}
+              render={<MessageScrollerContent className="gap-5 px-4 py-4" />}
+            >
+              {history.map((entry) => (
+                <AgentTurnMessages
+                  key={entry.id}
+                  entry={entry}
+                  nodeName={nodeName}
+                  isUndoDisabled={isRunning || revertingEntryId !== null}
+                  isReverting={revertingEntryId === entry.id}
+                  onUndoPrompt={onUndoPrompt}
+                />
+              ))}
+            </ScrollAreaPrimitive.Content>
+          </ScrollAreaPrimitive.Viewport>
+          <ScrollBar />
+        </ScrollAreaPrimitive.Root>
+        <MessageScrollerButton />
+      </MessageScroller>
+    </MessageScrollerProvider>
+  );
+});
+
 interface AgentPanelBodyProps {
   node: GraphNode;
-  isProposed: boolean;
   history: PromptEntry[];
   isRunning: boolean;
   wsStatus: WsConnectionStatus;
 }
 
-/** Render the active node's chat thread, context strip, and bottom InputGroup composer. */
+/** Render the active node's chat thread and bottom InputGroup composer. */
 function AgentPanelBody({
   node,
-  isProposed,
   history,
   isRunning,
   wsStatus,
 }: AgentPanelBodyProps) {
   const storeError = useCockpitStore((state) => state.error);
-  const updateNode = useCockpitStore((state) => state.updateNode);
+  const clearNodeContext = useCockpitStore((state) => state.clearNodeContext);
   const sendPrompt = useCockpitStore((state) => state.sendPrompt);
   const cancelPrompt = useCockpitStore((state) => state.cancelPrompt);
+  const revertPrompt = useCockpitStore((state) => state.revertPrompt);
 
   const [promptText, setPromptText] = useState(() =>
     history.length === 0 ? node.prompt : "",
   );
-  const [isUpdatingSession, setIsUpdatingSession] = useState(false);
-  const [proposedIsolatedSession, setProposedIsolatedSession] = useState<
-    boolean | null
-  >(null);
+  const [revertingEntryId, setRevertingEntryId] = useState<string | null>(null);
+  const [isClearingContext, setIsClearingContext] = useState(false);
+  const [contextCleared, setContextCleared] = useState(false);
+  const clearTimerRef = useRef<number | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
-  const effectiveIsolatedSession = isProposed
-    ? (proposedIsolatedSession ?? node.isolatedSession)
-    : node.isolatedSession;
+  useEffect(() => {
+    return () => {
+      if (clearTimerRef.current !== null) {
+        window.clearTimeout(clearTimerRef.current);
+      }
+    };
+  }, []);
 
   const canSendPrompt =
     wsStatus === "connected" && promptText.trim().length > 0 && !isRunning;
+  const activeScope = node.isolatedSession ? `node:${node.id}` : "project";
+  const activeUsage = useScopeContextUsage(activeScope);
 
-  const handleIsolatedSessionChange = async (
-    checked: boolean,
-  ): Promise<void> => {
-    if (isProposed) {
-      setProposedIsolatedSession(checked);
-      return;
-    }
-    if (isUpdatingSession) return;
-    setIsUpdatingSession(true);
+  const handleClearContext = async (): Promise<void> => {
+    if (isRunning || isClearingContext) return;
+    setIsClearingContext(true);
     try {
-      await updateNode(node.id, { isolatedSession: checked });
+      const cleared = await clearNodeContext(node.id);
+      if (cleared) {
+        setContextCleared(true);
+        if (clearTimerRef.current !== null) {
+          window.clearTimeout(clearTimerRef.current);
+        }
+        clearTimerRef.current = window.setTimeout(() => {
+          setContextCleared(false);
+          clearTimerRef.current = null;
+        }, 1500);
+      }
     } finally {
-      setIsUpdatingSession(false);
+      setIsClearingContext(false);
     }
   };
 
@@ -110,12 +196,30 @@ function AgentPanelBody({
     const sent = sendPrompt(
       node.id,
       promptText.trim(),
-      effectiveIsolatedSession,
+      node.isolatedSession,
     );
     if (sent) {
       setPromptText("");
     }
   };
+
+  const handleUndoPrompt = useCallback(
+    async (entry: PromptEntry): Promise<void> => {
+      if (isRunning || revertingEntryId !== null) return;
+      setRevertingEntryId(entry.id);
+      try {
+        const reverted = await revertPrompt(entry.id);
+        if (reverted) {
+          setPromptText((current) =>
+            current.trim().length === 0 ? entry.prompt : current,
+          );
+        }
+      } finally {
+        setRevertingEntryId(null);
+      }
+    },
+    [isRunning, revertPrompt, revertingEntryId],
+  );
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -139,98 +243,17 @@ function AgentPanelBody({
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Chat Thread Viewport */}
       <div className="min-h-0 flex-1 overflow-hidden">
-        {history.length === 0 ? (
-          <Empty className="h-full">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <MessageCircleDashed />
-              </EmptyMedia>
-              <EmptyTitle>Ask the agent</EmptyTitle>
-              <EmptyDescription>
-                Send a prompt below to analyze code or propose staged updates
-                for {node.name}.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        ) : (
-          <MessageScrollerProvider autoScroll>
-            <MessageScroller>
-              <ScrollAreaPrimitive.Root
-                data-slot="scroll-area"
-                className="relative size-full min-h-0 overflow-hidden"
-              >
-                <ScrollAreaPrimitive.Viewport
-                  role="region"
-                  aria-label="Messages"
-                  style={{ overflowX: "hidden", overflowY: "auto" }}
-                  render={<MessageScrollerViewport />}
-                  className="size-full rounded-[inherit] outline-none"
-                >
-                  <ScrollAreaPrimitive.Content
-                    role="log"
-                    aria-busy={isRunning}
-                    style={{ minWidth: 0 }}
-                    render={
-                      <MessageScrollerContent className="gap-5 px-4 py-4" />
-                    }
-                  >
-                    {history.map((entry) => (
-                      <AgentTurnMessages
-                        key={entry.id}
-                        entry={entry}
-                        nodeName={node.name}
-                      />
-                    ))}
-                  </ScrollAreaPrimitive.Content>
-                </ScrollAreaPrimitive.Viewport>
-                <ScrollBar />
-              </ScrollAreaPrimitive.Root>
-              <MessageScrollerButton />
-            </MessageScroller>
-          </MessageScrollerProvider>
-        )}
-      </div>
-
-      {/* Slim Single-Line Target Node Context Strip */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-muted/20 px-4 py-1.5">
-        <div className="flex min-w-0 items-center gap-1.5" title={node.id}>
-          {node.kind === "system" ? (
-            <Layers className="size-3.5 shrink-0 text-muted-foreground" />
-          ) : (
-            <Box
-              className="size-3.5 shrink-0 text-muted-foreground"
-              aria-hidden="true"
-            />
-          )}
-          <span className="truncate text-xs font-medium text-foreground">
-            {node.name}
-          </span>
-        </div>
-
-        {isRunning && (
-          <Badge
-            variant="outline"
-            className="h-5 shrink-0 gap-1 border-sky-500/30 bg-sky-500/10 px-1.5 text-[10px] text-sky-700 dark:text-sky-300"
-          >
-            <Loader2 className="size-2.5 animate-spin" />
-            Running
-          </Badge>
-        )}
+        <AgentMessageList
+          history={history}
+          nodeName={node.name}
+          isRunning={isRunning}
+          revertingEntryId={revertingEntryId}
+          onUndoPrompt={handleUndoPrompt}
+        />
       </div>
 
       {/* Pinned Bottom InputGroup Composer */}
       <div className="shrink-0 space-y-2 border-t border-border bg-card p-3">
-        {wsStatus !== "connected" && (
-          <div className="flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
-            <AlertCircle className="size-3.5 shrink-0" />
-            <span>
-              {wsStatus === "connecting"
-                ? "Connecting to project WebSocket… Prompting unlocks once connected."
-                : "WebSocket disconnected. Reconnect to send agent prompts."}
-            </span>
-          </div>
-        )}
-
         {storeError && (
           <div className="flex items-start gap-1.5 rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
             <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
@@ -255,40 +278,43 @@ function AgentPanelBody({
               disabled={isRunning}
             />
             <InputGroupAddon align="block-end" className="pt-1">
-              <div
-                onClick={(event) => event.stopPropagation()}
-                className="flex items-center gap-1.5"
-              >
-                <Switch
-                  id={`isolated-session-${node.id}`}
-                  size="sm"
-                  checked={effectiveIsolatedSession}
-                  disabled={isUpdatingSession}
-                  onCheckedChange={(checked) =>
-                    void handleIsolatedSessionChange(checked)
-                  }
-                  aria-label="Toggle isolated agent session"
-                />
-                <TooltipProvider delay={300}>
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <label
-                          htmlFor={`isolated-session-${node.id}`}
-                          className="cursor-pointer text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+              <TooltipProvider delay={300}>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <InputGroupButton
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        disabled={isRunning || isClearingContext}
+                        onClick={() => void handleClearContext()}
+                        aria-label="Clear context and start a new isolated session"
+                        className="text-xs text-muted-foreground hover:text-foreground"
+                      />
+                    }
+                  >
+                    {contextCleared ? (
+                      <>
+                        <Check className="size-3.5 text-emerald-500" />
+                        <span>Context cleared</span>
+                      </>
+                    ) : (
+                      <>
+                        <ContextUsageIndicator
+                          usage={activeUsage}
+                          showTitle={false}
                         />
-                      }
-                    >
-                      Isolated Session
-                    </TooltipTrigger>
-                    <TooltipContent side="top" sideOffset={6}>
-                      {effectiveIsolatedSession
-                        ? "Dedicated agent memory scoped only to this node."
-                        : "Shares project-wide agent memory across all nodes."}
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              </div>
+                        <span>Clear context</span>
+                      </>
+                    )}
+                  </TooltipTrigger>
+                  <TooltipContent side="top" sideOffset={6}>
+                    {activeUsage && activeUsage.size > 0
+                      ? `${formatTokenCount(activeUsage.used)} / ${formatTokenCount(activeUsage.size)} tokens (${activeUsage.percent}%) — Click to start a fresh isolated session for this node.`
+                      : "Start a fresh isolated agent session for this node."}
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
 
               {isRunning ? (
                 <InputGroupButton
@@ -297,7 +323,7 @@ function AgentPanelBody({
                   size="icon-sm"
                   aria-label="Cancel agent run"
                   title="Cancel"
-                  onClick={() => cancelPrompt(node.id, effectiveIsolatedSession)}
+                  onClick={() => cancelPrompt(node.id, node.isolatedSession)}
                   className="ml-auto"
                 >
                   <Square className="size-3.5 fill-current" />
@@ -326,8 +352,10 @@ function AgentPanelBody({
 /** Right-hand chat-style Agent panel for prompting the selected node and viewing turn activity. */
 export function AgentPanel() {
   const wsStatus = useCockpitStore((state) => state.wsStatus);
-  const { selectedNode, isProposed, nodeHistory, isRunning } =
-    useSelectedNode();
+  const { selectedNode, isRunning: isNodeRunning } = useSelectedNode();
+  const nodeHistory = useSelectedNodeHistory(selectedNode?.id ?? null);
+  const isRunning =
+    isNodeRunning || nodeHistory.some((entry) => entry.status === "running");
 
   return (
     <aside
@@ -385,7 +413,6 @@ export function AgentPanel() {
         <AgentPanelBody
           key={selectedNode.id}
           node={selectedNode}
-          isProposed={isProposed}
           history={nodeHistory}
           isRunning={isRunning}
           wsStatus={wsStatus}

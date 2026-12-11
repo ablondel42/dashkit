@@ -233,6 +233,37 @@ def create_app(
         )
         return project
 
+    @application.post(
+        "/api/projects/{project_id}/nodes/{node_id}/session/reset",
+        response_model=Project,
+    )
+    async def reset_node_session(project_id: str, node_id: str) -> Project:
+        """Switch node to a fresh isolated ACP session without deleting chat history."""
+        manager = getattr(application.state, "acp_manager", None)
+        if (
+            manager is not None
+            and hasattr(manager, "is_node_prompt_running")
+            and manager.is_node_prompt_running(project_id, node_id)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Cannot clear context while an agent prompt is running on node '{node_id}'"
+                ),
+            )
+        try:
+            project = await store.set_node_isolated_session(project_id, node_id, isolated=True)
+        except (ProjectNotFoundError, EntityNotFoundError, ValueError) as exc:
+            _raise_http_for_domain_error(exc)
+            raise
+        if manager is not None and hasattr(manager, "reset_node_session"):
+            await manager.reset_node_session(project_id, node_id)
+        await ws_hub.broadcast(
+            project_id,
+            {"type": "project.updated", "project": _dump_camel(project)},
+        )
+        return project
+
     @application.post("/api/projects/{project_id}/edges", response_model=Project)
     async def create_edge(project_id: str, req: CreateEdgeRequest) -> Project:
         """Add an edge to a project's committed graph and broadcast the update."""
@@ -365,6 +396,35 @@ def create_app(
         except (ProjectNotFoundError, EntityNotFoundError, ValueError) as exc:
             _raise_http_for_domain_error(exc)
             raise
+        await ws_hub.broadcast(
+            project_id,
+            {"type": "project.updated", "project": _dump_camel(project)},
+        )
+        return project
+
+    @application.post(
+        "/api/projects/{project_id}/prompts/{entry_id}/revert",
+        response_model=Project,
+    )
+    async def revert_prompt(project_id: str, entry_id: str) -> Project:
+        """Revert project graph, staging, and prompt history to before the specified prompt."""
+        manager = getattr(application.state, "acp_manager", None)
+        if (
+            manager is not None
+            and hasattr(manager, "has_running_turn")
+            and manager.has_running_turn(project_id)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot revert while an agent prompt is running on this project",
+            )
+        try:
+            project = await store.revert_to_prompt(project_id, entry_id)
+        except (ProjectNotFoundError, EntityNotFoundError, ValueError) as exc:
+            _raise_http_for_domain_error(exc)
+            raise
+        if manager is not None and hasattr(manager, "close_project_sessions"):
+            await manager.close_project_sessions(project_id)
         await ws_hub.broadcast(
             project_id,
             {"type": "project.updated", "project": _dump_camel(project)},

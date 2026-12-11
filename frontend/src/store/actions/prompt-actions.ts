@@ -1,6 +1,19 @@
-/** Prompt send and cancellation actions routed over the active project WebSocket. */
+/** Prompt send, cancellation, and checkpoint revert actions for Dashkit. */
 
-import { syncNodePromptOnProject } from "@/store/helpers";
+import * as api from "@/lib/api";
+import {
+  buildGraphMutationPatch,
+  deriveRunningNodeIds,
+  ensureRootExpanded,
+  ensureRunningNode,
+  preserveCanvasFocus,
+  preserveSelectionAfterMutation,
+  resolveArchitectureFocusNodeId,
+  resolveSelectedNodeId,
+  syncNodePromptOnProject,
+  toErrorMessage,
+  upsertProjectSummary,
+} from "@/store/helpers";
 import type {
   CockpitGet,
   CockpitSet,
@@ -8,9 +21,13 @@ import type {
   StoreSocketBridge,
 } from "@/types/store";
 
-type PromptActionKeys = "sendPrompt" | "cancelPrompt";
+type PromptActionKeys =
+  | "sendPrompt"
+  | "cancelPrompt"
+  | "revertPrompt"
+  | "clearNodeContext";
 
-/** Create WebSocket prompt execution and cancellation store actions. */
+/** Create WebSocket prompt execution, cancellation, and checkpoint revert store actions. */
 export function createPromptActions(
   set: CockpitSet,
   get: CockpitGet,
@@ -35,7 +52,7 @@ export function createPromptActions(
 
       set((state) => ({
         error: null,
-        runningNodeIds: { ...state.runningNodeIds, [nodeId]: true },
+        runningNodeIds: ensureRunningNode(state.runningNodeIds, nodeId),
         activeProject: state.activeProject
           ? syncNodePromptOnProject(state.activeProject, nodeId, trimmed)
           : state.activeProject,
@@ -55,6 +72,77 @@ export function createPromptActions(
         return false;
       }
       return true;
+    },
+
+    revertPrompt: async (entryId) => {
+      const projectId = get().activeProject?.id;
+      if (!projectId) return false;
+      try {
+        const updated = await api.revertPrompt(projectId, entryId);
+        const lastEntryId = updated.promptHistory.at(-1)?.id;
+        const nextMarkers: Record<string, string> = lastEntryId
+          ? { "*": lastEntryId }
+          : {};
+        set((state) => {
+          const preserved = preserveSelectionAfterMutation(
+            updated,
+            state.selectedNodeId,
+          );
+          const nextSelectedId =
+            preserved ?? resolveSelectedNodeId(updated, null);
+          const nextArchFocusId = resolveArchitectureFocusNodeId(
+            updated,
+            state.architectureFocusNodeId,
+          );
+          return {
+            activeProject: ensureRootExpanded(updated),
+            projects: upsertProjectSummary(state.projects, updated),
+            selectedNodeId: nextSelectedId,
+            canvasFocusNodeId: preserveCanvasFocus(
+              updated,
+              state.canvasFocusNodeId,
+              nextSelectedId,
+              nextArchFocusId,
+              state.architectureFocusNodeId,
+            ),
+            architectureFocusNodeId: nextArchFocusId,
+            runningNodeIds: deriveRunningNodeIds(updated.promptHistory),
+            clearedContextMarkers: nextMarkers,
+            error: null,
+          };
+        });
+        return true;
+      } catch (error) {
+        set({ error: toErrorMessage(error) });
+        return false;
+      }
+    },
+
+    clearNodeContext: async (nodeId) => {
+      const projectId = get().activeProject?.id;
+      if (!projectId) return false;
+      try {
+        const updated = await api.clearNodeContext(projectId, nodeId);
+        const lastEntryId = updated.promptHistory.at(-1)?.id;
+        const scopeKey = `node:${nodeId}`;
+        set((state) => {
+          const nextMarkers = { ...state.clearedContextMarkers };
+          if (lastEntryId) {
+            nextMarkers[scopeKey] = lastEntryId;
+          } else {
+            delete nextMarkers[scopeKey];
+          }
+          return {
+            ...buildGraphMutationPatch(state, updated),
+            clearedContextMarkers: nextMarkers,
+            error: null,
+          };
+        });
+        return true;
+      } catch (error) {
+        set({ error: toErrorMessage(error) });
+        return false;
+      }
     },
   };
 }

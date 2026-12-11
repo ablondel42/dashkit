@@ -41,7 +41,14 @@ const edgeTypes = {
 function CockpitCanvasInner() {
   const { theme } = useTheme();
 
-  const activeProject = useCockpitStore((state) => state.activeProject);
+  const activeProjectId = useCockpitStore(
+    (state) => state.activeProject?.id ?? null,
+  );
+  const projectNodes = useCockpitStore((state) => state.activeProject?.nodes);
+  const projectEdges = useCockpitStore((state) => state.activeProject?.edges);
+  const projectStaged = useCockpitStore(
+    (state) => state.activeProject?.stagedChanges,
+  );
   const loading = useCockpitStore((state) => state.loading);
   const selectedNodeId = useCockpitStore((state) => state.selectedNodeId);
   const canvasFocusNodeId = useCockpitStore((state) => state.canvasFocusNodeId);
@@ -65,11 +72,6 @@ function CockpitCanvasInner() {
   const toggleCollapseNode = useCockpitStore(
     (state) => state.toggleCollapseNode,
   );
-
-  const activeProjectId = activeProject?.id ?? null;
-  const projectNodes = activeProject?.nodes;
-  const projectEdges = activeProject?.edges;
-  const projectStaged = activeProject?.stagedChanges;
 
   const canvasScopeKey = activeProjectId
     ? `${activeProjectId}:${diagramView}:${
@@ -205,14 +207,14 @@ function CockpitCanvasInner() {
           <ProjectSelector />
         </div>
 
-        {activeProject && (
+        {activeProjectId !== null && (
           <div className="pointer-events-auto shrink-0">
             <DiagramViewSelector />
           </div>
         )}
       </div>
 
-      {!activeProject ? (
+      {activeProjectId === null ? (
         <CanvasEmptyState
           loading={loading}
           onCreateProject={() => void createProject({ name: "Untitled System" })}

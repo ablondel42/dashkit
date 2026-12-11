@@ -1457,3 +1457,107 @@ async def test_accept_endpoint_handles_committed_update_and_delete(tmp_path: Pat
         assert final_project["stagedChanges"] == []
 
 
+async def test_store_prompt_checkpoint_revert_and_delete_cleanup(tmp_path: Path) -> None:
+    """Verify prompt checkpoints restore graph/staging across accepted and staged mutations."""
+    store = ProjectStore(data_dir=tmp_path)
+    project = await store.create_project(name="CheckpointStore")
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(id="web", name="Web App", parent_id="system"),
+    )
+
+    async with store.get_lock(project.id):
+        loaded = store.load_unlocked(project.id)
+        store.save_prompt_checkpoint_unlocked(loaded, "prm-1")
+        loaded.prompt_history.append(
+            PromptEntry(
+                id="prm-1",
+                node_id="system",
+                session_scope="project",
+                prompt="Add API",
+                status="completed",
+                can_revert=True,
+            )
+        )
+        store.save_unlocked(loaded)
+
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(id="api", name="API", parent_id="system"),
+    )
+
+    async with store.get_lock(project.id):
+        loaded = store.load_unlocked(project.id)
+        store.save_prompt_checkpoint_unlocked(loaded, "prm-2")
+        loaded.prompt_history.append(
+            PromptEntry(
+                id="prm-2",
+                node_id="system",
+                session_scope="project",
+                prompt="Stage Worker",
+                status="completed",
+                can_revert=True,
+            )
+        )
+        stage_change(
+            loaded,
+            StageChangeRequest(
+                op="create_node",
+                target_id="worker",
+                payload={"name": "Worker", "parentId": "system"},
+            ),
+        )
+        store.save_unlocked(loaded)
+
+    cp1_path = store.checkpoints_dir / project.id / "prm-1.json"
+    cp2_path = store.checkpoints_dir / project.id / "prm-2.json"
+    assert cp1_path.is_file()
+    assert cp2_path.is_file()
+
+    # Revert to prm-2: worker staged change is removed, api stays committed, prm-1 remains.
+    reverted_two = await store.revert_to_prompt(project.id, "prm-2")
+    assert {n.id for n in reverted_two.nodes} == {"system", "web", "api"}
+    assert reverted_two.staged_changes == []
+    assert [entry.id for entry in reverted_two.prompt_history] == ["prm-1"]
+    assert not cp2_path.exists()
+    assert cp1_path.is_file()
+
+    # Revert to prm-1: api is rolled back too, leaving only system + web and empty history.
+    reverted_one = await store.revert_to_prompt(project.id, "prm-1")
+    assert {n.id for n in reverted_one.nodes} == {"system", "web"}
+    assert reverted_one.staged_changes == []
+    assert reverted_one.prompt_history == []
+    assert not cp1_path.exists()
+
+    # Missing checkpoint and unknown entry raise expected domain errors.
+    async with store.get_lock(project.id):
+        loaded = store.load_unlocked(project.id)
+        loaded.prompt_history.append(
+            PromptEntry(
+                id="prm-legacy",
+                node_id="system",
+                session_scope="project",
+                prompt="Legacy prompt",
+                status="completed",
+                can_revert=False,
+            )
+        )
+        store.save_unlocked(loaded)
+
+    with pytest.raises(ValueError, match="No checkpoint saved"):
+        await store.revert_to_prompt(project.id, "prm-legacy")
+    with pytest.raises(EntityNotFoundError):
+        await store.revert_to_prompt(project.id, "prm-missing")
+
+    # Save another checkpoint and verify delete_project deletes checkpoints directory too.
+    async with store.get_lock(project.id):
+        loaded = store.load_unlocked(project.id)
+        store.save_prompt_checkpoint_unlocked(loaded, "prm-cleanup")
+    project_cp_dir = store.checkpoints_dir / project.id
+    assert project_cp_dir.is_dir()
+
+    await store.delete_project(project.id)
+    assert not project_cp_dir.exists()
+
+
+

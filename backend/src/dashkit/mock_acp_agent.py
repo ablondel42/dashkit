@@ -21,6 +21,7 @@ from acp.schema import (
     ToolCallProgress,
     ToolCallStart,
     ToolCallUpdate,
+    UsageUpdate,
 )
 from mcp import ClientSession, StdioServerParameters, stdio_client
 
@@ -374,6 +375,14 @@ class MockACPAgent(Agent):
                 )
 
         await self._send_chunk(session_id, summary)
+        await self._conn.session_update(
+            session_id=session_id,
+            update=UsageUpdate(
+                used=12_000 * session.turn_count,
+                size=200_000,
+                session_update="usage_update",
+            ),
+        )
         return PromptResponse(stop_reason="end_turn")
 
 

@@ -81,6 +81,16 @@ class ToolCallRecord(CamelModel):
     output: str | None = None
 
 
+class SessionContextUsage(CamelModel):
+    """Context-window token usage snapshot reported by an ACP session."""
+
+    used: int
+    size: int
+    percent: float
+    cost_amount: float | None = None
+    cost_currency: str | None = None
+
+
 class PromptEntry(CamelModel):
     """History entry capturing a user prompt and streamed agent turn outcome."""
 
@@ -93,7 +103,18 @@ class PromptEntry(CamelModel):
     tool_calls: list[ToolCallRecord] = Field(default_factory=list)
     status: PromptStatus = "running"
     error: str | None = None
+    can_revert: bool = False
+    context_usage: SessionContextUsage | None = None
     created_at: str = Field(default_factory=utc_now_iso)
+
+
+class PromptCheckpoint(CamelModel):
+    """Pre-prompt snapshot of committed graph and staged changes for direct undo."""
+
+    project_name: str
+    nodes: list[GraphNode] = Field(default_factory=list)
+    edges: list[GraphEdge] = Field(default_factory=list)
+    staged_changes: list[StagedChange] = Field(default_factory=list)
 
 
 class ProjectSummary(CamelModel):

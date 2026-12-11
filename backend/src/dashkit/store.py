@@ -3,6 +3,7 @@
 import asyncio
 import os
 import re
+import shutil
 import tempfile
 from collections.abc import Iterable
 from pathlib import Path
@@ -16,6 +17,7 @@ from dashkit.models import (
     GraphNode,
     Project,
     ProjectSummary,
+    PromptCheckpoint,
     UpdateNodeRequest,
     UpdateProjectRequest,
     utc_now_iso,
@@ -227,6 +229,7 @@ class ProjectStore:
         base_dir = Path(data_dir) if data_dir is not None else default_data_dir()
         self.data_dir = base_dir
         self.projects_dir = base_dir / "projects"
+        self.checkpoints_dir = base_dir / "checkpoints"
         self.projects_dir.mkdir(parents=True, exist_ok=True)
         self._locks: dict[str, asyncio.Lock] = {}
 
@@ -244,19 +247,28 @@ class ProjectStore:
         if not project_id or not _PROJECT_ID_RE.match(project_id):
             raise ValueError(f"Invalid project ID: {project_id!r}")
 
+    def _validate_entry_id(self, entry_id: str) -> None:
+        """Ensure entry_id is safe for filesystem paths."""
+        if not entry_id or not _PROJECT_ID_RE.match(entry_id):
+            raise ValueError(f"Invalid prompt entry ID: {entry_id!r}")
+
     def _project_path(self, project_id: str) -> Path:
         """Resolve the JSON file path for a validated project_id."""
         self._validate_project_id(project_id)
         return self.projects_dir / f"{project_id}.json"
 
-    def _write_atomic(self, project: Project) -> None:
-        """Atomically write project JSON to disk via temp file + fsync + replace."""
-        target = self._project_path(project.id)
-        self.projects_dir.mkdir(parents=True, exist_ok=True)
-        payload = project.model_dump_json(indent=2, by_alias=True)
+    def _checkpoint_path(self, project_id: str, entry_id: str) -> Path:
+        """Resolve the JSON checkpoint path for a validated project and prompt entry ID."""
+        self._validate_project_id(project_id)
+        self._validate_entry_id(entry_id)
+        return self.checkpoints_dir / project_id / f"{entry_id}.json"
+
+    def _write_json_atomic(self, target: Path, payload: str) -> None:
+        """Atomically write a serialized JSON string to disk via temp file + fsync + replace."""
+        target.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = tempfile.mkstemp(
-            dir=self.projects_dir,
-            prefix=f".{project.id}.",
+            dir=target.parent,
+            prefix=f".{target.stem}.",
             suffix=".tmp",
             text=True,
         )
@@ -270,6 +282,54 @@ class ProjectStore:
         except Exception:
             tmp_path.unlink(missing_ok=True)
             raise
+
+    def _write_atomic(self, project: Project) -> None:
+        """Atomically write project JSON to disk via temp file + fsync + replace."""
+        target = self._project_path(project.id)
+        payload = project.model_dump_json(indent=2, by_alias=True)
+        self._write_json_atomic(target, payload)
+
+    def save_prompt_checkpoint_unlocked(self, project: Project, entry_id: str) -> None:
+        """Save an atomic pre-prompt checkpoint for project while caller holds its lock."""
+        checkpoint = PromptCheckpoint(
+            project_name=project.name,
+            nodes=[node.model_copy(deep=True) for node in project.nodes],
+            edges=[edge.model_copy(deep=True) for edge in project.edges],
+            staged_changes=[change.model_copy(deep=True) for change in project.staged_changes],
+        )
+        payload = checkpoint.model_dump_json(indent=2, by_alias=True)
+        self._write_json_atomic(self._checkpoint_path(project.id, entry_id), payload)
+
+    async def revert_to_prompt(self, project_id: str, entry_id: str) -> Project:
+        """Restore committed graph, staging, and prompt history to before entry_id ran."""
+        self._validate_project_id(project_id)
+        self._validate_entry_id(entry_id)
+        async with self.get_lock(project_id):
+            project = self._read_unlocked(project_id)
+            idx = next(
+                (i for i, item in enumerate(project.prompt_history) if item.id == entry_id),
+                None,
+            )
+            if idx is None:
+                raise EntityNotFoundError(f"Prompt entry '{entry_id}' not found")
+            cp_path = self._checkpoint_path(project_id, entry_id)
+            if not cp_path.is_file():
+                raise ValueError(f"No checkpoint saved for prompt '{entry_id}'")
+            checkpoint = PromptCheckpoint.model_validate_json(
+                cp_path.read_text(encoding="utf-8")
+            )
+            project.name = checkpoint.project_name
+            project.nodes = [node.model_copy(deep=True) for node in checkpoint.nodes]
+            project.edges = [edge.model_copy(deep=True) for edge in checkpoint.edges]
+            project.staged_changes = [
+                change.model_copy(deep=True) for change in checkpoint.staged_changes
+            ]
+            removed_ids = [item.id for item in project.prompt_history[idx:]]
+            project.prompt_history = project.prompt_history[:idx]
+            saved = self.save_unlocked(project)
+            for removed_id in removed_ids:
+                self._checkpoint_path(project_id, removed_id).unlink(missing_ok=True)
+            return saved
 
     def _read_unlocked(self, project_id: str) -> Project:
         """Read and validate a project JSON file without acquiring a lock."""
@@ -356,12 +416,13 @@ class ProjectStore:
             return self.save_unlocked(project)
 
     async def delete_project(self, project_id: str) -> None:
-        """Delete a persisted project file from disk."""
+        """Delete a persisted project file and its checkpoints from disk."""
         async with self.get_lock(project_id):
             path = self._project_path(project_id)
             if not path.is_file():
                 raise ProjectNotFoundError(f"Project '{project_id}' not found")
             path.unlink()
+            shutil.rmtree(self.checkpoints_dir / project_id, ignore_errors=True)
         self._locks.pop(project_id, None)
 
     async def create_node(self, project_id: str, req: CreateNodeRequest) -> Project:
@@ -503,6 +564,28 @@ class ProjectStore:
                     )
 
             return self.save_unlocked(project)
+
+    async def set_node_isolated_session(
+        self,
+        project_id: str,
+        node_id: str,
+        isolated: bool = True,
+    ) -> Project:
+        """Persist isolated_session on a committed node or active staged create_node."""
+        async with self.get_lock(project_id):
+            project = self._read_unlocked(project_id)
+            for node in project.nodes:
+                if node.id == node_id:
+                    node.isolated_session = isolated
+                    return self.save_unlocked(project)
+            for change in project.staged_changes:
+                if change.status == "rejected" or change.op != "create_node":
+                    continue
+                payload_id = change.payload.get("id")
+                if change.target_id == node_id or payload_id == node_id:
+                    change.payload["isolatedSession"] = isolated
+                    return self.save_unlocked(project)
+            raise EntityNotFoundError(f"Node '{node_id}' not found")
 
     async def delete_node(self, project_id: str, node_id: str) -> Project:
         """Delete a non-root node and its entire subtree without reparenting children."""

@@ -229,6 +229,32 @@ export function discardStagedChanges(projectId: string): Promise<Project> {
   });
 }
 
+/** Revert committed graph, staging, and prompt history back to before entryId ran. */
+export function revertPrompt(
+  projectId: string,
+  entryId: string,
+): Promise<Project> {
+  return requestJson<Project>(
+    `${projectPath(projectId)}/prompts/${encodeURIComponent(entryId)}/revert`,
+    {
+      method: "POST",
+    },
+  );
+}
+
+/** Switch a node onto a fresh isolated ACP session without clearing chat history. */
+export function clearNodeContext(
+  projectId: string,
+  nodeId: string,
+): Promise<Project> {
+  return requestJson<Project>(
+    `${projectPath(projectId)}/nodes/${encodeURIComponent(nodeId)}/session/reset`,
+    {
+      method: "POST",
+    },
+  );
+}
+
 interface CockpitSocketOptions {
   projectId: string;
   onEvent: (event: WsServerEvent) => void;

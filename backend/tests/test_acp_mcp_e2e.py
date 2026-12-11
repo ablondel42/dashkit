@@ -17,6 +17,7 @@ import uvicorn
 import websockets
 from acp.schema import ToolCallProgress, ToolCallStart, ToolCallUpdate
 from fastapi import FastAPI
+from mcp import ClientSession, StdioServerParameters, stdio_client
 from mcp.server.mcpserver.exceptions import ToolError
 
 from dashkit import mcp_server
@@ -753,4 +754,389 @@ async def test_e2e_mcp_server_reports_tool_success_and_failure_outputs(
             and "Dashkit API error" in (e["toolCall"].get("output") or "")
             for e in tool_events
         )
+
+
+async def test_acp_client_preserves_name_and_backfills_input_from_mcp_on_minimal_progress() -> None:
+    """Verify minimal ToolCallProgress preserves tool name and backfills missing MCP input."""
+    client = DashkitACPClient(project_id="proj-min", ws_hub=WebSocketHub())
+    entry = PromptEntry(id="prm-min", node_id="system", session_scope="project", prompt="test")
+    client.begin_turn(entry)
+
+    await client.session_update(
+        "sess-min",
+        ToolCallStart(
+            tool_call_id="tc-min",
+            title="Create node",
+            name="mcp_dashkit_stage_create_node",
+            status="in_progress",
+            raw_input=None,
+        ),
+    )
+    await client.record_mcp_tool_result(
+        "stage_create_node",
+        {"name": "Billing API", "node_id": "billing-api"},
+        "completed",
+        '{"nodeId": "billing-api"}',
+    )
+    await client.session_update(
+        "sess-min",
+        ToolCallProgress(
+            tool_call_id="tc-min",
+            name=None,
+            title="Completed",
+            status="completed",
+            raw_input=None,
+            raw_output=None,
+        ),
+    )
+
+    await client.session_update(
+        "sess-min",
+        ToolCallStart(
+            tool_call_id="tc-late",
+            title="Connect nodes",
+            name="mcp_dashkit_stage_connect_nodes",
+            status="in_progress",
+            raw_input=None,
+        ),
+    )
+    await client.session_update(
+        "sess-min",
+        ToolCallProgress(
+            tool_call_id="tc-late",
+            name=None,
+            title="Completed",
+            status="completed",
+            raw_input=None,
+            raw_output=None,
+        ),
+    )
+    await client.record_mcp_tool_result(
+        "stage_connect_nodes",
+        {"source_id": "billing-api", "target_id": "system"},
+        "completed",
+        '{"deduplicated": false, "staged": []}',
+    )
+
+    by_id = {tc.id: tc for tc in entry.tool_calls}
+    assert by_id["tc-min"].name == "mcp_dashkit_stage_create_node"
+    assert by_id["tc-min"].input == {"name": "Billing API", "node_id": "billing-api"}
+    assert by_id["tc-min"].output == '{"nodeId": "billing-api"}'
+    assert by_id["tc-late"].name == "mcp_dashkit_stage_connect_nodes"
+    assert by_id["tc-late"].input == {"source_id": "billing-api", "target_id": "system"}
+    assert by_id["tc-late"].output == '{"deduplicated": false, "staged": []}'
+
+
+async def test_e2e_stdio_mcp_subprocess_reports_outputs_with_null_acp_raw_output(
+    tmp_path: Path,
+) -> None:
+    """Verify a real stdio dashkit.mcp_server subprocess posts outputs back to Dashkit."""
+    async with (
+        _running_server(tmp_path) as (app, base_url, _ws_base_url),
+        httpx.AsyncClient(base_url=base_url, timeout=10.0) as http,
+    ):
+        project_id = (await http.post("/api/projects", json={"name": "StdioToolIO"})).json()["id"]
+
+        client = DashkitACPClient(project_id=project_id, ws_hub=app.state.ws_hub)
+        entry = PromptEntry(
+            id="prm-stdio",
+            node_id="system",
+            session_scope="project",
+            prompt="test stdio mcp",
+        )
+        client.begin_turn(entry)
+        slot = app.state.acp_manager._get_or_create_slot(project_id, "project")
+        slot.client = client
+
+        env = dict(os.environ)
+        env.update(
+            {
+                "DASHKIT_API_URL": base_url,
+                "DASHKIT_PROJECT_ID": project_id,
+                "DASHKIT_INTERNAL_TOKEN": "e2e-internal-token",
+                "DASHKIT_SESSION_SCOPE": "project",
+            }
+        )
+        params = StdioServerParameters(
+            command=sys.executable,
+            args=["-m", "dashkit.mcp_server"],
+            env=env,
+            cwd=str(tmp_path),
+        )
+
+        async with (
+            stdio_client(params) as (read_stream, write_stream),
+            ClientSession(read_stream, write_stream) as mcp_session,
+        ):
+            await mcp_session.initialize()
+
+            await client.session_update(
+                "sess-stdio",
+                ToolCallStart(
+                    tool_call_id="tc-stdio-graph",
+                    title="Run mcp_dashkit_get_graph",
+                    name="mcp_dashkit_get_graph",
+                    status="in_progress",
+                    raw_input={"toolSummary": "Inspect graph"},
+                ),
+            )
+            graph_res = await mcp_session.call_tool("get_graph", {})
+            assert graph_res.is_error is False
+            await client.session_update(
+                "sess-stdio",
+                ToolCallProgress(
+                    tool_call_id="tc-stdio-graph",
+                    name=None,
+                    status="completed",
+                    raw_output=None,
+                ),
+            )
+
+            create_args = {
+                "name": "Ledger Service",
+                "node_id": "ledger",
+                "container_type": "service",
+            }
+            await client.session_update(
+                "sess-stdio",
+                ToolCallStart(
+                    tool_call_id="tc-stdio-create",
+                    title="Run mcp_dashkit_stage_create_node",
+                    name="mcp_dashkit_stage_create_node",
+                    status="in_progress",
+                    raw_input={**create_args, "toolSummary": "Stage Ledger Service"},
+                ),
+            )
+            create_res = await mcp_session.call_tool("stage_create_node", create_args)
+            assert create_res.is_error is False
+            await client.session_update(
+                "sess-stdio",
+                ToolCallProgress(
+                    tool_call_id="tc-stdio-create",
+                    name=None,
+                    status="completed",
+                    raw_output=None,
+                ),
+            )
+
+        by_id = {tc.id: tc for tc in entry.tool_calls}
+        assert by_id["tc-stdio-graph"].status == "completed"
+        assert by_id["tc-stdio-graph"].name == "mcp_dashkit_get_graph"
+        graph_out = json.loads(by_id["tc-stdio-graph"].output or "{}")
+        assert graph_out["projectId"] == project_id
+        assert any(node["id"] == "system" for node in graph_out["nodes"])
+
+        assert by_id["tc-stdio-create"].status == "completed"
+        assert by_id["tc-stdio-create"].name == "mcp_dashkit_stage_create_node"
+        create_out = json.loads(by_id["tc-stdio-create"].output or "{}")
+        assert create_out["nodeId"] == "ledger"
+        assert len(create_out["staged"]) >= 1
+
+
+async def test_e2e_prompt_revert_restores_staged_and_accepted_changes_and_resets_session(
+    tmp_path: Path,
+) -> None:
+    """Verify reverting a prompt restores committed/staged state, broadcasts WS, and resets ACP."""
+    async with (
+        _running_server(tmp_path) as (_app, base_url, ws_base_url),
+        httpx.AsyncClient(base_url=base_url, timeout=10.0) as http,
+    ):
+        project_id = (await http.post("/api/projects", json={"name": "RevertE2E"})).json()["id"]
+
+        async with websockets.connect(f"{ws_base_url}/ws/projects/{project_id}") as ws:
+            await asyncio.wait_for(ws.recv(), timeout=5.0)  # project.snapshot
+
+            # Turn 1: stages api-gateway + auth-service; then apply into committed graph.
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "prompt.send",
+                        "nodeId": "system",
+                        "prompt": "Initial architecture turn",
+                    }
+                )
+            )
+            turn1_events = await _collect_until_turn_finished(ws, target_node_id="system")
+            turn1_entry = turn1_events[-1]["entry"]
+            assert turn1_entry["canRevert"] is True
+            turn1_id = turn1_entry["id"]
+            m1 = _SESSION_RE.search(turn1_entry["response"])
+            assert m1 is not None
+            first_session_id = m1.group(1)
+            assert int(m1.group(2)) == 1
+
+            apply_resp = await http.post(
+                f"/api/projects/{project_id}/staging/apply",
+                json={"mode": "all_non_rejected"},
+            )
+            assert apply_resp.status_code == 200
+            applied_ws = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
+            assert applied_ws["type"] == "project.updated"
+            assert {n["id"] for n in applied_ws["project"]["nodes"]} == {
+                "system",
+                "api-gateway",
+                "auth-service",
+            }
+
+            # Turn 2: reuses same ACP session (turn=2) and stages additional changes.
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "prompt.send",
+                        "nodeId": "system",
+                        "prompt": "Second architecture turn",
+                    }
+                )
+            )
+            turn2_events = await _collect_until_turn_finished(ws, target_node_id="system")
+            m2 = _SESSION_RE.search(turn2_events[-1]["entry"]["response"])
+            assert m2 is not None
+            assert m2.group(1) == first_session_id
+            assert int(m2.group(2)) == 2
+
+            # Revert before Turn 1: rolls back committed & staged changes + broadcasts.
+            revert_resp = await http.post(
+                f"/api/projects/{project_id}/prompts/{turn1_id}/revert"
+            )
+            assert revert_resp.status_code == 200
+            reverted_project = revert_resp.json()
+            assert [n["id"] for n in reverted_project["nodes"]] == ["system"]
+            assert reverted_project["nodes"][0]["prompt"] == ""
+            assert reverted_project["edges"] == []
+            assert reverted_project["stagedChanges"] == []
+            assert reverted_project["promptHistory"] == []
+
+            ws_updated = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
+            assert ws_updated["type"] == "project.updated"
+            assert [n["id"] for n in ws_updated["project"]["nodes"]] == ["system"]
+            assert ws_updated["project"]["stagedChanges"] == []
+            assert ws_updated["project"]["promptHistory"] == []
+
+            # Next prompt must spawn a fresh ACP session (turn=1, new session_id).
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "prompt.send",
+                        "nodeId": "system",
+                        "prompt": "Fresh post-revert turn",
+                    }
+                )
+            )
+            after_events = await _collect_until_turn_finished(ws, target_node_id="system")
+            m_after = _SESSION_RE.search(after_events[-1]["entry"]["response"])
+            assert m_after is not None
+            assert m_after.group(1) != first_session_id
+            assert int(m_after.group(2)) == 1
+
+
+async def test_e2e_context_usage_streaming_and_clear_node_context_isolated_session(
+    tmp_path: Path,
+) -> None:
+    """Verify agent.usage streaming/persistence and repeatable Clear context isolated sessions."""
+    async with (
+        _running_server(tmp_path) as (_app, base_url, ws_base_url),
+        httpx.AsyncClient(base_url=base_url, timeout=10.0) as http,
+    ):
+        project_id = (await http.post("/api/projects", json={"name": "UsageAndClear"})).json()["id"]
+
+        async with websockets.connect(f"{ws_base_url}/ws/projects/{project_id}") as ws:
+            await asyncio.wait_for(ws.recv(), timeout=5.0)  # project.snapshot
+
+            # Turn 1: shared 'project' session emits UsageUpdate (12k / 200k = 6.0%).
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "prompt.send",
+                        "nodeId": "system",
+                        "prompt": "First shared turn",
+                    }
+                )
+            )
+            turn1 = await _collect_until_turn_finished(ws, target_node_id="system")
+            usage_events_1 = [e for e in turn1 if e["type"] == "agent.usage"]
+            assert len(usage_events_1) == 1
+            assert usage_events_1[0]["usage"]["used"] == 12_000
+            assert usage_events_1[0]["usage"]["size"] == 200_000
+            assert usage_events_1[0]["usage"]["percent"] == 6.0
+            assert turn1[-1]["entry"]["contextUsage"]["percent"] == 6.0
+            m1 = _SESSION_RE.search(turn1[-1]["entry"]["response"])
+            assert m1 is not None
+            shared_session_id = m1.group(1)
+            assert int(m1.group(2)) == 1
+
+            persisted = (await http.get(f"/api/projects/{project_id}")).json()
+            assert persisted["promptHistory"][0]["contextUsage"]["percent"] == 6.0
+
+            # Clear context -> sets isolatedSession=True and prepares a fresh isolated session.
+            reset_one = await http.post(f"/api/projects/{project_id}/nodes/system/session/reset")
+            assert reset_one.status_code == 200
+            reset_proj = reset_one.json()
+            assert next(n for n in reset_proj["nodes"] if n["id"] == "system")["isolatedSession"]
+            ws_upd = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
+            assert ws_upd["type"] == "project.updated"
+
+            # Turn 2: fresh isolated node:system session (turn=1, 6.0%).
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "prompt.send",
+                        "nodeId": "system",
+                        "prompt": "Second isolated turn",
+                    }
+                )
+            )
+            turn2 = await _collect_until_turn_finished(ws, target_node_id="system")
+            assert turn2[-1]["entry"]["sessionScope"] == "node:system"
+            assert turn2[-1]["entry"]["contextUsage"]["percent"] == 6.0
+            m2 = _SESSION_RE.search(turn2[-1]["entry"]["response"])
+            assert m2 is not None
+            isolated_session_id = m2.group(1)
+            assert isolated_session_id != shared_session_id
+            assert int(m2.group(2)) == 1
+
+            # Turn 3: reuses the same isolated session (turn=2, 12.0%).
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "prompt.send",
+                        "nodeId": "system",
+                        "prompt": "Third follow-up turn",
+                    }
+                )
+            )
+            turn3 = await _collect_until_turn_finished(ws, target_node_id="system")
+            assert turn3[-1]["entry"]["contextUsage"]["percent"] == 12.0
+            m3 = _SESSION_RE.search(turn3[-1]["entry"]["response"])
+            assert m3 is not None
+            assert m3.group(1) == isolated_session_id
+            assert int(m3.group(2)) == 2
+
+            # Clear context again -> closes isolated session and starts another clean session.
+            reset_two = await http.post(f"/api/projects/{project_id}/nodes/system/session/reset")
+            assert reset_two.status_code == 200
+            ws_upd_2 = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
+            assert ws_upd_2["type"] == "project.updated"
+
+            # Turn 4: brand-new isolated session (turn=1, 6.0%), all 4 turns preserved.
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "prompt.send",
+                        "nodeId": "system",
+                        "prompt": "Fourth fresh isolated turn",
+                    }
+                )
+            )
+            turn4 = await _collect_until_turn_finished(ws, target_node_id="system")
+            assert turn4[-1]["entry"]["sessionScope"] == "node:system"
+            assert turn4[-1]["entry"]["contextUsage"]["percent"] == 6.0
+            m4 = _SESSION_RE.search(turn4[-1]["entry"]["response"])
+            assert m4 is not None
+            assert m4.group(1) != isolated_session_id
+            assert int(m4.group(2)) == 1
+
+            final_proj = (await http.get(f"/api/projects/{project_id}")).json()
+            assert len(final_proj["promptHistory"]) == 4
+
+
 

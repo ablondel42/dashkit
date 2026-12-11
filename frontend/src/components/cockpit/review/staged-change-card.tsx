@@ -1,6 +1,6 @@
 /** Card displaying a single staged MCP diff item with Accept/Reject controls. */
 
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { AlertTriangle, Check, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,7 +27,7 @@ interface StagedChangeCardProps {
 }
 
 /** Render one staged node change proposal with diff details and accept/reject buttons. */
-export function StagedChangeCard({
+function StagedChangeCardInner({
   change,
   nodeNameById,
   warning,
@@ -249,3 +249,7 @@ export function StagedChangeCard({
     </div>
   );
 }
+
+/** Memoized staged change diff card preserving stability across unrelated list updates. */
+export const StagedChangeCard = memo(StagedChangeCardInner);
+StagedChangeCard.displayName = "StagedChangeCard";

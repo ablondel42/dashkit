@@ -35,7 +35,12 @@ import { useCockpitStore } from "@/store/useCockpitStore";
 /** Floating top-left canvas dropdown to switch, create, or delete architecture projects. */
 export function ProjectSelector() {
   const projects = useCockpitStore((state) => state.projects);
-  const activeProject = useCockpitStore((state) => state.activeProject);
+  const activeProjectId = useCockpitStore(
+    (state) => state.activeProject?.id ?? null,
+  );
+  const activeProjectName = useCockpitStore(
+    (state) => state.activeProject?.name ?? null,
+  );
   const loading = useCockpitStore((state) => state.loading);
 
   const selectProject = useCockpitStore((state) => state.selectProject);
@@ -48,13 +53,14 @@ export function ProjectSelector() {
   const [repoPath, setRepoPath] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const projectMenuLabel = activeProject
-    ? activeProject.name
-    : loading
-      ? "Loading..."
-      : projects.length === 0
-        ? "New Project"
-        : "Select project";
+  const projectMenuLabel =
+    activeProjectName !== null
+      ? activeProjectName
+      : loading
+        ? "Loading..."
+        : projects.length === 0
+          ? "New Project"
+          : "Select project";
 
   const handleCreateSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -129,7 +135,7 @@ export function ProjectSelector() {
                 </div>
                 <DropdownMenuSeparator />
                 {projects.map((project) => {
-                  const isActive = project.id === activeProject?.id;
+                  const isActive = project.id === activeProjectId;
                   return (
                     <div
                       key={project.id}

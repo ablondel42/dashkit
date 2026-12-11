@@ -164,6 +164,14 @@
   animation: dashkit-node-enter 160ms ease-out backwards;
 }
 
+[data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] {
+  animation: none;
+  background-image: none;
+  background-clip: border-box;
+  -webkit-background-clip: border-box;
+  -webkit-text-fill-color: currentColor;
+}
+
 .react-flow .react-flow__node-miniSatellite {
   cursor: default !important;
 }

@@ -97,9 +97,16 @@ async def _report_tool_result(
     headers = {"X-Dashkit-Token": token}
     try:
         async with httpx.AsyncClient(timeout=_REPORT_TIMEOUT_SECONDS) as client:
-            await client.post(url, headers=headers, json=body)
+            response = await client.post(url, headers=headers, json=body)
+        if response.status_code >= 400:
+            logger.warning(
+                "MCP tool result report for %s rejected (%s): %s",
+                tool_name,
+                response.status_code,
+                response.text[:200],
+            )
     except Exception as exc:
-        logger.debug("Failed to report MCP tool result for %s: %s", tool_name, exc)
+        logger.warning("Failed to report MCP tool result for %s: %s", tool_name, exc)
 
 
 class _ReportingMCPServer(MCPServer):
