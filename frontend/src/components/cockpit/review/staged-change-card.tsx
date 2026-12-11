@@ -20,7 +20,10 @@ interface StagedChangeCardProps {
   isUpdating: boolean;
   onSelectSourceNode: (nodeId: string) => void;
   onAccept: (changeId: string) => void;
-  onToggleReject: (changeId: string, nextStatus: "rejected" | "pending") => void;
+  onToggleReject: (
+    changeId: string,
+    nextStatus: "rejected" | "pending",
+  ) => void;
 }
 
 /** Render one staged node change proposal with diff details and accept/reject buttons. */
@@ -86,7 +89,10 @@ export function StagedChangeCard({
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge
               variant="outline"
-              className={cn("h-5 px-1.5 font-mono text-[10px]", opMeta.className)}
+              className={cn(
+                "h-5 px-1.5 font-mono text-[10px]",
+                opMeta.className,
+              )}
             >
               {opMeta.label}
             </Badge>
@@ -105,7 +111,7 @@ export function StagedChangeCard({
             <button
               type="button"
               onClick={() => onSelectSourceNode(change.sourceNodeId!)}
-              className="max-w-[140px] truncate rounded px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="max-w-35 truncate rounded px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               title={`Proposed from node ${sourceNodeLabel} (${change.sourceNodeId})`}
             >
               from <span className="font-medium">{sourceNodeLabel}</span>
@@ -164,7 +170,10 @@ export function StagedChangeCard({
                   </Badge>
                 ))}
                 {createdTags.length > 5 && (
-                  <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
+                  <Badge
+                    variant="outline"
+                    className="h-4 px-1.5 text-[10px]"
+                  >
                     +{createdTags.length - 5}
                   </Badge>
                 )}
@@ -174,7 +183,7 @@ export function StagedChangeCard({
         )}
 
       {change.op === "delete_node" && deletedDescription && (
-        <div className="rounded-md border border-destructive/20 bg-destructive/[0.04] p-2 text-[11px] text-muted-foreground">
+        <div className="rounded-md border border-destructive/20 bg-destructive/4 p-2 text-[11px] text-muted-foreground">
           <p className="line-clamp-2">{deletedDescription}</p>
         </div>
       )}
@@ -182,15 +191,18 @@ export function StagedChangeCard({
       {change.op === "update_node" && updateDiffs.length > 0 && (
         <div className="space-y-1.5 rounded-md border border-border/80 bg-muted/30 p-2">
           {updateDiffs.map((diff) => (
-            <div key={diff.key} className="space-y-1 text-[11px]">
+            <div
+              key={diff.key}
+              className="space-y-1 text-[11px]"
+            >
               <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                 {diff.label}
               </div>
               <div className="grid gap-1">
-                <div className="rounded bg-destructive/10 px-1.5 py-0.5 text-destructive line-through break-words">
+                <div className="rounded bg-destructive/10 px-1.5 py-0.5 text-destructive line-through wrap-break-word">
                   {diff.beforeText}
                 </div>
-                <div className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-emerald-700 dark:text-emerald-300 break-words">
+                <div className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-emerald-700 dark:text-emerald-300 wrap-break-word">
                   {diff.afterText}
                 </div>
               </div>

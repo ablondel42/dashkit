@@ -193,8 +193,7 @@ export function CockpitWorkspace() {
       </ResizablePanel>
 
       <ResizableHandle
-        withHandle={!leftCollapsed}
-        className={cn(leftCollapsed && "bg-transparent")}
+        className={cn(leftCollapsed ? "w-0 bg-transparent" : "w-[4px]")}
       />
 
       {/* Center Column: Panel 2 (Flow) + Panel 3 (Empty Bottom) */}
@@ -225,7 +224,13 @@ export function CockpitWorkspace() {
             </main>
           </ResizablePanel>
 
-          <ResizableHandle withHandle={!bottomCollapsed} />
+          <ResizableHandle
+            className={cn(
+              bottomCollapsed
+                ? "bg-transparent aria-[orientation=horizontal]:h-0"
+                : "aria-[orientation=horizontal]:h-[4px]",
+            )}
+          />
 
           {/* Panel 3 (Bottom-Center): Empty Collapsible Panel */}
           <ResizablePanel
@@ -253,7 +258,9 @@ export function CockpitWorkspace() {
         </ResizablePanelGroup>
       </ResizablePanel>
 
-      <ResizableHandle withHandle={!rightCollapsed} />
+      <ResizableHandle
+        className={cn(rightCollapsed ? "w-0 bg-transparent" : "w-[4px]")}
+      />
 
       {/* Panel 4 (Right): Agent / Prompt Section */}
       <ResizablePanel

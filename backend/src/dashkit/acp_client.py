@@ -2,6 +2,7 @@
 
 import json
 import re
+from dataclasses import dataclass
 from typing import Any
 
 from acp import Client
@@ -129,6 +130,70 @@ def _map_tool_status(status: str | None) -> ToolCallStatus:
     return "running"
 
 
+@dataclass
+class _PendingMcpToolResult:
+    """Buffered output or error reported by Dashkit's stdio MCP server."""
+
+    canonical_name: str
+    args: dict[str, Any]
+    status: ToolCallStatus
+    output: str | None
+
+
+def _canonical_tool_name(raw: str | None) -> str:
+    """Normalize an MCP tool name or ACP identifier to its bare Dashkit tool name."""
+    if not raw:
+        return ""
+    candidate = raw.strip().lower()
+    if not candidate:
+        return ""
+    for prefix in _DASHKIT_PREFIXES:
+        if candidate.startswith(prefix):
+            remainder = candidate[len(prefix) :].strip()
+            if remainder:
+                return remainder
+    if " " not in candidate:
+        segments = [seg for seg in _TOOL_SEGMENT_SPLIT_RE.split(candidate) if seg]
+        if segments and segments[-1] in DASHKIT_MCP_TOOL_NAMES:
+            return segments[-1]
+    return candidate
+
+
+def _comparable_args(raw: dict[str, Any] | None) -> dict[str, Any]:
+    """Strip ACP-injected metadata keys and None values when comparing tool arguments."""
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v for k, v in raw.items() if k != "toolSummary" and v is not None}
+
+
+def _args_subset_match(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    """Return True when all comparable keys of one non-empty dict match the other."""
+    if left and all(right.get(k) == v for k, v in left.items()):
+        return True
+    return bool(right and all(left.get(k) == v for k, v in right.items()))
+
+
+def _find_best_tool_match(
+    candidates: list[tuple[int, str, dict[str, Any], ToolCallStatus]],
+    canonical_name: str,
+    comp_args: dict[str, Any],
+    status: ToolCallStatus,
+) -> int | None:
+    """Select the best matching index across exact, subset, and FIFO fallback passes."""
+    passes = (
+        lambda n, a, s: n == canonical_name and a == comp_args and s == status,
+        lambda n, a, _s: n == canonical_name and a == comp_args,
+        lambda n, a, s: n == canonical_name and s == status and _args_subset_match(a, comp_args),
+        lambda n, _a, s: n == canonical_name and s == status,
+        lambda n, _a, _s: n == canonical_name,
+    )
+    for predicate in passes:
+        for idx, cand_name, cand_args, cand_status in candidates:
+            if predicate(cand_name, cand_args, cand_status):
+                return idx
+    return None
+
+
 def _upsert_tool_call(entry: PromptEntry, record: ToolCallRecord) -> ToolCallRecord:
     """Insert or merge a ToolCallRecord on a PromptEntry by tool call ID."""
     for idx, existing in enumerate(entry.tool_calls):
@@ -155,16 +220,89 @@ class DashkitACPClient(Client):
         self.ws_hub = ws_hub
         self._active_entry: PromptEntry | None = None
         self._denied_tool_call_ids: set[str] = set()
+        self._pending_mcp_results: list[_PendingMcpToolResult] = []
+
+    def has_active_turn(self) -> bool:
+        """Return True while this client is actively streaming a prompt turn."""
+        return self._active_entry is not None
 
     def begin_turn(self, entry: PromptEntry) -> None:
         """Attach the active PromptEntry receiving streamed ACP updates for this turn."""
         self._active_entry = entry
         self._denied_tool_call_ids.clear()
+        self._pending_mcp_results.clear()
 
     def end_turn(self) -> None:
         """Detach the active PromptEntry after a turn completes or fails."""
         self._active_entry = None
         self._denied_tool_call_ids.clear()
+        self._pending_mcp_results.clear()
+
+    def _consume_mcp_tool_result(
+        self,
+        name: str,
+        input_args: dict[str, Any] | None,
+        status: ToolCallStatus,
+    ) -> str | None:
+        """Pop and return the correlated MCP tool output for a finished ACP tool call."""
+        canonical_name = _canonical_tool_name(name)
+        comp_args = _comparable_args(input_args)
+        candidates = [
+            (idx, item.canonical_name, item.args, item.status)
+            for idx, item in enumerate(self._pending_mcp_results)
+        ]
+        matched_idx = _find_best_tool_match(candidates, canonical_name, comp_args, status)
+        if matched_idx is None:
+            return None
+        return self._pending_mcp_results.pop(matched_idx).output
+
+    async def record_mcp_tool_result(
+        self,
+        tool_name: str,
+        arguments: dict[str, Any] | None,
+        status: ToolCallStatus,
+        output: str | None,
+    ) -> None:
+        """Buffer an MCP tool output/error or backfill a finished call missing output."""
+        entry = self._active_entry
+        if entry is None or output is None:
+            return
+        canonical_name = _canonical_tool_name(tool_name)
+        comp_args = _comparable_args(arguments)
+        candidates = [
+            (idx, _canonical_tool_name(tc.name), _comparable_args(tc.input), tc.status)
+            for idx, tc in enumerate(entry.tool_calls)
+            if tc.status in ("completed", "error") and tc.output is None
+        ]
+        matched_idx = _find_best_tool_match(candidates, canonical_name, comp_args, status)
+        if matched_idx is not None:
+            existing = entry.tool_calls[matched_idx]
+            updated = ToolCallRecord(
+                id=existing.id,
+                name=existing.name,
+                status=existing.status,
+                input=existing.input,
+                output=output,
+            )
+            entry.tool_calls[matched_idx] = updated
+            await self.ws_hub.broadcast(
+                self.project_id,
+                {
+                    "type": "agent.tool_call",
+                    "nodeId": entry.node_id,
+                    "entryId": entry.id,
+                    "toolCall": updated.model_dump(mode="json", by_alias=True),
+                },
+            )
+            return
+        self._pending_mcp_results.append(
+            _PendingMcpToolResult(
+                canonical_name=canonical_name,
+                args=comp_args,
+                status=status,
+                output=output,
+            )
+        )
 
     async def session_update(self, session_id: str, update: Any, **kwargs: Any) -> None:
         """Translate ACP streaming updates into Dashkit WebSocket events and entry mutations."""
@@ -211,7 +349,18 @@ class DashkitACPClient(Client):
                 else _map_tool_status(update.status)
             )
             name = update.name or update.title or tool_id
+            normalized_input = _normalize_tool_input(update.raw_input)
+            existing = next((tc for tc in entry.tool_calls if tc.id == tool_id), None)
+            effective_input = (
+                normalized_input
+                if normalized_input is not None
+                else (existing.input if existing is not None else None)
+            )
             output = _extract_tool_output(update.raw_output, update.content)
+            if status in ("completed", "error"):
+                mcp_output = self._consume_mcp_tool_result(name, effective_input, status)
+                if output is None and mcp_output is not None:
+                    output = mcp_output
             if status == "denied" and output is None:
                 output = _DENIED_MESSAGE
             record = _upsert_tool_call(
@@ -220,7 +369,7 @@ class DashkitACPClient(Client):
                     id=tool_id,
                     name=name,
                     status=status,
-                    input=_normalize_tool_input(update.raw_input),
+                    input=normalized_input,
                     output=output,
                 ),
             )

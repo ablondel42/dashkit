@@ -17,8 +17,13 @@ import { MarkdownContent } from "@/components/cockpit/markdown-content";
 import { ResponseInspectorDialog } from "@/components/cockpit/response-inspector-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
-import { Message, MessageContent, MessageFooter } from "@/components/ui/message";
+import {
+  Message,
+  MessageContent,
+  MessageFooter,
+} from "@/components/ui/message";
 import { MessageScrollerItem } from "@/components/ui/message-scroller";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Trace,
   TraceCollapsible,
@@ -82,11 +87,21 @@ function ReasoningTraceRow({
   const [open, setOpen] = useState<boolean | undefined>(undefined);
 
   return (
-    <TraceCollapsible open={open ?? running} onOpenChange={(next) => setOpen(next)}>
+    <TraceCollapsible
+      open={open ?? running}
+      onOpenChange={(next) => setOpen(next)}
+    >
       <TraceCollapsibleTrigger>
-        <TraceLine status={running ? "running" : undefined} className="text-xs">
+        <TraceLine
+          status={running ? "running" : undefined}
+          className="text-xs"
+        >
           <TraceIcon>
-            {running ? <LoaderCircle className="animate-spin" /> : <CircleCheck />}
+            {running ? (
+              <LoaderCircle className="animate-spin" />
+            ) : (
+              <CircleCheck />
+            )}
           </TraceIcon>
           <TraceTitle>{running ? "Thinking" : "Thought"}</TraceTitle>
         </TraceLine>
@@ -98,17 +113,59 @@ function ReasoningTraceRow({
   );
 }
 
-/** Render one MCP tool invocation row with optional expandable input/output details. */
+/** Pretty-print JSON tool output strings when possible, otherwise return trimmed text. */
+function formatToolOutput(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      return JSON.stringify(JSON.parse(trimmed), null, 2);
+    } catch {
+      return trimmed;
+    }
+  }
+  return trimmed;
+}
+
+/** Render a bounded scrollable payload block styled with Dashkit's custom ScrollArea scrollbar. */
+function ToolPayloadBox({
+  text,
+  variant = "default",
+}: {
+  text: string;
+  variant?: "default" | "error";
+}) {
+  return (
+    <ScrollArea
+      className={cn(
+        "flex max-h-48 flex-col overflow-hidden rounded-md border *:data-[slot=scroll-area-viewport]:max-h-48 *:data-[slot=scroll-area-viewport]:overflow-x-hidden!",
+        variant === "error"
+          ? "border-destructive/30 bg-destructive/10 text-destructive"
+          : "border-border bg-muted/40 text-foreground/90",
+      )}
+    >
+      <pre className="p-2 pr-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap wrap-break-word">
+        {text}
+      </pre>
+    </ScrollArea>
+  );
+}
+
+/** Render one MCP tool invocation row with expandable input and output details. */
 function ToolTraceRow({ toolCall }: { toolCall: ToolCallRecord }) {
   const hasInput =
     toolCall.input !== null && Object.keys(toolCall.input).length > 0;
-  const hasOutput =
-    toolCall.output !== null && toolCall.output.trim().length > 0;
-  const hasDetails = hasInput || hasOutput;
+  const rawOutput = toolCall.output ?? "";
+  const hasOutput = rawOutput.trim().length > 0;
+  const isFinished = toolCall.status !== "running";
+  const isFailure = toolCall.status === "error" || toolCall.status === "denied";
+  const hasDetails = hasInput || hasOutput || isFinished;
   const { lineStatus, verb, icon } = getToolTracePresentation(toolCall.status);
 
   const line = (
-    <TraceLine status={lineStatus} className="text-xs">
+    <TraceLine
+      status={lineStatus}
+      className="text-xs"
+    >
       <TraceIcon>{icon}</TraceIcon>
       <TraceTitle>
         {verb} <span className="font-mono text-xs">{toolCall.name}</span>
@@ -124,24 +181,35 @@ function ToolTraceRow({ toolCall }: { toolCall: ToolCallRecord }) {
     <TraceCollapsible>
       <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
       <TraceCollapsibleContent className="space-y-2 text-xs">
-        {hasInput && (
+        {(hasInput || isFinished) && (
           <div>
             <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
               Input
             </div>
-            <pre className="max-h-48 overflow-auto rounded-md border border-border bg-muted/40 p-2 font-mono text-[11px] whitespace-pre-wrap break-words text-foreground/90">
-              {JSON.stringify(toolCall.input, null, 2)}
-            </pre>
+            {hasInput ? (
+              <ToolPayloadBox text={JSON.stringify(toolCall.input, null, 2)} />
+            ) : (
+              <p className="rounded-md border border-dashed border-border/80 bg-muted/20 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                No input parameters.
+              </p>
+            )}
           </div>
         )}
-        {hasOutput && (
+        {(hasOutput || isFinished) && (
           <div>
             <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
               Output
             </div>
-            <pre className="max-h-48 overflow-auto rounded-md border border-border bg-muted/40 p-2 font-mono text-[11px] whitespace-pre-wrap break-words text-foreground/90">
-              {toolCall.output}
-            </pre>
+            {hasOutput ? (
+              <ToolPayloadBox
+                text={formatToolOutput(rawOutput)}
+                variant={isFailure ? "error" : "default"}
+              />
+            ) : (
+              <p className="rounded-md border border-dashed border-border/80 bg-muted/20 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                No output recorded for this tool call.
+              </p>
+            )}
           </div>
         )}
       </TraceCollapsibleContent>
@@ -202,10 +270,16 @@ export function AgentTurnMessages({ entry, nodeName }: AgentTurnMessagesProps) {
   return (
     <>
       {hasPrompt && (
-        <MessageScrollerItem messageId={`${entry.id}:user`} scrollAnchor>
+        <MessageScrollerItem
+          messageId={`${entry.id}:user`}
+          scrollAnchor
+        >
           <Message align="end">
             <MessageContent>
-              <Bubble align="end" variant="muted">
+              <Bubble
+                align="end"
+                variant="muted"
+              >
                 <BubbleContent className="whitespace-pre-wrap text-xs">
                   {entry.prompt}
                 </BubbleContent>
@@ -227,10 +301,16 @@ export function AgentTurnMessages({ entry, nodeName }: AgentTurnMessagesProps) {
                   />
                 )}
                 {entry.toolCalls.map((toolCall) => (
-                  <ToolTraceRow key={toolCall.id} toolCall={toolCall} />
+                  <ToolTraceRow
+                    key={toolCall.id}
+                    toolCall={toolCall}
+                  />
                 ))}
                 {showFallbackThinking && (
-                  <TraceLine status="running" className="text-xs">
+                  <TraceLine
+                    status="running"
+                    className="text-xs"
+                  >
                     <TraceIcon>
                       <LoaderCircle className="animate-spin" />
                     </TraceIcon>
@@ -241,13 +321,16 @@ export function AgentTurnMessages({ entry, nodeName }: AgentTurnMessagesProps) {
             )}
 
             {entry.response.length > 0 && (
-              <MarkdownContent content={entry.response} variant="compact" />
+              <MarkdownContent
+                content={entry.response}
+                variant="compact"
+              />
             )}
 
             {entry.error && (
               <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-2 text-xs text-destructive">
                 <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-                <span className="whitespace-pre-wrap break-words">
+                <span className="whitespace-pre-wrap wrap-break-word">
                   {entry.error}
                 </span>
               </div>

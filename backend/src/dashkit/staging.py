@@ -47,6 +47,8 @@ def _apply_node_create(
         node = GraphNode.model_validate(raw)
     except Exception:
         return False
+    if node.kind != "component":
+        return False
     if not node.name.strip():
         return False
     node.name = node.name.strip()
@@ -274,6 +276,10 @@ def _stage_create_node(
         raise ValueError("Node ID cannot be empty")
     if node_id == ROOT_NODE_ID:
         raise ValueError("Cannot stage a duplicate root 'system' node")
+    if parsed.kind != "component":
+        raise ValueError(
+            "Staged nodes must have kind 'component'; only the root 'system' node has kind 'system'"
+        )
     if node_id in proj_nodes_by_id:
         raise ValueError(f"Node '{node_id}' already exists in projected graph")
 

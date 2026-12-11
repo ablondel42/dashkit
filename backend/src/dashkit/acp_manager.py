@@ -24,7 +24,7 @@ from acp.schema import (
 )
 
 from dashkit.acp_client import DashkitACPClient
-from dashkit.models import GraphNode, Project, PromptEntry
+from dashkit.models import GraphNode, Project, PromptEntry, ToolCallStatus
 from dashkit.staging import compute_projected_graph
 from dashkit.store import ROOT_NODE_ID, EntityNotFoundError, ProjectNotFoundError, ProjectStore
 from dashkit.ws_hub import WebSocketHub
@@ -179,6 +179,9 @@ def build_prompt_envelope(
             "- Use ONLY the `dashkit` MCP tools (`get_graph`, `stage_create_node`, "
             "`stage_update_node`, `stage_delete_node`, `stage_connect_nodes`, "
             "`stage_disconnect_nodes`) to inspect and propose changes.",
+            '- When calling `stage_create_node`, omit `kind` or pass `kind="component"` '
+            '(never `"container"` or `"system"`); use `container_type` (`webapp`, `service`, '
+            "`database`, `queue`, `external`) to classify containers.",
             "- Direct every relation edge along primary data/event flow "
             "(producer/sender -> consumer/receiver, e.g. Gateway -> Dashboard for "
             "pushed telemetry). For genuinely two-way links, stage both directed "
@@ -298,6 +301,7 @@ class SessionManager:
             EnvVariable(name="DASHKIT_API_URL", value=self.api_base_url),
             EnvVariable(name="DASHKIT_PROJECT_ID", value=project_id),
             EnvVariable(name="DASHKIT_INTERNAL_TOKEN", value=self.internal_token),
+            EnvVariable(name="DASHKIT_SESSION_SCOPE", value=scope),
         ]
         if scope.startswith("node:"):
             env_vars.append(EnvVariable(name="DASHKIT_SOURCE_NODE_ID", value=scope[5:]))
@@ -307,6 +311,35 @@ class SessionManager:
             args=["-m", "dashkit.mcp_server"],
             env=env_vars,
         )
+
+    async def record_mcp_tool_result(
+        self,
+        project_id: str,
+        scope: str | None,
+        tool_name: str,
+        arguments: dict[str, Any] | None,
+        status: ToolCallStatus,
+        output: str | None,
+    ) -> bool:
+        """Route a reported MCP tool output/error to the active ACP session client."""
+        target = self._sessions.get((project_id, scope)) if scope else None
+        if target is None or target.client is None or not target.client.has_active_turn():
+            target = next(
+                (
+                    slot
+                    for (pid, _slot_scope), slot in self._sessions.items()
+                    if (
+                        pid == project_id
+                        and slot.client is not None
+                        and slot.client.has_active_turn()
+                    )
+                ),
+                None,
+            )
+        if target is None or target.client is None:
+            return False
+        await target.client.record_mcp_tool_result(tool_name, arguments, status, output)
+        return True
 
     async def _reap_session(self, session: _ManagedSession) -> None:
         """Deterministically close an ACP connection and terminate its subprocess."""

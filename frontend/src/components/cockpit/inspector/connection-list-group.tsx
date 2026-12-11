@@ -100,7 +100,7 @@ export function ConnectionListGroup({
                 </div>
                 <p
                   className={cn(
-                    "text-[11px] leading-snug break-words",
+                    "text-[11px] leading-snug wrap-break-word",
                     trimmedLabel.length > 0
                       ? "text-foreground/85"
                       : "italic text-muted-foreground",

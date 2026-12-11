@@ -4,24 +4,138 @@ import json
 import logging
 import os
 import sys
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import httpx
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
+from pydantic import Field
+
+from dashkit.models import ContainerType, EdgeKind
 
 logging.basicConfig(stream=sys.stderr, level=logging.WARNING)
+logger = logging.getLogger("dashkit.mcp_server")
 
-server = MCPServer(
+_HTTP_TIMEOUT_SECONDS = 10.0
+_REPORT_TIMEOUT_SECONDS = 2.0
+
+_CreatedNodeKind = Annotated[
+    Literal["component"],
+    Field(
+        description=(
+            "Node kind. Always 'component' (only the root project node has kind 'system'; "
+            "use container_type for C4 categories)."
+        ),
+        json_schema_extra={"enum": ["component"]},
+    ),
+]
+_OptionalContainerType = Annotated[
+    ContainerType | None,
+    Field(
+        description=(
+            "Optional C4 container category: webapp, service, database, queue, or external."
+        )
+    ),
+]
+_EdgeKindParam = Annotated[
+    EdgeKind,
+    Field(
+        description=(
+            "Edge kind: 'relation' for data/event flow or 'hierarchy' for parent->child ownership."
+        )
+    ),
+]
+
+
+def _read_session_scope() -> str | None:
+    """Return the optional ACP session scope injected for tool-call correlation."""
+    scope = os.environ.get("DASHKIT_SESSION_SCOPE", "").strip()
+    return scope or None
+
+
+def _extract_call_tool_result_text(result: Any) -> str | None:
+    """Extract displayable text or JSON from an MCP CallToolResult."""
+    if isinstance(result, str):
+        return result
+    content = getattr(result, "content", None)
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            text = getattr(block, "text", None)
+            if isinstance(text, str) and text:
+                parts.append(text)
+        if parts:
+            return "\n".join(parts)
+    structured = getattr(result, "structured_content", None)
+    if structured is not None:
+        try:
+            return json.dumps(structured, indent=2)
+        except TypeError:
+            return str(structured)
+    return None
+
+
+async def _report_tool_result(
+    tool_name: str,
+    arguments: dict[str, Any] | None,
+    status: str,
+    output: str | None,
+) -> None:
+    """Post an MCP tool output or failure to Dashkit's internal correlation endpoint."""
+    api_url = os.environ.get("DASHKIT_API_URL", "http://127.0.0.1:8000").rstrip("/")
+    project_id = os.environ.get("DASHKIT_PROJECT_ID", "").strip()
+    token = os.environ.get("DASHKIT_INTERNAL_TOKEN", "").strip()
+    if not project_id or not token:
+        return
+    body = {
+        "scope": _read_session_scope(),
+        "toolName": tool_name,
+        "input": arguments,
+        "status": status,
+        "output": output,
+    }
+    url = f"{api_url}/internal/projects/{project_id}/tool-result"
+    headers = {"X-Dashkit-Token": token}
+    try:
+        async with httpx.AsyncClient(timeout=_REPORT_TIMEOUT_SECONDS) as client:
+            await client.post(url, headers=headers, json=body)
+    except Exception as exc:
+        logger.debug("Failed to report MCP tool result for %s: %s", tool_name, exc)
+
+
+class _ReportingMCPServer(MCPServer):
+    """MCPServer subclass that reports tool outputs and errors back to Dashkit."""
+
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        context: Context[Any, Any] | None = None,
+    ) -> Any:
+        """Execute the requested MCP tool and report its output or error before returning."""
+        try:
+            result = await super().call_tool(name, arguments, context)
+        except Exception as exc:
+            error_text = str(exc.__cause__ or exc)
+            await _report_tool_result(name, arguments, "error", error_text)
+            raise
+        output_text = _extract_call_tool_result_text(result)
+        is_error = bool(getattr(result, "is_error", False))
+        status = "error" if is_error else "completed"
+        await _report_tool_result(name, arguments, status, output_text)
+        return result
+
+
+server = _ReportingMCPServer(
     name="dashkit",
     instructions=(
         "Graph architecture tools for Dashkit. Read the current projected graph with "
-        "get_graph and propose all structural changes via the stage_* tools. When creating "
-        "or updating containers for Architecture / Container diagrams, set container_type to "
-        "one of: webapp, service, database, queue, external."
+        "get_graph and propose all structural changes via the stage_* tools. All newly "
+        "staged nodes always have kind='component' (only the root 'system' node has "
+        "kind='system'). When creating or updating containers for Architecture / Container "
+        "diagrams, classify them with container_type: webapp, service, database, queue, or "
+        "external."
     ),
 )
-
-_HTTP_TIMEOUT_SECONDS = 10.0
 
 
 def _read_config() -> tuple[str, str, str, str | None]:
@@ -78,15 +192,16 @@ async def get_graph() -> str:
 
 @server.tool(
     description=(
-        "Stage creation of a new architecture container/component node (and parent link). "
-        "Omitted parent_id defaults to the currently focused source node (or 'system' when "
-        "prompting root). Optional container_type: webapp, service, database, queue, or external."
+        "Stage creation of a new component node (and parent hierarchy link). Always use "
+        "kind='component' (default 'component'; never 'container'), and classify C4 "
+        "containers via optional container_type (webapp, service, database, queue, or external). "
+        "Omitted parent_id defaults to the currently focused source node (or 'system')."
     )
 )
 async def stage_create_node(
     name: str,
-    kind: str = "component",
-    container_type: str | None = None,
+    kind: _CreatedNodeKind = "component",
+    container_type: _OptionalContainerType = None,
     description: str = "",
     tags: list[str] | None = None,
     parent_id: str | None = None,
@@ -134,7 +249,7 @@ async def stage_create_node(
 async def stage_update_node(
     node_id: str,
     name: str | None = None,
-    container_type: str | None = None,
+    container_type: _OptionalContainerType = None,
     description: str | None = None,
     tags: list[str] | None = None,
     parent_id: str | None = None,
@@ -195,7 +310,7 @@ async def stage_connect_nodes(
     source_id: str,
     target_id: str,
     label: str = "",
-    kind: str = "relation",
+    kind: _EdgeKindParam = "relation",
     summary: str = "",
     source_node_id: str | None = None,
 ) -> str:

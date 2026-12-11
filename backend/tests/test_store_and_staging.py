@@ -332,6 +332,16 @@ async def test_staging_projected_graph_and_multi_step_mcp_flow(tmp_path: Path) -
     with pytest.raises(ValueError, match="root 'system'"):
         stage_change(project, StageChangeRequest(op="delete_node", target_id="system"))
 
+    # Staging a new node with kind='system' is forbidden.
+    with pytest.raises(ValueError, match="kind 'component'"):
+        stage_change(
+            project,
+            StageChangeRequest(
+                op="create_node",
+                payload={"name": "Second Root", "kind": "system", "parentId": "system"},
+            ),
+        )
+
     # Deleting nonexistent edge fails validation.
     with pytest.raises(ValueError, match="does not exist"):
         stage_change(project, StageChangeRequest(op="delete_edge", target_id="missing-edge"))
@@ -375,9 +385,15 @@ async def test_staging_partial_accept_skips_orphan_edges_and_protects_root(tmp_p
 
     # Reject the 'auth' node creation while leaving its hierarchy and relation edges pending.
     set_change_status(project, auth_changes[0].id, "rejected")
-    # Inject a forged delete_node('system') to ensure apply_staged_changes also guards root.
+    # Inject forged delete_node('system') and kind='system' create_node to guard apply.
     forged_root_del = StagedChange(id="chg-forged-root", op="delete_node", target_id="system")
-    project.staged_changes.append(forged_root_del)
+    forged_second_root = StagedChange(
+        id="chg-forged-system",
+        op="create_node",
+        target_id="second-root",
+        payload={"name": "Forged System", "kind": "system", "parentId": "system"},
+    )
+    project.staged_changes.extend([forged_root_del, forged_second_root])
 
     updated, applied_ids, skipped_ids = apply_staged_changes(project, mode="all_non_rejected")
 
@@ -386,6 +402,7 @@ async def test_staging_partial_accept_skips_orphan_edges_and_protects_root(tmp_p
     assert auth_changes[1].id in skipped_ids
     assert rel_changes[0].id in skipped_ids
     assert forged_root_del.id in skipped_ids
+    assert forged_second_root.id in skipped_ids
 
     committed_node_ids = {n.id for n in updated.nodes}
     assert committed_node_ids == {"system", "api"}

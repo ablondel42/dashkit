@@ -15,11 +15,14 @@ import httpx
 import pytest
 import uvicorn
 import websockets
-from acp.schema import ToolCallUpdate
+from acp.schema import ToolCallProgress, ToolCallStart, ToolCallUpdate
 from fastapi import FastAPI
+from mcp.server.mcpserver.exceptions import ToolError
 
+from dashkit import mcp_server
 from dashkit.acp_client import DashkitACPClient, is_dashkit_mcp_tool
 from dashkit.main import create_app
+from dashkit.models import PromptEntry
 from dashkit.ws_hub import WebSocketHub
 
 _SESSION_RE = re.compile(r"session=([a-z0-9-]+), turn=(\d+)")
@@ -485,5 +488,269 @@ async def test_e2e_prompt_on_proposed_node_then_single_accept(tmp_path: Path) ->
         assert any(
             c["op"] == "create_node" and c["targetId"] == "auth-service"
             for c in accepted_project["stagedChanges"]
+        )
+
+
+async def test_acp_client_correlates_mcp_tool_outputs_on_success_and_error() -> None:
+    """Verify DashkitACPClient correlates MCP outputs across out-of-order and late events."""
+    client = DashkitACPClient(project_id="proj-corr", ws_hub=WebSocketHub())
+    entry = PromptEntry(id="prm-1", node_id="system", session_scope="project", prompt="test")
+    client.begin_turn(entry)
+
+    # Start two parallel stage_create_node calls carrying ACP-injected toolSummary.
+    await client.session_update(
+        "sess-1",
+        ToolCallStart(
+            tool_call_id="tc-ok",
+            title="Run mcp_dashkit_stage_create_node",
+            name="mcp_dashkit_stage_create_node",
+            status="in_progress",
+            raw_input={
+                "name": "Worker",
+                "kind": "component",
+                "toolSummary": "Create worker node",
+            },
+        ),
+    )
+    await client.session_update(
+        "sess-1",
+        ToolCallStart(
+            tool_call_id="tc-fail",
+            title="Run mcp_dashkit_stage_create_node",
+            name="mcp_dashkit_stage_create_node",
+            status="in_progress",
+            raw_input={
+                "name": "Bad Container",
+                "kind": "container",
+                "toolSummary": "Invalid kind",
+            },
+        ),
+    )
+
+    # Report MCP outputs before ACP progress updates arrive (opposite completion order).
+    await client.record_mcp_tool_result(
+        "stage_create_node",
+        {"name": "Worker", "kind": "component"},
+        "completed",
+        '{"nodeId": "worker"}',
+    )
+    await client.record_mcp_tool_result(
+        "stage_create_node",
+        {"name": "Bad Container", "kind": "container"},
+        "error",
+        "Dashkit API error (400): Invalid kind",
+    )
+
+    # ACP completes tc-fail first, then tc-ok, with raw_output=None like agy acp.
+    await client.session_update(
+        "sess-1",
+        ToolCallProgress(
+            tool_call_id="tc-fail",
+            name="mcp_dashkit_stage_create_node",
+            status="failed",
+            raw_input={"name": "Bad Container", "kind": "container", "toolSummary": "Invalid kind"},
+            raw_output=None,
+        ),
+    )
+    await client.session_update(
+        "sess-1",
+        ToolCallProgress(
+            tool_call_id="tc-ok",
+            name="mcp_dashkit_stage_create_node",
+            status="completed",
+            raw_input={"name": "Worker", "kind": "component", "toolSummary": "Create worker node"},
+            raw_output=None,
+        ),
+    )
+
+    # Late-arrival backfill: ACP finishes get_graph before HTTP report arrives.
+    await client.session_update(
+        "sess-1",
+        ToolCallStart(
+            tool_call_id="tc-graph",
+            title="Run mcp_dashkit_get_graph",
+            name="mcp_dashkit_get_graph",
+            status="in_progress",
+            raw_input={"toolSummary": "Inspect architecture"},
+        ),
+    )
+    await client.session_update(
+        "sess-1",
+        ToolCallProgress(
+            tool_call_id="tc-graph",
+            name="mcp_dashkit_get_graph",
+            status="completed",
+            raw_output=None,
+        ),
+    )
+    await client.record_mcp_tool_result("get_graph", {}, "completed", '{"nodes": ["system"]}')
+
+    by_id = {tc.id: tc for tc in entry.tool_calls}
+    assert by_id["tc-ok"].status == "completed"
+    assert by_id["tc-ok"].output == '{"nodeId": "worker"}'
+    assert by_id["tc-fail"].status == "error"
+    assert by_id["tc-fail"].output == "Dashkit API error (400): Invalid kind"
+    assert by_id["tc-graph"].status == "completed"
+    assert by_id["tc-graph"].output == '{"nodes": ["system"]}'
+
+
+def test_mcp_tool_schemas_enforce_allowed_enum_labels() -> None:
+    """Verify MCP tool JSON schemas constrain node kind, container_type, and edge kind labels."""
+    tools_by_name = {tool.name: tool for tool in mcp_server.server._tool_manager.list_tools()}
+
+    create_props = tools_by_name["stage_create_node"].parameters["properties"]
+    assert create_props["kind"]["default"] == "component"
+    assert create_props["kind"]["enum"] == ["component"]
+
+    expected_containers = ["webapp", "service", "database", "queue", "external"]
+    create_container_enum = next(
+        branch["enum"]
+        for branch in create_props["container_type"]["anyOf"]
+        if "enum" in branch
+    )
+    assert create_container_enum == expected_containers
+
+    update_props = tools_by_name["stage_update_node"].parameters["properties"]
+    update_container_enum = next(
+        branch["enum"]
+        for branch in update_props["container_type"]["anyOf"]
+        if "enum" in branch
+    )
+    assert update_container_enum == expected_containers
+
+    connect_props = tools_by_name["stage_connect_nodes"].parameters["properties"]
+    assert connect_props["kind"]["default"] == "relation"
+    assert connect_props["kind"]["enum"] == ["hierarchy", "relation"]
+
+
+async def test_e2e_mcp_server_reports_tool_success_and_failure_outputs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify _ReportingMCPServer posts real tool success, schema error, and API error outputs."""
+    async with (
+        _running_server(tmp_path) as (app, base_url, ws_base_url),
+        httpx.AsyncClient(base_url=base_url, timeout=10.0) as http,
+    ):
+        project_id = (await http.post("/api/projects", json={"name": "ToolIO"})).json()["id"]
+
+        client = DashkitACPClient(project_id=project_id, ws_hub=app.state.ws_hub)
+        entry = PromptEntry(
+            id="prm-tool-io",
+            node_id="system",
+            session_scope="project",
+            prompt="test tool io",
+        )
+        client.begin_turn(entry)
+        slot = app.state.acp_manager._get_or_create_slot(project_id, "project")
+        slot.client = client
+
+        monkeypatch.setenv("DASHKIT_API_URL", base_url)
+        monkeypatch.setenv("DASHKIT_PROJECT_ID", project_id)
+        monkeypatch.setenv("DASHKIT_INTERNAL_TOKEN", "e2e-internal-token")
+        monkeypatch.setenv("DASHKIT_SESSION_SCOPE", "project")
+
+        async with websockets.connect(f"{ws_base_url}/ws/projects/{project_id}") as ws:
+            await asyncio.wait_for(ws.recv(), timeout=5.0)  # project.snapshot
+
+            await client.session_update(
+                "sess-io",
+                ToolCallStart(
+                    tool_call_id="tc-get",
+                    title="Run mcp_dashkit_get_graph",
+                    name="mcp_dashkit_get_graph",
+                    status="in_progress",
+                    raw_input={"toolSummary": "Fetch graph"},
+                ),
+            )
+            result = await mcp_server.server.call_tool("get_graph", {})
+            assert result.is_error is False
+            await client.session_update(
+                "sess-io",
+                ToolCallProgress(
+                    tool_call_id="tc-get",
+                    name="mcp_dashkit_get_graph",
+                    status="completed",
+                    raw_output=None,
+                ),
+            )
+
+            await client.session_update(
+                "sess-io",
+                ToolCallStart(
+                    tool_call_id="tc-bad-schema",
+                    title="Run mcp_dashkit_stage_create_node",
+                    name="mcp_dashkit_stage_create_node",
+                    status="in_progress",
+                    raw_input={
+                        "name": "Bad Node",
+                        "kind": "container",
+                        "toolSummary": "Invalid kind",
+                    },
+                ),
+            )
+            with pytest.raises(ToolError):
+                await mcp_server.server.call_tool(
+                    "stage_create_node",
+                    {"name": "Bad Node", "kind": "container"},
+                )
+            await client.session_update(
+                "sess-io",
+                ToolCallProgress(
+                    tool_call_id="tc-bad-schema",
+                    name="mcp_dashkit_stage_create_node",
+                    status="failed",
+                    raw_output=None,
+                ),
+            )
+
+            await client.session_update(
+                "sess-io",
+                ToolCallStart(
+                    tool_call_id="tc-bad-api",
+                    title="Run mcp_dashkit_stage_create_node",
+                    name="mcp_dashkit_stage_create_node",
+                    status="in_progress",
+                    raw_input={
+                        "name": "Orphan Node",
+                        "parent_id": "nonexistent-parent",
+                        "toolSummary": "Missing parent",
+                    },
+                ),
+            )
+            with pytest.raises(ToolError):
+                await mcp_server.server.call_tool(
+                    "stage_create_node",
+                    {"name": "Orphan Node", "parent_id": "nonexistent-parent"},
+                )
+            await client.session_update(
+                "sess-io",
+                ToolCallProgress(
+                    tool_call_id="tc-bad-api",
+                    name="mcp_dashkit_stage_create_node",
+                    status="failed",
+                    raw_output=None,
+                ),
+            )
+
+            tool_events: list[dict[str, Any]] = []
+            for _ in range(6):
+                evt = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
+                if evt.get("type") == "agent.tool_call":
+                    tool_events.append(evt)
+
+        by_id = {tc.id: tc for tc in entry.tool_calls}
+        assert by_id["tc-get"].status == "completed"
+        assert project_id in (by_id["tc-get"].output or "")
+        assert by_id["tc-bad-schema"].status == "error"
+        assert "'component'" in (by_id["tc-bad-schema"].output or "")
+        assert "container" in (by_id["tc-bad-schema"].output or "")
+        assert by_id["tc-bad-api"].status == "error"
+        assert "Dashkit API error" in (by_id["tc-bad-api"].output or "")
+        assert any(
+            e["toolCall"]["id"] == "tc-bad-api"
+            and e["toolCall"]["status"] == "error"
+            and "Dashkit API error" in (e["toolCall"].get("output") or "")
+            for e in tool_events
         )
 

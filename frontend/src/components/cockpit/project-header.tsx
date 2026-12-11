@@ -1,12 +1,11 @@
-/** Top cockpit app bar with brand mark, workspace panel toggles, and theme toggle. */
+/** Compact top cockpit app bar with workspace panel toggle buttons. */
 
-import { Layers } from "lucide-react";
-import { ModeToggle } from "@/components/theme/mode-toggle";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
 import type { WorkspacePanelId } from "@/types/store";
 
+/** Render the filled or outlined SVG icon representing one workspace panel. */
 function PanelToggleIcon({
   panel,
   open,
@@ -22,10 +21,16 @@ function PanelToggleIcon({
       strokeWidth={1.75}
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="size-[18px]"
+      className="size-4"
       aria-hidden="true"
     >
-      <rect x="3" y="3" width="18" height="18" rx="2.5" />
+      <rect
+        x="3"
+        y="3"
+        width="18"
+        height="18"
+        rx="2.5"
+      />
       {panel === "left" && (
         <>
           {open && (
@@ -98,47 +103,31 @@ export function ProjectHeader() {
   ];
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between border-b bg-card/80 px-4 backdrop-blur">
-      <div className="flex items-center gap-2.5">
-        <span className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
-          <Layers
-            className="size-[24px]"
-            aria-hidden="true"
-          />
-        </span>
-        <span className="text-2xl font-semibold tracking-tight text-foreground">
-          Sightline
-        </span>
-      </div>
-
-      <div className="flex items-center gap-2">
-        <div
-          className="flex items-center gap-0.5"
-          role="group"
-          aria-label="Toggle workspace panels"
-        >
-          {panelToggles.map(({ panel, open, label }) => (
-            <Button
-              key={panel}
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-pressed={open}
-              aria-label={label}
-              title={label}
-              onClick={() => requestTogglePanel(panel)}
-              className={cn(
-                open
-                  ? "text-foreground"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              <PanelToggleIcon panel={panel} open={open} />
-            </Button>
-          ))}
-        </div>
-
-        <ModeToggle />
+    <header className="flex h-9 shrink-0 items-center justify-end border-b bg-card/80 px-2 backdrop-blur">
+      <div
+        className="flex items-center gap-0.5"
+        role="group"
+        aria-label="Toggle workspace panels"
+      >
+        {panelToggles.map(({ panel, open, label }) => (
+          <Button
+            key={panel}
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-pressed={open}
+            aria-label={label}
+            title={label}
+            onClick={() => requestTogglePanel(panel)}
+            className={cn(
+              open
+                ? "text-foreground"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <PanelToggleIcon panel={panel} open={open} />
+          </Button>
+        ))}
       </div>
     </header>
   );

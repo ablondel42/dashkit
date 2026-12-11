@@ -210,6 +210,16 @@ class StageChangeRequest(CamelModel):
     source_node_id: str | None = None
 
 
+class ReportToolResultRequest(CamelModel):
+    """Internal request payload reporting an MCP tool call's output or error."""
+
+    scope: str | None = None
+    tool_name: str
+    input: dict[str, Any] | None = None
+    status: ToolCallStatus
+    output: str | None = None
+
+
 class HealthResponse(CamelModel):
     """Response payload for the backend health-check endpoint."""
 

@@ -22,6 +22,7 @@ from dashkit.models import (
     Project,
     ProjectedGraphResponse,
     ProjectListResponse,
+    ReportToolResultRequest,
     SetStagedStatusRequest,
     StageChangeRequest,
     StageChangeResponse,
@@ -437,6 +438,28 @@ def create_app(
                 },
             )
         return StageChangeResponse(staged=staged, staged_changes=project.staged_changes)
+
+    @application.post(
+        "/internal/projects/{project_id}/tool-result",
+        dependencies=[Depends(_verify_internal_token)],
+    )
+    async def internal_record_tool_result(
+        project_id: str,
+        req: ReportToolResultRequest,
+    ) -> dict[str, bool]:
+        """Attach reported MCP tool output/error to the active ACP turn for live streaming."""
+        manager = getattr(application.state, "acp_manager", None)
+        if manager is None or not hasattr(manager, "record_mcp_tool_result"):
+            return {"recorded": False}
+        recorded = await manager.record_mcp_tool_result(
+            project_id=project_id,
+            scope=req.scope,
+            tool_name=req.tool_name,
+            arguments=req.input,
+            status=req.status,
+            output=req.output,
+        )
+        return {"recorded": recorded}
 
     @application.websocket("/ws/projects/{project_id}")
     async def project_websocket(websocket: WebSocket, project_id: str) -> None:
