@@ -1,4 +1,4 @@
-/** Stateful node inspector editor coordinating header actions, spec form, connections, and prompt turns. */
+/** Stateful node inspector editor coordinating header actions, spec form, and connections. */
 
 import { useEffect, useMemo, useState } from "react";
 import type { KeyboardEvent } from "react";
@@ -16,21 +16,15 @@ import {
 } from "lucide-react";
 import { ConnectionListGroup } from "@/components/cockpit/inspector/connection-list-group";
 import { DeleteNodeDialog } from "@/components/cockpit/inspector/delete-node-dialog";
-import { NodePromptSection } from "@/components/cockpit/inspector/node-prompt-section";
 import { NodeSpecSection } from "@/components/cockpit/inspector/node-spec-section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
-import { mergeTags, tagsEqual, withoutPromptDraft } from "@/lib/inspector";
+import { mergeTags, tagsEqual } from "@/lib/inspector";
 import { useCockpitStore } from "@/store/useCockpitStore";
-import type {
-  GraphEdge,
-  GraphNode,
-  PromptEntry,
-  StagedChange,
-} from "@/types/cockpit";
+import type { GraphEdge, GraphNode, StagedChange } from "@/types/cockpit";
 import type { NodeDraftOverrides } from "@/types/inspector";
 
 interface NodeInspectorEditorProps {
@@ -45,11 +39,10 @@ interface NodeInspectorEditorProps {
   reverseRelationEdgeIds: Set<string>;
   proposedEdgeIds: Set<string>;
   nodesById: Map<string, GraphNode>;
-  history: PromptEntry[];
   isRunning: boolean;
 }
 
-/** Render full node inspector actions, spec editor, connections, and agent prompt panel for one node. */
+/** Render node inspector actions, spec editor, and connections for one node. */
 export function NodeInspectorEditor({
   node,
   isProposed,
@@ -62,11 +55,8 @@ export function NodeInspectorEditor({
   reverseRelationEdgeIds,
   proposedEdgeIds,
   nodesById,
-  history,
   isRunning,
 }: NodeInspectorEditorProps) {
-  const wsStatus = useCockpitStore((state) => state.wsStatus);
-  const storeError = useCockpitStore((state) => state.error);
   const updateNode = useCockpitStore((state) => state.updateNode);
   const addChildNode = useCockpitStore((state) => state.addChildNode);
   const deleteNode = useCockpitStore((state) => state.deleteNode);
@@ -78,8 +68,6 @@ export function NodeInspectorEditor({
   const setStagedStatus = useCockpitStore((state) => state.setStagedStatus);
   const setActiveTab = useCockpitStore((state) => state.setActiveTab);
   const setSelectedNodeId = useCockpitStore((state) => state.setSelectedNodeId);
-  const sendPrompt = useCockpitStore((state) => state.sendPrompt);
-  const cancelPrompt = useCockpitStore((state) => state.cancelPrompt);
 
   const [draft, setDraft] = useState<NodeDraftOverrides>({});
   const [tagInput, setTagInput] = useState("");
@@ -93,10 +81,6 @@ export function NodeInspectorEditor({
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deletingEdgeId, setDeletingEdgeId] = useState<string | null>(null);
   const [flippingEdgeId, setFlippingEdgeId] = useState<string | null>(null);
-  const [isUpdatingSession, setIsUpdatingSession] = useState(false);
-  const [proposedIsolatedSession, setProposedIsolatedSession] = useState<
-    boolean | null
-  >(null);
   const [pendingStagedDecision, setPendingStagedDecision] = useState<
     "accepted" | "rejected" | null
   >(null);
@@ -111,7 +95,6 @@ export function NodeInspectorEditor({
   const nameValue = draft.name ?? node.name;
   const descriptionValue = draft.description ?? node.description;
   const tagsValue = draft.tags ?? node.tags;
-  const promptText = draft.prompt ?? node.prompt;
 
   const effectiveTags = useMemo(
     () => mergeTags(tagsValue, tagInput),
@@ -122,7 +105,6 @@ export function NodeInspectorEditor({
   const isDirty =
     trimmedName !== node.name ||
     descriptionValue !== node.description ||
-    promptText !== node.prompt ||
     !tagsEqual(effectiveTags, node.tags);
 
   const canSave = isDirty && trimmedName.length > 0 && !isSaving;
@@ -168,7 +150,6 @@ export function NodeInspectorEditor({
         name: trimmedName,
         description: descriptionValue,
         tags: nextTags,
-        prompt: promptText,
       });
       if (useCockpitStore.getState().error === null) {
         setTagInput("");
@@ -225,41 +206,6 @@ export function NodeInspectorEditor({
     }
   };
 
-  const handleIsolatedSessionChange = async (
-    checked: boolean,
-  ): Promise<void> => {
-    if (isProposed) {
-      setProposedIsolatedSession(checked);
-      return;
-    }
-    if (isUpdatingSession) return;
-    setIsUpdatingSession(true);
-    try {
-      await updateNode(node.id, { isolatedSession: checked });
-    } finally {
-      setIsUpdatingSession(false);
-    }
-  };
-
-  const effectiveIsolatedSession = isProposed
-    ? (proposedIsolatedSession ?? node.isolatedSession)
-    : node.isolatedSession;
-
-  const canSendPrompt =
-    wsStatus === "connected" && promptText.trim().length > 0 && !isRunning;
-
-  const handleSendPrompt = (): void => {
-    if (!canSendPrompt) return;
-    const sent = sendPrompt(
-      node.id,
-      promptText.trim(),
-      effectiveIsolatedSession,
-    );
-    if (sent) {
-      setDraft((prev) => withoutPromptDraft(prev));
-    }
-  };
-
   const handleFlipEdge = async (edgeId: string): Promise<void> => {
     if (deletingEdgeId !== null || flippingEdgeId !== null) return;
     setFlippingEdgeId(edgeId);
@@ -277,15 +223,6 @@ export function NodeInspectorEditor({
       await deleteEdge(edgeId);
     } finally {
       setDeletingEdgeId(null);
-    }
-  };
-
-  const handlePromptKeyDown = (
-    event: KeyboardEvent<HTMLTextAreaElement>,
-  ): void => {
-    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-      event.preventDefault();
-      handleSendPrompt();
     }
   };
 
@@ -597,33 +534,6 @@ export function NodeInspectorEditor({
               </div>
             )}
           </section>
-
-          <Separator />
-
-          <NodePromptSection
-            nodeId={node.id}
-            nodeName={node.name}
-            isolatedSession={effectiveIsolatedSession}
-            promptText={promptText}
-            wsStatus={wsStatus}
-            storeError={storeError}
-            isRunning={isRunning}
-            isUpdatingSession={isUpdatingSession}
-            canSendPrompt={canSendPrompt}
-            history={history}
-            onIsolatedSessionChange={handleIsolatedSessionChange}
-            onPromptChange={(value) =>
-              setDraft((prev) => ({ ...prev, prompt: value }))
-            }
-            onPromptKeyDown={handlePromptKeyDown}
-            onClearPrompt={() =>
-              setDraft((prev) => ({ ...prev, prompt: "" }))
-            }
-            onSendPrompt={handleSendPrompt}
-            onCancelPrompt={() =>
-              cancelPrompt(node.id, effectiveIsolatedSession)
-            }
-          />
         </div>
       </ScrollArea>
     </div>

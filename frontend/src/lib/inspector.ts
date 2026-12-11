@@ -6,24 +6,11 @@ import type {
   GraphNode,
   PromptStatus,
   StagedChange,
-  ToolCallStatus,
 } from "@/types/cockpit";
 import type {
-  NodeDraftOverrides,
   PromptStatusMeta,
   SessionScopeMeta,
 } from "@/types/inspector";
-
-/** Return draft overrides without any unsaved prompt text field. */
-export function withoutPromptDraft(
-  draft: NodeDraftOverrides,
-): NodeDraftOverrides {
-  const next: NodeDraftOverrides = {};
-  if (draft.name !== undefined) next.name = draft.name;
-  if (draft.description !== undefined) next.description = draft.description;
-  if (draft.tags !== undefined) next.tags = draft.tags;
-  return next;
-}
 
 /** Check exact element-by-element equality between two tag lists. */
 export function tagsEqual(left: string[], right: string[]): boolean {
@@ -109,20 +96,6 @@ export function getPromptStatusMeta(status: PromptStatus): PromptStatusMeta {
         label: "Error",
         className: "border-destructive/30 bg-destructive/10 text-destructive",
       };
-  }
-}
-
-/** Return badge border/fill/text utility classes for a tool call status. */
-export function getToolStatusClass(status: ToolCallStatus): string {
-  switch (status) {
-    case "running":
-      return "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300";
-    case "completed":
-      return "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
-    case "denied":
-      return "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300";
-    case "error":
-      return "border-destructive/30 bg-destructive/10 text-destructive";
   }
 }
 

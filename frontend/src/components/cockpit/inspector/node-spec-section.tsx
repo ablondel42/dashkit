@@ -179,8 +179,8 @@ export function NodeSpecSection({
 
       {isProposed ? (
         <p className="text-[11px] leading-snug text-muted-foreground">
-          Proposed node. Prompt the agent below to refine it before accepting,
-          or click Accept to commit it and edit specs manually.
+          Proposed node. Prompt the agent in the right panel to refine it before
+          accepting, or click Accept to commit it and edit specs manually.
         </p>
       ) : (
         <div className="flex items-center justify-between gap-2 pt-0.5">

@@ -59,7 +59,9 @@ function CockpitCanvasInner() {
     (state) => state.setArchitectureFocusNodeId,
   );
   const setActiveTab = useCockpitStore((state) => state.setActiveTab);
-  const setSidePanelOpen = useCockpitStore((state) => state.setSidePanelOpen);
+  const requestExpandNodePanels = useCockpitStore(
+    (state) => state.requestExpandNodePanels,
+  );
   const toggleCollapseNode = useCockpitStore(
     (state) => state.toggleCollapseNode,
   );
@@ -124,7 +126,7 @@ function CockpitCanvasInner() {
     setSelectedNodeId,
     setArchitectureFocusNodeId,
     setActiveTab,
-    setSidePanelOpen,
+    requestExpandNodePanels,
     toggleCollapseNode,
   });
 

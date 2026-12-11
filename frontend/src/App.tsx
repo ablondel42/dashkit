@@ -1,10 +1,9 @@
-/** Root Dashkit cockpit shell mounting header, canvas, and collapsible side panel. */
+/** Root Dashkit cockpit shell mounting header, error banner, and 4-panel workspace. */
 
 import { useEffect } from "react";
 import { AlertCircle, X } from "lucide-react";
-import { CockpitCanvas } from "@/components/cockpit/cockpit-canvas";
+import { CockpitWorkspace } from "@/components/cockpit/cockpit-workspace";
 import { ProjectHeader } from "@/components/cockpit/project-header";
-import { SidePanel } from "@/components/cockpit/side-panel";
 import { Button } from "@/components/ui/button";
 import { useCockpitStore } from "@/store/useCockpitStore";
 
@@ -48,10 +47,7 @@ export default function App() {
       )}
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <main className="relative h-full min-w-0 flex-1">
-          <CockpitCanvas />
-        </main>
-        <SidePanel />
+        <CockpitWorkspace />
       </div>
     </div>
   );

@@ -1,115 +1,42 @@
-/** Collapsible right-hand cockpit side panel hosting Node Inspector and Review Diff tabs. */
+/** Left-hand collapsible cockpit panel displaying Nodes or Diff content. */
 
-import { useMemo } from "react";
-import {
-  GitCompareArrows,
-  PanelRightClose,
-  SlidersHorizontal,
-} from "lucide-react";
 import { NodeInspector } from "@/components/cockpit/node-inspector";
 import { ReviewDiffPanel } from "@/components/cockpit/review-diff-panel";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { isNodeStagedChange } from "@/lib/staging";
 import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
 
-/**
- * Right-hand collapsible side panel switching between Node Inspector and Pre-Canvas Review Diff.
- */
+/** Render the active Nodes inspector or Diff review pane under a single-line header. */
 export function SidePanel() {
-  const sidePanelOpen = useCockpitStore((state) => state.sidePanelOpen);
-  const setSidePanelOpen = useCockpitStore((state) => state.setSidePanelOpen);
   const activeTab = useCockpitStore((state) => state.activeTab);
-  const setActiveTab = useCockpitStore((state) => state.setActiveTab);
-  const stagedChanges = useCockpitStore(
-    (state) => state.activeProject?.stagedChanges,
-  );
-
-  const pendingCount = useMemo(() => {
-    let pending = 0;
-    for (const change of stagedChanges ?? []) {
-      if (!isNodeStagedChange(change)) continue;
-      if (change.status !== "rejected") pending += 1;
-    }
-    return pending;
-  }, [stagedChanges]);
-
-  if (!sidePanelOpen) {
-    return null;
-  }
-
-  const handleTabChange = (value: unknown): void => {
-    if (value === "inspector" || value === "review") {
-      setActiveTab(value);
-    }
-  };
 
   return (
     <aside
       aria-label="Cockpit inspector and review panel"
-      className="flex h-full min-h-0 w-[400px] shrink-0 flex-col overflow-hidden border-l border-border bg-card text-card-foreground"
+      className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-card text-card-foreground"
     >
-      <Tabs
-        value={activeTab}
-        onValueChange={handleTabChange}
-        className="flex min-h-0 flex-1 flex-col gap-0 overflow-hidden"
+      <div className="flex min-h-[49px] shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2">
+        <h2 className="text-sm font-semibold text-foreground">
+          {activeTab === "inspector" ? "Nodes" : "Diff"}
+        </h2>
+      </div>
+
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col overflow-hidden",
+          activeTab !== "inspector" && "hidden",
+        )}
       >
-        <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
-          <TabsList className="grid flex-1 grid-cols-2">
-            <TabsTrigger value="inspector" className="gap-1.5 text-xs">
-              <SlidersHorizontal className="size-3.5" />
-              <span>Node Inspector</span>
-            </TabsTrigger>
+        <NodeInspector />
+      </div>
 
-            <TabsTrigger value="review" className="gap-1.5 text-xs">
-              <GitCompareArrows className="size-3.5" />
-              <span>Review Diff</span>
-              <Badge
-                variant={pendingCount > 0 ? "default" : "secondary"}
-                className={cn(
-                  "h-4 min-w-4 px-1 text-[10px] leading-none",
-                  pendingCount > 0 &&
-                    "bg-amber-500 text-white dark:bg-amber-400 dark:text-zinc-950",
-                )}
-                title={
-                  pendingCount > 0
-                    ? `${pendingCount} pending staged change${pendingCount === 1 ? "" : "s"}`
-                    : "No pending staged changes"
-                }
-              >
-                {pendingCount}
-              </Badge>
-            </TabsTrigger>
-          </TabsList>
-
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => setSidePanelOpen(false)}
-            aria-label="Close side panel"
-            title="Collapse side panel"
-          >
-            <PanelRightClose className="size-4" />
-          </Button>
-        </div>
-
-        <TabsContent
-          value="inspector"
-          className="flex min-h-0 flex-1 flex-col overflow-hidden [&[hidden]]:hidden"
-        >
-          <NodeInspector />
-        </TabsContent>
-
-        <TabsContent
-          value="review"
-          className="flex min-h-0 flex-1 flex-col overflow-hidden [&[hidden]]:hidden"
-        >
-          <ReviewDiffPanel />
-        </TabsContent>
-      </Tabs>
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col overflow-hidden",
+          activeTab !== "review" && "hidden",
+        )}
+      >
+        <ReviewDiffPanel />
+      </div>
     </aside>
   );
 }

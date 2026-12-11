@@ -17,6 +17,15 @@ import type {
   WsConnectionStatus,
 } from "@/types/cockpit";
 
+/** Workspace panel identifier for collapsible cockpit panels. */
+export type WorkspacePanelId = "left" | "bottom" | "right";
+
+/** Monotonic request payload to toggle one collapsible workspace panel. */
+interface PanelToggleRequest {
+  panel: WorkspacePanelId;
+  seq: number;
+}
+
 /** Complete Zustand store state and action interface for Dashkit. */
 export interface CockpitState {
   projects: ProjectSummary[];
@@ -27,7 +36,11 @@ export interface CockpitState {
   selectedNodeId: string | null;
   canvasFocusNodeId: string | null;
   activeTab: CockpitTab;
-  sidePanelOpen: boolean;
+  leftPanelOpen: boolean;
+  bottomPanelOpen: boolean;
+  rightPanelOpen: boolean;
+  expandNodePanelsRequestId: number;
+  panelToggleRequest: PanelToggleRequest | null;
   diagramView: DiagramViewId;
   architectureFocusNodeId: string | null;
   layoutDirection: LayoutDirection;
@@ -62,7 +75,11 @@ export interface CockpitState {
     options?: { focusCanvas?: boolean },
   ) => void;
   setActiveTab: (tab: CockpitTab) => void;
-  setSidePanelOpen: (open: boolean) => void;
+  setLeftPanelOpen: (open: boolean) => void;
+  setBottomPanelOpen: (open: boolean) => void;
+  setRightPanelOpen: (open: boolean) => void;
+  requestExpandNodePanels: () => void;
+  requestTogglePanel: (panel: WorkspacePanelId) => void;
   setDiagramView: (view: DiagramViewId) => void;
   setArchitectureFocusNodeId: (nodeId: string | null) => void;
   setLayoutDirection: (direction: LayoutDirection) => void;

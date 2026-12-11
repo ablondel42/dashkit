@@ -1,0 +1,284 @@
+/** Four-panel resizable cockpit workspace with collapsible side/bottom panels and layout persistence. */
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
+import type { PanelSize } from "react-resizable-panels";
+import { ActivityBar } from "@/components/cockpit/activity-bar";
+import { AgentPanel } from "@/components/cockpit/agent-panel";
+import { BottomPanel } from "@/components/cockpit/bottom-panel";
+import { CockpitCanvas } from "@/components/cockpit/cockpit-canvas";
+import { SidePanel } from "@/components/cockpit/side-panel";
+import {
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+} from "@/components/ui/resizable";
+import { cn } from "@/lib/utils";
+import { useCockpitStore } from "@/store/useCockpitStore";
+import type { CockpitTab } from "@/types/cockpit";
+
+/** Main 4-panel resizable workspace: Left (Inspector/Diff), Center (Flow + Bottom), Right (Agent). */
+export function CockpitWorkspace() {
+  const expandNodePanelsRequestId = useCockpitStore(
+    (state) => state.expandNodePanelsRequestId,
+  );
+  const panelToggleRequest = useCockpitStore(
+    (state) => state.panelToggleRequest,
+  );
+  const setLeftPanelOpen = useCockpitStore((state) => state.setLeftPanelOpen);
+  const setBottomPanelOpen = useCockpitStore(
+    (state) => state.setBottomPanelOpen,
+  );
+  const setRightPanelOpen = useCockpitStore((state) => state.setRightPanelOpen);
+  const activeTab = useCockpitStore((state) => state.activeTab);
+  const setActiveTab = useCockpitStore((state) => state.setActiveTab);
+
+  const horizontalLayout = useDefaultLayout({
+    id: "dashkit-workspace-horizontal",
+    panelIds: ["left", "center", "right"],
+  });
+  const verticalLayout = useDefaultLayout({
+    id: "dashkit-workspace-vertical",
+    panelIds: ["flow", "bottom"],
+  });
+
+  const leftPanelRef = usePanelRef();
+  const bottomPanelRef = usePanelRef();
+  const rightPanelRef = usePanelRef();
+
+  const [leftCollapsed, setLeftCollapsed] = useState(
+    () => (horizontalLayout.defaultLayout?.left ?? 1) <= 0,
+  );
+  const [rightCollapsed, setRightCollapsed] = useState(
+    () => (horizontalLayout.defaultLayout?.right ?? 1) <= 0,
+  );
+  const [bottomCollapsed, setBottomCollapsed] = useState(
+    () => (verticalLayout.defaultLayout?.bottom ?? 1) <= 0,
+  );
+
+  const initialLeftCollapsedRef = useRef(leftCollapsed);
+  const initialBottomCollapsedRef = useRef(bottomCollapsed);
+  const initialRightCollapsedRef = useRef(rightCollapsed);
+  const lastExpandRequestRef = useRef(expandNodePanelsRequestId);
+  const lastToggleSeqRef = useRef(panelToggleRequest?.seq ?? 0);
+
+  useEffect(() => {
+    setLeftPanelOpen(!initialLeftCollapsedRef.current);
+    setBottomPanelOpen(!initialBottomCollapsedRef.current);
+    setRightPanelOpen(!initialRightCollapsedRef.current);
+  }, [setBottomPanelOpen, setLeftPanelOpen, setRightPanelOpen]);
+
+  useEffect(() => {
+    if (expandNodePanelsRequestId === lastExpandRequestRef.current) return;
+    lastExpandRequestRef.current = expandNodePanelsRequestId;
+
+    if (leftPanelRef.current?.isCollapsed()) {
+      leftPanelRef.current.expand();
+    }
+    if (rightPanelRef.current?.isCollapsed()) {
+      rightPanelRef.current.expand();
+    }
+  }, [expandNodePanelsRequestId, leftPanelRef, rightPanelRef]);
+
+  useEffect(() => {
+    if (
+      !panelToggleRequest ||
+      panelToggleRequest.seq === lastToggleSeqRef.current
+    ) {
+      return;
+    }
+    lastToggleSeqRef.current = panelToggleRequest.seq;
+
+    const targetRef =
+      panelToggleRequest.panel === "left"
+        ? leftPanelRef
+        : panelToggleRequest.panel === "bottom"
+          ? bottomPanelRef
+          : rightPanelRef;
+    const panel = targetRef.current;
+    if (!panel) return;
+    if (panel.isCollapsed()) {
+      panel.expand();
+    } else {
+      panel.collapse();
+    }
+  }, [bottomPanelRef, leftPanelRef, panelToggleRequest, rightPanelRef]);
+
+  const handleLeftResize = useCallback(
+    (size: PanelSize) => {
+      const collapsed =
+        leftPanelRef.current?.isCollapsed() ?? size.asPercentage === 0;
+      setLeftCollapsed((prev) => (prev === collapsed ? prev : collapsed));
+      setLeftPanelOpen(!collapsed);
+    },
+    [leftPanelRef, setLeftPanelOpen],
+  );
+
+  const handleRightResize = useCallback(
+    (size: PanelSize) => {
+      const collapsed =
+        rightPanelRef.current?.isCollapsed() ?? size.asPercentage === 0;
+      setRightCollapsed((prev) => (prev === collapsed ? prev : collapsed));
+      setRightPanelOpen(!collapsed);
+    },
+    [rightPanelRef, setRightPanelOpen],
+  );
+
+  const handleBottomResize = useCallback(
+    (size: PanelSize) => {
+      const collapsed =
+        bottomPanelRef.current?.isCollapsed() ?? size.asPercentage === 0;
+      setBottomCollapsed((prev) => (prev === collapsed ? prev : collapsed));
+      setBottomPanelOpen(!collapsed);
+    },
+    [bottomPanelRef, setBottomPanelOpen],
+  );
+
+  const handleActivityBarSelect = useCallback(
+    (tab: CockpitTab) => {
+      const panel = leftPanelRef.current;
+      if (!panel) {
+        setActiveTab(tab);
+        return;
+      }
+      if (panel.isCollapsed()) {
+        setActiveTab(tab);
+        panel.expand();
+      } else if (activeTab === tab) {
+        panel.collapse();
+      } else {
+        setActiveTab(tab);
+      }
+    },
+    [activeTab, leftPanelRef, setActiveTab],
+  );
+
+  return (
+    <div className="flex min-h-0 flex-1 overflow-hidden">
+      <ActivityBar
+        activeTab={activeTab}
+        leftPanelOpen={!leftCollapsed}
+        onSelectTab={handleActivityBarSelect}
+      />
+
+      <ResizablePanelGroup
+        id="dashkit-workspace-horizontal"
+        orientation="horizontal"
+        defaultLayout={horizontalLayout.defaultLayout}
+        onLayoutChanged={horizontalLayout.onLayoutChanged}
+        className="min-h-0 flex-1 overflow-hidden"
+      >
+      {/* Panel 1 (Left): Node Inspector & Review Diff */}
+      <ResizablePanel
+        id="left"
+        panelRef={leftPanelRef}
+        defaultSize="400px"
+        minSize="400px"
+        collapsible
+        collapsedSize={0}
+        groupResizeBehavior="preserve-pixel-size"
+        onResize={handleLeftResize}
+        style={{ overflow: "hidden" }}
+        className="flex h-full min-h-0 min-w-0 flex-col"
+      >
+        <div
+          aria-hidden={leftCollapsed}
+          className={cn(
+            "flex h-full min-h-0 w-full flex-col overflow-hidden",
+            leftCollapsed && "invisible pointer-events-none",
+          )}
+        >
+          <SidePanel />
+        </div>
+      </ResizablePanel>
+
+      <ResizableHandle
+        withHandle={!leftCollapsed}
+        className={cn(leftCollapsed && "bg-transparent")}
+      />
+
+      {/* Center Column: Panel 2 (Flow) + Panel 3 (Empty Bottom) */}
+      <ResizablePanel
+        id="center"
+        minSize="240px"
+        groupResizeBehavior="preserve-relative-size"
+        style={{ overflow: "hidden" }}
+        className="flex h-full min-h-0 min-w-0 flex-col"
+      >
+        <ResizablePanelGroup
+          id="dashkit-workspace-vertical"
+          orientation="vertical"
+          defaultLayout={verticalLayout.defaultLayout}
+          onLayoutChanged={verticalLayout.onLayoutChanged}
+          className="min-h-0 flex-1 overflow-hidden"
+        >
+          {/* Panel 2 (Top-Center): Flow Canvas */}
+          <ResizablePanel
+            id="flow"
+            minSize="200px"
+            groupResizeBehavior="preserve-relative-size"
+            style={{ overflow: "hidden" }}
+            className="flex h-full min-h-0 min-w-0 flex-col"
+          >
+            <main className="relative h-full min-h-0 w-full min-w-0 overflow-hidden">
+              <CockpitCanvas />
+            </main>
+          </ResizablePanel>
+
+          <ResizableHandle withHandle={!bottomCollapsed} />
+
+          {/* Panel 3 (Bottom-Center): Empty Collapsible Panel */}
+          <ResizablePanel
+            id="bottom"
+            panelRef={bottomPanelRef}
+            defaultSize="200px"
+            minSize="200px"
+            collapsible
+            collapsedSize={0}
+            groupResizeBehavior="preserve-pixel-size"
+            onResize={handleBottomResize}
+            style={{ overflow: "hidden" }}
+            className="flex h-full min-h-0 min-w-0 flex-col"
+          >
+            <div
+              aria-hidden={bottomCollapsed}
+              className={cn(
+                "flex h-full min-h-0 w-full flex-col overflow-hidden",
+                bottomCollapsed && "invisible pointer-events-none",
+              )}
+            >
+              <BottomPanel />
+            </div>
+          </ResizablePanel>
+        </ResizablePanelGroup>
+      </ResizablePanel>
+
+      <ResizableHandle withHandle={!rightCollapsed} />
+
+      {/* Panel 4 (Right): Agent / Prompt Section */}
+      <ResizablePanel
+        id="right"
+        panelRef={rightPanelRef}
+        defaultSize="400px"
+        minSize="400px"
+        collapsible
+        collapsedSize={0}
+        groupResizeBehavior="preserve-pixel-size"
+        onResize={handleRightResize}
+        style={{ overflow: "hidden" }}
+        className="flex h-full min-h-0 min-w-0 flex-col"
+      >
+        <div
+          aria-hidden={rightCollapsed}
+          className={cn(
+            "flex h-full min-h-0 w-full flex-col overflow-hidden",
+            rightCollapsed && "invisible pointer-events-none",
+          )}
+        >
+          <AgentPanel />
+        </div>
+      </ResizablePanel>
+    </ResizablePanelGroup>
+    </div>
+  );
+}

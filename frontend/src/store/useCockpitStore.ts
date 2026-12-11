@@ -63,7 +63,11 @@ export const useCockpitStore = create<CockpitState>((set, get) => {
     selectedNodeId: null,
     canvasFocusNodeId: null,
     activeTab: "inspector",
-    sidePanelOpen: true,
+    leftPanelOpen: true,
+    bottomPanelOpen: true,
+    rightPanelOpen: true,
+    expandNodePanelsRequestId: 0,
+    panelToggleRequest: null,
     diagramView: "architecture",
     architectureFocusNodeId: null,
     layoutDirection: "DOWN",
@@ -81,7 +85,29 @@ export const useCockpitStore = create<CockpitState>((set, get) => {
         canvasFocusNodeId: options?.focusCanvas ? nodeId : null,
       }),
     setActiveTab: (tab) => set({ activeTab: tab }),
-    setSidePanelOpen: (open) => set({ sidePanelOpen: open }),
+    setLeftPanelOpen: (open) =>
+      set((state) =>
+        state.leftPanelOpen === open ? state : { leftPanelOpen: open },
+      ),
+    setBottomPanelOpen: (open) =>
+      set((state) =>
+        state.bottomPanelOpen === open ? state : { bottomPanelOpen: open },
+      ),
+    setRightPanelOpen: (open) =>
+      set((state) =>
+        state.rightPanelOpen === open ? state : { rightPanelOpen: open },
+      ),
+    requestExpandNodePanels: () =>
+      set((state) => ({
+        expandNodePanelsRequestId: state.expandNodePanelsRequestId + 1,
+      })),
+    requestTogglePanel: (panel) =>
+      set((state) => ({
+        panelToggleRequest: {
+          panel,
+          seq: (state.panelToggleRequest?.seq ?? 0) + 1,
+        },
+      })),
     setDiagramView: (view) =>
       set({ diagramView: view, canvasFocusNodeId: null }),
     setArchitectureFocusNodeId: (nodeId) =>

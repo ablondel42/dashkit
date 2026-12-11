@@ -23,7 +23,7 @@ interface UseCanvasInteractionsOptions {
   ) => void;
   setArchitectureFocusNodeId: (nodeId: string | null) => void;
   setActiveTab: (tab: CockpitTab) => void;
-  setSidePanelOpen: (open: boolean) => void;
+  requestExpandNodePanels: () => void;
   toggleCollapseNode: (nodeId: string) => Promise<void>;
 }
 
@@ -37,7 +37,7 @@ export function useCanvasInteractions({
   setSelectedNodeId,
   setArchitectureFocusNodeId,
   setActiveTab,
-  setSidePanelOpen,
+  requestExpandNodePanels,
   toggleCollapseNode,
 }: UseCanvasInteractionsOptions): {
   hoveredNodeId: string | null;
@@ -52,38 +52,44 @@ export function useCanvasInteractions({
     scopeKey: string;
     id: string;
   } | null>(null);
-  const pendingSidePanelTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null,
-  );
+  const pendingPanelsExpandTimerRef = useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null);
 
-  const clearPendingSidePanelOpen = useCallback(() => {
-    if (pendingSidePanelTimerRef.current !== null) {
-      clearTimeout(pendingSidePanelTimerRef.current);
-      pendingSidePanelTimerRef.current = null;
+  const clearPendingPanelsExpand = useCallback(() => {
+    if (pendingPanelsExpandTimerRef.current !== null) {
+      clearTimeout(pendingPanelsExpandTimerRef.current);
+      pendingPanelsExpandTimerRef.current = null;
     }
   }, []);
 
   useEffect(() => {
     return () => {
-      clearPendingSidePanelOpen();
+      clearPendingPanelsExpand();
     };
-  }, [clearPendingSidePanelOpen]);
+  }, [clearPendingPanelsExpand]);
 
-  const scheduleSidePanelOpen = useCallback(
+  const scheduleNodePanelsOpen = useCallback(
     (node: CockpitCanvasNode) => {
-      clearPendingSidePanelOpen();
-      const { sidePanelOpen: isPanelOpen, diagramView: currentDiagramView } =
-        useCockpitStore.getState();
-      if (isPanelOpen || !hasNodeDoubleClickAction(node, currentDiagramView)) {
-        setSidePanelOpen(true);
+      clearPendingPanelsExpand();
+      const {
+        leftPanelOpen,
+        rightPanelOpen,
+        diagramView: currentDiagramView,
+      } = useCockpitStore.getState();
+      if (leftPanelOpen && rightPanelOpen) {
         return;
       }
-      pendingSidePanelTimerRef.current = setTimeout(() => {
-        pendingSidePanelTimerRef.current = null;
-        setSidePanelOpen(true);
+      if (!hasNodeDoubleClickAction(node, currentDiagramView)) {
+        requestExpandNodePanels();
+        return;
+      }
+      pendingPanelsExpandTimerRef.current = setTimeout(() => {
+        pendingPanelsExpandTimerRef.current = null;
+        requestExpandNodePanels();
       }, 200);
     },
-    [clearPendingSidePanelOpen, setSidePanelOpen],
+    [clearPendingPanelsExpand, requestExpandNodePanels],
   );
 
   const handleNodeClick: NodeMouseHandler<CockpitCanvasNode> = useCallback(
@@ -91,9 +97,9 @@ export function useCanvasInteractions({
       if (node.type === "miniSatellite") return;
       setSelectedNodeId(node.id, { focusCanvas: true });
       setActiveTab("inspector");
-      scheduleSidePanelOpen(node);
+      scheduleNodePanelsOpen(node);
     },
-    [scheduleSidePanelOpen, setActiveTab, setSelectedNodeId],
+    [scheduleNodePanelsOpen, setActiveTab, setSelectedNodeId],
   );
 
   const handleSelectionChange = useCallback(
@@ -106,11 +112,11 @@ export function useCanvasInteractions({
             focusCanvas: true,
           });
           setActiveTab("inspector");
-          scheduleSidePanelOpen(picked);
+          scheduleNodePanelsOpen(picked);
         }
       }
     },
-    [scheduleSidePanelOpen, setActiveTab, setSelectedNodeId],
+    [scheduleNodePanelsOpen, setActiveTab, setSelectedNodeId],
   );
 
   const handleNodeDoubleClick: NodeMouseHandler<CockpitCanvasNode> =
@@ -120,7 +126,7 @@ export function useCanvasInteractions({
         if (event.target instanceof Element && event.target.closest("button")) {
           return;
         }
-        clearPendingSidePanelOpen();
+        clearPendingPanelsExpand();
 
         if (node.data.node.kind === "system") {
           return;
@@ -149,7 +155,7 @@ export function useCanvasInteractions({
         }
       },
       [
-        clearPendingSidePanelOpen,
+        clearPendingPanelsExpand,
         diagramView,
         setArchitectureFocusNodeId,
         setSelectedNodeId,
@@ -158,10 +164,10 @@ export function useCanvasInteractions({
     );
 
   const handlePaneClick = useCallback(() => {
-    clearPendingSidePanelOpen();
+    clearPendingPanelsExpand();
     setSelectedNodeId(null);
     setHoveredNode(null);
-  }, [clearPendingSidePanelOpen, setSelectedNodeId]);
+  }, [clearPendingPanelsExpand, setSelectedNodeId]);
 
   const handleNodeMouseEnter: NodeMouseHandler<CockpitCanvasNode> = useCallback(
     (_event, node) => {

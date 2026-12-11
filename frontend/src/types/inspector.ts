@@ -5,7 +5,6 @@ export interface NodeDraftOverrides {
   name?: string;
   description?: string;
   tags?: string[];
-  prompt?: string;
 }
 
 /** Normalized prompt session scope label and isolation flag. */

@@ -1,60 +1,28 @@
-/** Right-panel inspector container projecting selected node state and connections. */
+/** Left-panel inspector container projecting selected node spec and connections. */
 
 import { useMemo } from "react";
 import { MousePointerClick } from "lucide-react";
 import { NodeInspectorEditor } from "@/components/cockpit/inspector/node-inspector-editor";
+import { useSelectedNode } from "@/hooks/use-selected-node";
 import {
   collectSubtreeNodeIds,
   countDependentStagedChanges,
 } from "@/lib/inspector";
-import { buildPreviewGraph } from "@/lib/layout/preview";
-import { useCockpitStore } from "@/store/useCockpitStore";
 import type { GraphEdge, GraphNode } from "@/types/cockpit";
 
 /**
- * Node inspector panel for editing architecture metadata, running agent prompts,
- * and streaming live activity for the selected canvas node.
+ * Node inspector panel for editing architecture metadata, managing staged state,
+ * and inspecting connections for the selected canvas node.
  */
 export function NodeInspector() {
-  const activeProject = useCockpitStore((state) => state.activeProject);
-  const selectedNodeId = useCockpitStore((state) => state.selectedNodeId);
-  const runningNodeIds = useCockpitStore((state) => state.runningNodeIds);
-
-  const preview = useMemo(
-    () =>
-      activeProject
-        ? buildPreviewGraph(
-            activeProject.nodes,
-            activeProject.edges,
-            activeProject.stagedChanges,
-          )
-        : null,
-    [activeProject],
-  );
-
-  const selectedPreviewNode = useMemo(() => {
-    if (!preview || !selectedNodeId) return null;
-    return preview.nodes.find((node) => node.id === selectedNodeId) ?? null;
-  }, [preview, selectedNodeId]);
-
-  const selectedNode: GraphNode | null = useMemo(() => {
-    if (!selectedPreviewNode) return null;
-    return {
-      id: selectedPreviewNode.id,
-      kind: selectedPreviewNode.kind,
-      containerType: selectedPreviewNode.containerType,
-      name: selectedPreviewNode.name,
-      description: selectedPreviewNode.description,
-      tags: selectedPreviewNode.tags,
-      prompt: selectedPreviewNode.prompt,
-      parentId: selectedPreviewNode.parentId,
-      isolatedSession: selectedPreviewNode.isolatedSession,
-      collapsed: selectedPreviewNode.collapsed,
-      createdBy: selectedPreviewNode.createdBy,
-    };
-  }, [selectedPreviewNode]);
-
-  const isProposed = selectedPreviewNode?.ghostState === "proposed";
+  const {
+    activeProject,
+    preview,
+    selectedPreviewNode,
+    selectedNode,
+    isProposed,
+    isRunning,
+  } = useSelectedNode();
 
   const stagedCreateChange = useMemo(() => {
     if (!activeProject || !selectedPreviewNode || !isProposed) return null;
@@ -144,13 +112,6 @@ export function NodeInspector() {
     return ids;
   }, [activePreviewEdges]);
 
-  const nodeHistory = useMemo(() => {
-    if (!activeProject || !selectedNode) return [];
-    return activeProject.promptHistory.filter(
-      (entry) => entry.nodeId === selectedNode.id,
-    );
-  }, [activeProject, selectedNode]);
-
   const subtreeNodeIds = useMemo(() => {
     if (!activeProject || !selectedNode || isProposed) return new Set<string>();
     return collectSubtreeNodeIds(
@@ -182,16 +143,13 @@ export function NodeInspector() {
             No node selected
           </p>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Select a node on the canvas to inspect, edit, or prompt it.
+            Select a node on the canvas to inspect or edit its spec and
+            connections.
           </p>
         </div>
       </div>
     );
   }
-
-  const isRunning =
-    Boolean(runningNodeIds[selectedNode.id]) ||
-    nodeHistory.some((entry) => entry.status === "running");
 
   return (
     <NodeInspectorEditor
@@ -207,7 +165,6 @@ export function NodeInspector() {
       reverseRelationEdgeIds={reverseRelationEdgeIds}
       proposedEdgeIds={proposedEdgeIds}
       nodesById={nodesById}
-      history={nodeHistory}
       isRunning={isRunning}
     />
   );
