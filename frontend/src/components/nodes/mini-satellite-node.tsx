@@ -1,4 +1,4 @@
-/** Non-interactive circular satellite mini-node for radial child previews in Architecture view. */
+/** Non-interactive rounded-square satellite mini-node for radial child previews in Architecture view. */
 
 import { memo } from "react";
 import type { CSSProperties } from "react";
@@ -57,7 +57,7 @@ function MiniSatelliteNodeInner({ data }: NodeProps<MiniSatelliteFlowNode>) {
           title={label}
           aria-label={label}
           className={cn(
-            "flex size-8 cursor-pointer select-none items-center justify-center rounded-full border border-border bg-card shadow-xs transition-all",
+            "flex size-8 cursor-pointer select-none items-center justify-center overflow-hidden rounded-lg border border-border bg-card shadow-xs transition-all",
             ghostState === "proposed" &&
               "border-dashed border-emerald-500/85 shadow-xs dark:border-emerald-500/85",
             ghostState === "modified" &&
@@ -96,7 +96,7 @@ function MiniSatelliteNodeInner({ data }: NodeProps<MiniSatelliteFlowNode>) {
           {isOverflow ? (
             <span
               className={cn(
-                "flex size-full items-center justify-center rounded-full text-[10px] font-semibold tracking-tight",
+                "flex size-full items-center justify-center text-[10px] font-semibold tracking-tight",
                 isSelectionTarget && ghostState !== "deleted"
                   ? "bg-blue-500/15 text-blue-600 dark:text-blue-400"
                   : ghostState === "proposed"
@@ -109,7 +109,7 @@ function MiniSatelliteNodeInner({ data }: NodeProps<MiniSatelliteFlowNode>) {
           ) : (
             <span
               className={cn(
-                "flex size-full items-center justify-center rounded-full",
+                "flex size-full items-center justify-center",
                 isSelectionTarget && ghostState !== "deleted"
                   ? "bg-blue-500/15 text-blue-600 dark:text-blue-400"
                   : ghostState === "proposed"

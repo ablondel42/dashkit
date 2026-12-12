@@ -44,7 +44,7 @@ function getInternalNodeDimensions(node: InternalNode): {
   };
 }
 
-/** Find where the center-to-center ray leaves a rectangular or circular node border. */
+/** Find where the center-to-center ray leaves a rectangular or rounded-square node border. */
 function getNodeBorderIntersection(
   fromNode: InternalNode,
   toNode: InternalNode,
@@ -69,11 +69,33 @@ function getNodeBorderIntersection(
   }
 
   if (fromNode.type === "miniSatellite") {
-    const circleRadius = Math.min(halfW, halfH);
-    const tCircle = circleRadius / dist;
+    const r = Math.min(10, halfW, halfH);
+    const ux = dx / dist;
+    const uy = dy / dist;
+    const ax = Math.abs(ux);
+    const ay = Math.abs(uy);
+    const tRect = Math.min(
+      ax > 1e-6 ? halfW / ax : Number.POSITIVE_INFINITY,
+      ay > 1e-6 ? halfH / ay : Number.POSITIVE_INFINITY,
+    );
+    const px = ax * tRect;
+    const py = ay * tRect;
+    const cx = halfW - r;
+    const cy = halfH - r;
+
+    if (px > cx && py > cy) {
+      const b = ax * cx + ay * cy;
+      const c = cx * cx + cy * cy - r * r;
+      const tCorner = b + Math.sqrt(Math.max(0, b * b - c));
+      return {
+        x: x1 + ux * tCorner,
+        y: y1 + uy * tCorner,
+      };
+    }
+
     return {
-      x: x1 + dx * tCircle,
-      y: y1 + dy * tCircle,
+      x: x1 + ux * tRect,
+      y: y1 + uy * tRect,
     };
   }
 
