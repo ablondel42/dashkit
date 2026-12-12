@@ -24,8 +24,13 @@ const LEFT_PANEL_MIN_WIDTH_PX =
 
 /** Main 4-panel resizable workspace: Left (Inspector/Diff), Center (Flow + Bottom), Right (Agent). */
 export function CockpitWorkspace() {
+  const activeProject = useCockpitStore((state) => state.activeProject);
+  const loading = useCockpitStore((state) => state.loading);
   const expandNodePanelsRequestId = useCockpitStore(
     (state) => state.expandNodePanelsRequestId,
+  );
+  const focusPromptRequestId = useCockpitStore(
+    (state) => state.focusPromptRequestId,
   );
   const panelToggleRequest = useCockpitStore(
     (state) => state.panelToggleRequest,
@@ -65,13 +70,45 @@ export function CockpitWorkspace() {
   const initialBottomCollapsedRef = useRef(bottomCollapsed);
   const initialRightCollapsedRef = useRef(rightCollapsed);
   const lastExpandRequestRef = useRef(expandNodePanelsRequestId);
+  const lastFocusPromptRequestRef = useRef(focusPromptRequestId);
   const lastToggleSeqRef = useRef(panelToggleRequest?.seq ?? 0);
+  const lastHandledEmptyCheckKeyRef = useRef<string | null>(null);
+  const hasLoadedOnceRef = useRef(false);
+
+  const activeProjectId = activeProject?.id ?? null;
+  const isProjectEmpty =
+    activeProject !== null &&
+    activeProject.nodes.length === 0 &&
+    activeProject.stagedChanges.every((change) => change.status === "rejected");
 
   useEffect(() => {
     setLeftPanelOpen(!initialLeftCollapsedRef.current);
     setBottomPanelOpen(!initialBottomCollapsedRef.current);
     setRightPanelOpen(!initialRightCollapsedRef.current);
   }, [setBottomPanelOpen, setLeftPanelOpen, setRightPanelOpen]);
+
+  useEffect(() => {
+    if (loading) {
+      hasLoadedOnceRef.current = true;
+      return;
+    }
+    if (activeProjectId === null && !hasLoadedOnceRef.current) {
+      return;
+    }
+    const checkKey = activeProjectId ?? "__none__";
+    if (lastHandledEmptyCheckKeyRef.current === checkKey) {
+      return;
+    }
+    lastHandledEmptyCheckKeyRef.current = checkKey;
+
+    if (
+      (activeProjectId === null || isProjectEmpty) &&
+      leftPanelRef.current &&
+      !leftPanelRef.current.isCollapsed()
+    ) {
+      leftPanelRef.current.collapse();
+    }
+  }, [activeProjectId, isProjectEmpty, leftPanelRef, loading]);
 
   useEffect(() => {
     if (expandNodePanelsRequestId === lastExpandRequestRef.current) return;
@@ -84,6 +121,15 @@ export function CockpitWorkspace() {
       rightPanelRef.current.expand();
     }
   }, [expandNodePanelsRequestId, leftPanelRef, rightPanelRef]);
+
+  useEffect(() => {
+    if (focusPromptRequestId === lastFocusPromptRequestRef.current) return;
+    lastFocusPromptRequestRef.current = focusPromptRequestId;
+
+    if (rightPanelRef.current?.isCollapsed()) {
+      rightPanelRef.current.expand();
+    }
+  }, [focusPromptRequestId, rightPanelRef]);
 
   useEffect(() => {
     if (

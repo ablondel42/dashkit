@@ -30,18 +30,28 @@ from dashkit.models import (
     SessionContextUsage,
     ToolCallRecord,
     ToolCallStatus,
+    TurnMode,
 )
 from dashkit.ws_hub import WebSocketHub
 
-DASHKIT_MCP_TOOL_NAMES = frozenset(
+DASHKIT_READ_TOOL_NAMES = frozenset({"get_graph"})
+DASHKIT_STAGE_TOOL_NAMES = frozenset(
     {
-        "get_graph",
         "stage_create_node",
         "stage_update_node",
         "stage_delete_node",
         "stage_connect_nodes",
         "stage_disconnect_nodes",
+        "unstage_changes",
     }
+)
+DASHKIT_PLAN_TOOL_NAMES = frozenset({"ask_question", "save_plan"})
+DASHKIT_RECONCILE_TOOL_NAMES = frozenset({"save_reconciliation"})
+DASHKIT_MCP_TOOL_NAMES = (
+    DASHKIT_READ_TOOL_NAMES
+    | DASHKIT_STAGE_TOOL_NAMES
+    | DASHKIT_PLAN_TOOL_NAMES
+    | DASHKIT_RECONCILE_TOOL_NAMES
 )
 _DASHKIT_PREFIXES = (
     "dashkit:",
@@ -53,6 +63,16 @@ _DASHKIT_PREFIXES = (
 )
 _TOOL_SEGMENT_SPLIT_RE = re.compile(r"[:/.]|__")
 _DENIED_MESSAGE = "Denied: Dashkit runs in strict graph-only mode"
+_PLAN_MODE_DENIED_MESSAGE = (
+    "Denied: Currently in Plan mode. Use save_plan or ask_question until the user clicks Proceed."
+)
+_RECONCILE_MODE_DENIED_MESSAGE = (
+    "Denied: Currently in Reconciliation mode. Use stage_*, unstage_changes, "
+    "ask_question, or save_reconciliation."
+)
+_EXECUTE_MODE_DENIED_MESSAGE = (
+    "Denied: Not in Plan or Reconciliation mode. Use stage_* tools to propose graph changes."
+)
 
 
 def _matches_dashkit_identifier(raw: str | None) -> bool:
@@ -87,6 +107,32 @@ def is_dashkit_mcp_tool(tool_call: ToolCallUpdate) -> bool:
     if _matches_dashkit_identifier(tool_call.name):
         return True
     return bool(not tool_call.name and _matches_dashkit_identifier(tool_call.title))
+
+
+def is_tool_allowed_for_mode(
+    tool_call: ToolCallUpdate,
+    *,
+    plan_mode: bool = False,
+    turn_mode: TurnMode | None = None,
+) -> tuple[bool, str | None]:
+    """Check whether a tool request is allowed under the turn's active execution mode."""
+    if not is_dashkit_mcp_tool(tool_call):
+        return (False, _DENIED_MESSAGE)
+    canonical = _canonical_tool_name(tool_call.name or tool_call.title)
+    effective_mode: TurnMode = (
+        turn_mode if turn_mode is not None else ("plan" if plan_mode else "execute")
+    )
+    if effective_mode in ("plan", "grill"):
+        if canonical in (DASHKIT_STAGE_TOOL_NAMES | DASHKIT_RECONCILE_TOOL_NAMES):
+            return (False, _PLAN_MODE_DENIED_MESSAGE)
+        return (True, None)
+    if effective_mode == "reconcile":
+        if canonical == "save_plan":
+            return (False, _RECONCILE_MODE_DENIED_MESSAGE)
+        return (True, None)
+    if canonical in (DASHKIT_PLAN_TOOL_NAMES | DASHKIT_RECONCILE_TOOL_NAMES):
+        return (False, _EXECUTE_MODE_DENIED_MESSAGE)
+    return (True, None)
 
 
 def _extract_text(content: Any) -> str:
@@ -226,23 +272,44 @@ class DashkitACPClient(Client):
         self.project_id = project_id
         self.ws_hub = ws_hub
         self._active_entry: PromptEntry | None = None
+        self._plan_mode: bool = False
+        self._turn_mode: TurnMode = "execute"
         self._denied_tool_call_ids: set[str] = set()
+        self._denied_reasons: dict[str, str] = {}
         self._pending_mcp_results: list[_PendingMcpToolResult] = []
 
     def has_active_turn(self) -> bool:
         """Return True while this client is actively streaming a prompt turn."""
         return self._active_entry is not None
 
-    def begin_turn(self, entry: PromptEntry) -> None:
+    def get_active_entry(self) -> PromptEntry | None:
+        """Return the active PromptEntry for this turn, if any."""
+        return self._active_entry
+
+    def begin_turn(
+        self,
+        entry: PromptEntry,
+        *,
+        plan_mode: bool = False,
+        turn_mode: TurnMode | None = None,
+    ) -> None:
         """Attach the active PromptEntry receiving streamed ACP updates for this turn."""
         self._active_entry = entry
+        self._plan_mode = plan_mode
+        self._turn_mode = (
+            turn_mode if turn_mode is not None else ("plan" if plan_mode else "execute")
+        )
         self._denied_tool_call_ids.clear()
+        self._denied_reasons.clear()
         self._pending_mcp_results.clear()
 
     def end_turn(self) -> None:
         """Detach the active PromptEntry after a turn completes or fails."""
         self._active_entry = None
+        self._plan_mode = False
+        self._turn_mode = "execute"
         self._denied_tool_call_ids.clear()
+        self._denied_reasons.clear()
         self._pending_mcp_results.clear()
 
     def _consume_mcp_tool_result(
@@ -377,7 +444,7 @@ class DashkitACPClient(Client):
                     if effective_input is None and mcp_result.raw_args is not None:
                         mcp_input = mcp_result.raw_args
             if status == "denied" and output is None:
-                output = _DENIED_MESSAGE
+                output = self._denied_reasons.get(tool_id, _DENIED_MESSAGE)
             record = _upsert_tool_call(
                 entry,
                 ToolCallRecord(
@@ -438,9 +505,14 @@ class DashkitACPClient(Client):
         options: list[PermissionOption],
         **kwargs: Any,
     ) -> RequestPermissionResponse:
-        """Auto-approve Dashkit MCP graph tools and strictly deny all other tool requests."""
+        """Auto-approve mode-permitted Dashkit MCP tools and deny disallowed requests."""
         del session_id, kwargs
-        if is_dashkit_mcp_tool(tool_call):
+        allowed, denial_reason = is_tool_allowed_for_mode(
+            tool_call,
+            plan_mode=self._plan_mode,
+            turn_mode=self._turn_mode,
+        )
+        if allowed:
             allow_opt = next(
                 (opt for opt in options if opt.kind in ("allow_always", "allow_once")),
                 options[0] if options else None,
@@ -451,8 +523,10 @@ class DashkitACPClient(Client):
                 outcome=AllowedOutcome(option_id=allow_opt.option_id, outcome="selected")
             )
 
+        reason = denial_reason or _DENIED_MESSAGE
         tool_id = tool_call.tool_call_id
         self._denied_tool_call_ids.add(tool_id)
+        self._denied_reasons[tool_id] = reason
         entry = self._active_entry
         if entry is not None:
             record = _upsert_tool_call(
@@ -462,7 +536,7 @@ class DashkitACPClient(Client):
                     name=tool_call.name or tool_call.title or tool_id,
                     status="denied",
                     input=_normalize_tool_input(tool_call.raw_input),
-                    output=_DENIED_MESSAGE,
+                    output=reason,
                 ),
             )
             await self.ws_hub.broadcast(

@@ -2,7 +2,6 @@
 
 import type {
   ApplyStagedResponse,
-  CreateNodeInput,
   CreateProjectInput,
   DeleteProjectResponse,
   Project,
@@ -116,17 +115,6 @@ export function deleteProject(
   });
 }
 
-/** Create a committed node inside a project. */
-export function createNode(
-  projectId: string,
-  input: CreateNodeInput,
-): Promise<Project> {
-  return requestJson<Project>(`${projectPath(projectId)}/nodes`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-}
-
 /** Patch fields on an existing node inside a project. */
 export function updateNode(
   projectId: string,
@@ -138,45 +126,6 @@ export function updateNode(
     {
       method: "PATCH",
       body: JSON.stringify(input),
-    },
-  );
-}
-
-/** Delete a non-root node and its entire subtree without reparenting descendants. */
-export function deleteNode(
-  projectId: string,
-  nodeId: string,
-): Promise<Project> {
-  return requestJson<Project>(
-    `${projectPath(projectId)}/nodes/${encodeURIComponent(nodeId)}`,
-    {
-      method: "DELETE",
-    },
-  );
-}
-
-/** Delete a committed edge by ID. */
-export function deleteEdge(
-  projectId: string,
-  edgeId: string,
-): Promise<Project> {
-  return requestJson<Project>(
-    `${projectPath(projectId)}/edges/${encodeURIComponent(edgeId)}`,
-    {
-      method: "DELETE",
-    },
-  );
-}
-
-/** Flip the source and target of a unidirectional relation edge. */
-export function flipEdge(
-  projectId: string,
-  edgeId: string,
-): Promise<Project> {
-  return requestJson<Project>(
-    `${projectPath(projectId)}/edges/${encodeURIComponent(edgeId)}/flip`,
-    {
-      method: "POST",
     },
   );
 }
@@ -249,6 +198,39 @@ export function clearNodeContext(
 ): Promise<Project> {
   return requestJson<Project>(
     `${projectPath(projectId)}/nodes/${encodeURIComponent(nodeId)}/session/reset`,
+    {
+      method: "POST",
+    },
+  );
+}
+
+/** Exit sticky Plan mode for a project and cancel any active draft plan. */
+export function exitPlanMode(projectId: string): Promise<Project> {
+  return requestJson<Project>(`${projectPath(projectId)}/plan/exit`, {
+    method: "POST",
+  });
+}
+
+/** Commit non-rejected staged diffs for an active reconciliation and exit mode. */
+export function applyReconciliation(
+  projectId: string,
+  reconciliationId: string,
+): Promise<ApplyStagedResponse> {
+  return requestJson<ApplyStagedResponse>(
+    `${projectPath(projectId)}/reconciliation/${encodeURIComponent(reconciliationId)}/apply`,
+    {
+      method: "POST",
+    },
+  );
+}
+
+/** Restore pre-reconciliation graph/staging state and mark the reconciliation reverted. */
+export function revertReconciliation(
+  projectId: string,
+  reconciliationId: string,
+): Promise<Project> {
+  return requestJson<Project>(
+    `${projectPath(projectId)}/reconciliation/${encodeURIComponent(reconciliationId)}/revert`,
     {
       method: "POST",
     },

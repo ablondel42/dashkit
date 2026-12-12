@@ -1191,4 +1191,355 @@ async def test_e2e_context_usage_streaming_and_clear_node_context_isolated_sessi
             assert len(final_proj["promptHistory"]) == 4
 
 
+async def test_e2e_plan_grill_flow_proceed_and_checkpoint_undo(tmp_path: Path) -> None:
+    """Verify /plan /grill-me -> ask_question -> save_plan v1/v2 -> Proceed -> checkpoint undo."""
+    async with (
+        _running_server(tmp_path) as (_app, base_url, ws_base_url),
+        httpx.AsyncClient(base_url=base_url, timeout=10.0) as http,
+    ):
+        project_id = (await http.post("/api/projects", json={})).json()["id"]
+
+        async with websockets.connect(f"{ws_base_url}/ws/projects/{project_id}") as ws:
+            await asyncio.wait_for(ws.recv(), timeout=5.0)  # project.snapshot
+
+            # Turn 1: /plan /grill-me -> sticky Plan/Grill mode, ask_question card, stage blocked.
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "prompt.send",
+                        "nodeId": None,
+                        "prompt": "/plan /grill-me Monitor document flows try_stage_in_plan",
+                    }
+                )
+            )
+            turn1 = await _collect_until_turn_finished(ws, target_node_id=None)
+            t1_started = next(e for e in turn1 if e["type"] == "agent.turn_started")
+            assert t1_started["planMode"] is True
+            assert t1_started["grillActive"] is True
+
+            t1_questions = next(e for e in turn1 if e["type"] == "agent.questions")
+            assert len(t1_questions["questions"]) == 1
+            assert t1_questions["questions"][0]["options"][0].startswith("(Recommended)")
+
+            t1_finished = turn1[-1]["entry"]
+            assert t1_finished["mode"] == "grill"
+            assert t1_finished["commands"] == ["plan", "grill-me"]
+            assert len(t1_finished["questions"]) == 1
+            assert any(
+                tc["status"] == "denied" and "Plan mode" in (tc["output"] or "")
+                for tc in t1_finished["toolCalls"]
+            )
+
+            persisted_1 = (await http.get(f"/api/projects/{project_id}")).json()
+            assert persisted_1["planMode"] is True
+            assert persisted_1["grillActive"] is True
+            assert persisted_1["stagedChanges"] == []
+            t1_entry_id = t1_finished["id"]
+
+            # Turn 2: Answer question card -> records answers on Turn 1, drafts Plan v1.
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "prompt.send",
+                        "nodeId": None,
+                        "prompt": "(Recommended) PostgreSQL + TimescaleDB",
+                        "answeredEntryId": t1_entry_id,
+                        "questionAnswers": [
+                            {
+                                "questionId": "q-1",
+                                "selectedOptions": ["(Recommended) PostgreSQL + TimescaleDB"],
+                            }
+                        ],
+                    }
+                )
+            )
+            turn2 = await _collect_until_turn_finished(ws, target_node_id=None)
+            t2_plan_evt = next(e for e in turn2 if e["type"] == "agent.plan")
+            plan_v1_id = t2_plan_evt["plan"]["id"]
+            assert t2_plan_evt["plan"]["version"] == 1
+            assert t2_plan_evt["plan"]["status"] == "draft"
+            t2_finished_evt = turn2[-1]
+            assert t2_finished_evt["planMode"] is True
+            assert t2_finished_evt["grillActive"] is False
+            assert t2_finished_evt["activePlanId"] == plan_v1_id
+            t2_entry_id = t2_finished_evt["entry"]["id"]
+
+            persisted_2 = (await http.get(f"/api/projects/{project_id}")).json()
+            assert persisted_2["promptHistory"][0]["answeredByEntryId"] == t2_entry_id
+            assert persisted_2["promptHistory"][0]["questionAnswers"][0]["selectedOptions"] == [
+                "(Recommended) PostgreSQL + TimescaleDB"
+            ]
+
+            # Turn 3: Sticky follow-up refinement without /plan -> drafts v2, supersedes v1.
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "prompt.send",
+                        "nodeId": None,
+                        "prompt": "Also add a dead-letter inspector table to the plan",
+                    }
+                )
+            )
+            turn3 = await _collect_until_turn_finished(ws, target_node_id=None)
+            t3_plan_evt = next(e for e in turn3 if e["type"] == "agent.plan")
+            plan_v2_id = t3_plan_evt["plan"]["id"]
+            assert t3_plan_evt["plan"]["version"] == 2
+            assert t3_plan_evt["plan"]["status"] == "draft"
+            assert "Dead-Letter Inspector" in t3_plan_evt["plan"]["markdown"]
+            t3_entry_id = turn3[-1]["entry"]["id"]
+
+            persisted_3 = (await http.get(f"/api/projects/{project_id}")).json()
+            assert persisted_3["activePlanId"] == plan_v2_id
+            assert persisted_3["promptHistory"][1]["plan"]["status"] == "superseded"
+            assert persisted_3["promptHistory"][2]["plan"]["status"] == "draft"
+            assert persisted_3["stagedChanges"] == []
+
+            # Turn 4: Proceed -> exits Plan mode, marks v2 approved, stages planned nodes & edges.
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "plan.proceed",
+                        "planId": plan_v2_id,
+                        "nodeId": None,
+                    }
+                )
+            )
+            turn4 = await _collect_until_turn_finished(ws, target_node_id=None)
+            t4_finished = turn4[-1]
+            assert t4_finished["planMode"] is False
+            assert t4_finished["activePlanId"] is None
+            assert t4_finished["entry"]["mode"] == "execute"
+            t4_entry_id = t4_finished["entry"]["id"]
+
+            persisted_4 = (await http.get(f"/api/projects/{project_id}")).json()
+            assert persisted_4["planMode"] is False
+            assert persisted_4["promptHistory"][2]["plan"]["status"] == "approved"
+            assert len(persisted_4["stagedChanges"]) >= 5
+
+            # Undo Proceed turn -> returns to Plan mode with v2 back in "draft" and clean staging.
+            rev4 = await http.post(f"/api/projects/{project_id}/prompts/{t4_entry_id}/revert")
+            assert rev4.status_code == 200
+            rev4_json = rev4.json()
+            assert rev4_json["planMode"] is True
+            assert rev4_json["activePlanId"] == plan_v2_id
+            assert rev4_json["stagedChanges"] == []
+            assert rev4_json["promptHistory"][2]["plan"]["status"] == "draft"
+            await asyncio.wait_for(ws.recv(), timeout=5.0)  # project.updated
+
+            # Undo refinement turn -> v1 returns to active "draft".
+            rev3 = await http.post(f"/api/projects/{project_id}/prompts/{t3_entry_id}/revert")
+            assert rev3.status_code == 200
+            rev3_json = rev3.json()
+            assert rev3_json["activePlanId"] == plan_v1_id
+            assert rev3_json["promptHistory"][1]["plan"]["status"] == "draft"
+            await asyncio.wait_for(ws.recv(), timeout=5.0)  # project.updated
+
+            # Undo question-answer turn -> unlocks question card on Turn 1 & restores grillActive.
+            rev2 = await http.post(f"/api/projects/{project_id}/prompts/{t2_entry_id}/revert")
+            assert rev2.status_code == 200
+            rev2_json = rev2.json()
+            assert rev2_json["grillActive"] is True
+            assert rev2_json["activePlanId"] is None
+            assert rev2_json["promptHistory"][0]["questionAnswers"] == []
+            assert rev2_json["promptHistory"][0]["answeredByEntryId"] is None
+
+
+async def test_e2e_reconcile_mode_questions_unstage_apply_revert_and_qa_exit(
+    tmp_path: Path,
+) -> None:
+    """Verify automatic reconcile mode: preview diffs + questions + unstage + apply/revert/QA."""
+    async with (
+        _running_server(tmp_path) as (_app, base_url, ws_base_url),
+        httpx.AsyncClient(base_url=base_url, timeout=10.0) as http,
+    ):
+        project_id = (await http.post("/api/projects", json={"name": "RecTest"})).json()["id"]
+        await http.post(
+            f"/api/projects/{project_id}/nodes",
+            json={"id": "react-dashboard", "name": "React Dashboard", "containerType": "frontend"},
+        )
+        await http.post(
+            f"/api/projects/{project_id}/nodes",
+            json={
+                "id": "api-gateway",
+                "name": "API Gateway",
+                "containerType": "service",
+                "parentId": "react-dashboard",
+                "description": "Original gateway",
+            },
+        )
+        await http.post(
+            f"/api/projects/{project_id}/nodes",
+            json={
+                "id": "auth-service",
+                "name": "Auth Service",
+                "containerType": "service",
+                "parentId": "react-dashboard",
+                "description": "Original auth",
+            },
+        )
+
+        async with websockets.connect(f"{ws_base_url}/ws/projects/{project_id}") as ws:
+            await asyncio.wait_for(ws.recv(), timeout=5.0)  # project.snapshot
+
+            # 1) Pure Q&A on committed graph -> enters reconcile transiently, auto-exits cleanly.
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "prompt.send",
+                        "nodeId": None,
+                        "prompt": "pure_question explain current setup",
+                    }
+                )
+            )
+            qa_events = await _collect_until_turn_finished(ws, target_node_id=None)
+            assert qa_events[-1]["reconciliationMode"] is False
+            assert qa_events[-1]["entry"]["mode"] == "execute"
+            assert qa_events[-1]["entry"]["reconciliation"] is None
+            m_qa = _SESSION_RE.search(qa_events[-1]["entry"]["response"])
+            assert m_qa is not None
+            sess_id = m_qa.group(1)
+
+            # 2) Modification prompt on committed graph -> live preview diff + ask_question.
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "prompt.send",
+                        "nodeId": None,
+                        "prompt": "reconcile_modify add rate limiting",
+                    }
+                )
+            )
+            mod_events = await _collect_until_turn_finished(ws, target_node_id=None)
+            assert mod_events[-1]["reconciliationMode"] is True
+            assert mod_events[-1]["entry"]["mode"] == "reconcile"
+            assert len(mod_events[-1]["entry"]["questions"]) == 1
+            mod_entry_id = mod_events[-1]["entry"]["id"]
+
+            proj_mid = (await http.get(f"/api/projects/{project_id}")).json()
+            assert len(proj_mid["stagedChanges"]) == 1
+            assert proj_mid["stagedChanges"][0]["targetId"] == "api-gateway"
+
+            # 3) Answer reconciliation question -> stages auth-service update + saves v1.
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "prompt.send",
+                        "nodeId": None,
+                        "prompt": "(Recommended) Update Auth Service to match",
+                        "answeredEntryId": mod_entry_id,
+                        "questionAnswers": [
+                            {
+                                "questionId": "q-1",
+                                "selectedOptions": ["(Recommended) Update Auth Service to match"],
+                            }
+                        ],
+                    }
+                )
+            )
+            v1_events = await _collect_until_turn_finished(ws, target_node_id=None)
+            rec_v1_evt = next(e for e in v1_events if e["type"] == "agent.reconciliation")
+            rec_v1_id = rec_v1_evt["reconciliation"]["id"]
+            assert rec_v1_evt["reconciliation"]["version"] == 1
+            assert rec_v1_evt["reconciliation"]["status"] == "pending"
+
+            # 4) Refinement prompt -> unstages auth-service + saves v2, supersedes v1.
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "prompt.send",
+                        "nodeId": None,
+                        "prompt": "reconcile_unstage keep auth service unchanged",
+                    }
+                )
+            )
+            v2_events = await _collect_until_turn_finished(ws, target_node_id=None)
+            rec_v2_evt = next(e for e in v2_events if e["type"] == "agent.reconciliation")
+            rec_v2_id = rec_v2_evt["reconciliation"]["id"]
+            assert rec_v2_evt["reconciliation"]["version"] == 2
+            assert rec_v2_evt["reconciliation"]["stagedChangeCount"] == 1
+
+            proj_v2 = (await http.get(f"/api/projects/{project_id}")).json()
+            assert len(proj_v2["stagedChanges"]) == 1
+            assert proj_v2["stagedChanges"][0]["targetId"] == "api-gateway"
+            assert proj_v2["promptHistory"][2]["reconciliation"]["id"] == rec_v1_id
+            assert proj_v2["promptHistory"][2]["reconciliation"]["status"] == "superseded"
+
+            # 5) Revert reconciliation -> restores original baseline, marks v2 reverted,
+            #    preserves chat & live ACP session!
+            rev_resp = await http.post(
+                f"/api/projects/{project_id}/reconciliation/{rec_v2_id}/revert"
+            )
+            assert rev_resp.status_code == 200
+            rev_proj = rev_resp.json()
+            assert rev_proj["reconciliationMode"] is False
+            assert rev_proj["activeReconciliationId"] is None
+            assert rev_proj["stagedChanges"] == []
+            assert rev_proj["promptHistory"][3]["reconciliation"]["status"] == "reverted"
+            assert "User reverted reconciliation" in rev_proj["pendingContextNotes"][-1]
+            await asyncio.wait_for(ws.recv(), timeout=5.0)  # project.updated
+
+            # Next prompt still reuses the same live ACP session!
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "prompt.send",
+                        "nodeId": None,
+                        "prompt": "pure_question confirm session alive",
+                    }
+                )
+            )
+            after_rev = await _collect_until_turn_finished(ws, target_node_id=None)
+            m_after = _SESSION_RE.search(after_rev[-1]["entry"]["response"])
+            assert m_after is not None
+            assert m_after.group(1) == sess_id
+
+            # 6) Start new modification + answer + click Reconcile (/apply) -> commits!
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "prompt.send",
+                        "nodeId": None,
+                        "prompt": "reconcile_modify second pass",
+                    }
+                )
+            )
+            mod2 = await _collect_until_turn_finished(ws, target_node_id=None)
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "prompt.send",
+                        "nodeId": None,
+                        "prompt": "(Recommended) Update Auth Service to match",
+                        "answeredEntryId": mod2[-1]["entry"]["id"],
+                        "questionAnswers": [
+                            {
+                                "questionId": "q-1",
+                                "selectedOptions": ["(Recommended) Update Auth Service to match"],
+                            }
+                        ],
+                    }
+                )
+            )
+            v3_events = await _collect_until_turn_finished(ws, target_node_id=None)
+            rec_v3_id = next(
+                e["reconciliation"]["id"]
+                for e in v3_events
+                if e["type"] == "agent.reconciliation"
+            )
+            apply_resp = await http.post(
+                f"/api/projects/{project_id}/reconciliation/{rec_v3_id}/apply"
+            )
+            assert apply_resp.status_code == 200
+            applied = apply_resp.json()["project"]
+            assert applied["reconciliationMode"] is False
+            assert applied["activeReconciliationId"] is None
+            assert applied["stagedChanges"] == []
+            api_node = next(n for n in applied["nodes"] if n["id"] == "api-gateway")
+            auth_node = next(n for n in applied["nodes"] if n["id"] == "auth-service")
+            assert api_node["description"] == "Updated API Gateway with rate limits"
+            assert auth_node["description"] == "Auth Service enforcing rate-limit JWT claims"
+            assert applied["promptHistory"][-1]["reconciliation"]["status"] == "approved"
+
+
+
 

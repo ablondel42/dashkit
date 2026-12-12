@@ -1,6 +1,6 @@
 /** Custom scroll area and hover-revealed scrollbar with 1s pointer-leave fade-out. */
 
-import type { CSSProperties } from "react";
+import type { CSSProperties, Ref, UIEventHandler } from "react";
 import { ScrollArea as ScrollAreaPrimitive } from "@base-ui/react/scroll-area";
 import { cn } from "@/lib/utils";
 
@@ -80,10 +80,14 @@ export function HoverScrollArea({
   bottomBlur = true,
   bottomBlurClassName,
   overflowEdgeThreshold,
+  viewportRef,
+  onViewportScroll,
   ...props
 }: ScrollAreaPrimitive.Root.Props & {
   bottomBlur?: boolean;
   bottomBlurClassName?: string;
+  viewportRef?: Ref<HTMLDivElement>;
+  onViewportScroll?: UIEventHandler<HTMLDivElement>;
 }) {
   return (
     <ScrollAreaPrimitive.Root
@@ -100,6 +104,8 @@ export function HoverScrollArea({
       {...props}
     >
       <ScrollAreaPrimitive.Viewport
+        ref={viewportRef}
+        onScroll={onViewportScroll}
         data-slot="scroll-area-viewport"
         className={cn(
           "size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-1",

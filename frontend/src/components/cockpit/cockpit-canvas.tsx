@@ -64,7 +64,9 @@ function CockpitCanvasInner() {
   const runningNodeIds = useCockpitStore((state) => state.runningNodeIds);
 
   const createProject = useCockpitStore((state) => state.createProject);
-  const addChildNode = useCockpitStore((state) => state.addChildNode);
+  const requestFocusPrompt = useCockpitStore(
+    (state) => state.requestFocusPrompt,
+  );
   const setSelectedNodeId = useCockpitStore((state) => state.setSelectedNodeId);
   const setArchitectureFocusNodeId = useCockpitStore(
     (state) => state.setArchitectureFocusNodeId,
@@ -265,9 +267,7 @@ function CockpitCanvasInner() {
             <CanvasControls onFitView={handleFitView} />
           </ReactFlow>
           {isProjectEmpty && (
-            <EmptyProjectCanvasOverlay
-              onCreateRoot={(name) => addChildNode(null, { name })}
-            />
+            <EmptyProjectCanvasOverlay onGetStarted={requestFocusPrompt} />
           )}
         </>
       )}

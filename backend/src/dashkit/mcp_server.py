@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 
 import httpx
 from mcp.server.mcpserver import Context, MCPServer
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from dashkit.models import ContainerType, EdgeKind
 
@@ -18,6 +18,25 @@ logger = logging.getLogger("dashkit.mcp_server")
 _HTTP_TIMEOUT_SECONDS = 10.0
 _REPORT_TIMEOUT_SECONDS = 2.0
 
+_ConciseNodeName = Annotated[
+    str,
+    Field(
+        description=(
+            "Concise, scannable component name (2-4 words max, e.g. 'API Gateway', "
+            "'KPI Strip', 'Document Table', 'SignalR Hub'). Put technologies, "
+            "parentheticals, and explanations in description or tags, never in name."
+        )
+    ),
+]
+_OptionalConciseNodeName = Annotated[
+    str | None,
+    Field(
+        description=(
+            "Optional concise component name (2-4 words max). Put details or "
+            "parentheticals in description or tags, never in name."
+        )
+    ),
+]
 _CreatedNodeKind = Annotated[
     Literal["component"],
     Field(
@@ -45,6 +64,22 @@ _EdgeKindParam = Annotated[
         )
     ),
 ]
+
+
+class _QuestionInput(BaseModel):
+    """Structured clarifying question passed to the ask_question MCP tool."""
+
+    question: str = Field(description="Clear, concise architectural question to ask the user.")
+    options: list[str] = Field(
+        description=(
+            "2 to 5 concrete answer choices; put the recommended choice first prefixed "
+            "with '(Recommended)'."
+        )
+    )
+    is_multi_select: bool = Field(
+        default=False,
+        description="Whether the user may select multiple options.",
+    )
 
 
 def _read_session_scope() -> str | None:
@@ -137,12 +172,14 @@ server = _ReportingMCPServer(
     name="dashkit",
     instructions=(
         "Graph architecture tools for Dashkit. Read the current projected graph with "
-        "get_graph and propose all structural changes via the stage_* tools. All newly "
-        "staged nodes always have kind='component'. When the graph is empty, first stage "
-        "one single root component by omitting parent_id, then attach child components, "
-        "services, APIs, or external nodes beneath it via parent_id. Classify nodes "
-        "with container_type (frontend, service, database, queue, or external) when "
-        "applicable for Components and Full Graph views."
+        "get_graph. Always keep component names concise and scannable (2-4 words max, "
+        "putting technologies and details in description or tags). Propose changes via "
+        "stage_* (kind='component', container_type one of frontend, service, database, "
+        "queue, or external) and remove stale preview items via unstage_changes. In "
+        "read-only Plan/Grill mode, stage_* tools are disabled — use ask_question and "
+        "save_plan. In interactive Reconciliation mode on committed graphs, stage live "
+        "preview diffs with stage_*, align ambiguities via ask_question, refine via "
+        "unstage_changes, and publish the diff summary via save_reconciliation."
     ),
 )
 
@@ -209,7 +246,7 @@ async def get_graph() -> str:
     )
 )
 async def stage_create_node(
-    name: str,
+    name: _ConciseNodeName,
     kind: _CreatedNodeKind = "component",
     container_type: _OptionalContainerType = None,
     description: str = "",
@@ -259,7 +296,7 @@ async def stage_create_node(
 )
 async def stage_update_node(
     node_id: str,
-    name: str | None = None,
+    name: _OptionalConciseNodeName = None,
     container_type: _OptionalContainerType = None,
     description: str | None = None,
     tags: list[str] | None = None,
@@ -366,6 +403,167 @@ async def stage_disconnect_nodes(
     }
     data = await _request_internal("POST", f"/internal/projects/{project_id}/stage", body)
     return json.dumps({"staged": data.get("staged", [])}, indent=2)
+
+
+@server.tool(
+    description=(
+        "Remove previously staged preview changes by change ID when refining a "
+        "modification or reconciliation diff."
+    )
+)
+async def unstage_changes(change_ids: list[str]) -> str:
+    """Remove specified staged preview changes (and dependent entries) from staging."""
+    cleaned = [cid.strip() for cid in change_ids if isinstance(cid, str) and cid.strip()]
+    if not cleaned:
+        return json.dumps({"removedIds": [], "stagedChanges": []}, indent=2)
+    _, project_id, _, _ = _read_config()
+    data = await _request_internal(
+        "POST",
+        f"/internal/projects/{project_id}/unstage",
+        {"changeIds": cleaned},
+    )
+    return json.dumps(
+        {
+            "removedIds": data.get("removedIds", []),
+            "remainingCount": len(data.get("stagedChanges", [])),
+        },
+        indent=2,
+    )
+
+
+@server.tool(
+    description=(
+        "Publish or update the Markdown reconciliation diff summary after staging "
+        "preview modifications on a committed graph, so the user can click Reconcile "
+        "or Revert."
+    )
+)
+async def save_reconciliation(
+    title: str,
+    markdown: str,
+    summary: str = "",
+) -> str:
+    """Persist a reconciliation diff summary on the active Reconcile-mode prompt turn."""
+    cleaned_title = title.strip()
+    cleaned_markdown = markdown.strip()
+    if not cleaned_title:
+        raise ValueError("Reconciliation title cannot be empty")
+    if not cleaned_markdown:
+        raise ValueError("Reconciliation markdown cannot be empty")
+    _, project_id, _, _ = _read_config()
+    body: dict[str, Any] = {
+        "scope": _read_session_scope(),
+        "title": cleaned_title,
+        "summary": summary.strip(),
+        "markdown": cleaned_markdown,
+    }
+    data = await _request_internal(
+        "POST",
+        f"/internal/projects/{project_id}/reconciliation",
+        body,
+    )
+    rec = data.get("reconciliation", {})
+    return json.dumps(
+        {
+            "status": "saved",
+            "reconciliationId": rec.get("id"),
+            "version": rec.get("version"),
+            "title": rec.get("title"),
+            "instruction": (
+                "The Reconciliation card is now shown to the user with Reconcile and "
+                "Revert buttons. Do NOT repeat the full Markdown diff in your reply; "
+                "end your turn with a concise 1-sentence note."
+            ),
+        },
+        indent=2,
+    )
+
+
+@server.tool(
+    description=(
+        "Present structured clarifying questions to the user during Plan/Grill mode and "
+        "wait for their answer before continuing."
+    )
+)
+async def ask_question(questions: list[_QuestionInput]) -> str:
+    """Attach interactive clarifying questions to the active turn in Plan/Grill mode."""
+    if not questions:
+        raise ValueError("ask_question requires at least one question")
+    cleaned_questions: list[dict[str, Any]] = []
+    for item in questions:
+        q_text = item.question.strip()
+        opts = [opt.strip() for opt in item.options if opt.strip()]
+        if not q_text:
+            raise ValueError("Question text cannot be empty")
+        if len(opts) < 2 or len(opts) > 6:
+            raise ValueError("Each question must provide between 2 and 6 non-empty options")
+        cleaned_questions.append(
+            {
+                "question": q_text,
+                "options": opts,
+                "isMultiSelect": item.is_multi_select,
+            }
+        )
+    _, project_id, _, _ = _read_config()
+    body: dict[str, Any] = {
+        "scope": _read_session_scope(),
+        "questions": cleaned_questions,
+    }
+    data = await _request_internal(
+        "POST",
+        f"/internal/projects/{project_id}/plan/questions",
+        body,
+    )
+    saved = data.get("questions", [])
+    return json.dumps(
+        {
+            "status": "presented",
+            "questionCount": len(saved),
+            "instruction": (
+                "Questions have been rendered as interactive cards for the user. End your turn "
+                "immediately without repeating the questions in text and wait for the user's "
+                "answer."
+            ),
+        },
+        indent=2,
+    )
+
+
+@server.tool(
+    description=(
+        "Save or update the Markdown architecture plan in Plan mode so the user can review "
+        "it and click Proceed to stage the architecture."
+    )
+)
+async def save_plan(title: str, markdown: str) -> str:
+    """Persist a Markdown architecture plan on the active Plan-mode prompt turn."""
+    cleaned_title = title.strip()
+    cleaned_markdown = markdown.strip()
+    if not cleaned_title:
+        raise ValueError("Plan title cannot be empty")
+    if not cleaned_markdown:
+        raise ValueError("Plan markdown cannot be empty")
+    _, project_id, _, _ = _read_config()
+    body: dict[str, Any] = {
+        "scope": _read_session_scope(),
+        "title": cleaned_title,
+        "markdown": cleaned_markdown,
+    }
+    data = await _request_internal("POST", f"/internal/projects/{project_id}/plan", body)
+    plan = data.get("plan", {})
+    return json.dumps(
+        {
+            "status": "saved",
+            "planId": plan.get("id"),
+            "version": plan.get("version"),
+            "title": plan.get("title"),
+            "instruction": (
+                "The Markdown plan card is now shown to the user with a Proceed button. "
+                "Do NOT repeat the plan content in your reply; end your turn now."
+            ),
+        },
+        indent=2,
+    )
 
 
 def main() -> None:

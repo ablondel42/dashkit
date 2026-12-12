@@ -10,12 +10,14 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from starlette.websockets import WebSocketDisconnect
 
-from dashkit.acp_manager import build_prompt_envelope
+from dashkit.acp_client import DashkitACPClient, is_tool_allowed_for_mode
+from dashkit.acp_manager import build_prompt_envelope, parse_slash_commands
 from dashkit.main import create_app
 from dashkit.models import (
     CreateEdgeRequest,
     CreateNodeRequest,
     GraphNode,
+    PlanDocument,
     Project,
     PromptEntry,
     StageChangeRequest,
@@ -1950,5 +1952,165 @@ async def test_legacy_webapp_container_type_migrates_to_frontend_on_load(
     assert desktop_node.container_type == "frontend"
     assert updated_mobile.container_type == "frontend"
     assert updated_mobile.description == "Updated client"
+
+
+async def test_slash_command_parsing_plan_gating_and_exit_endpoint(
+    tmp_path: Path,
+) -> None:
+    """Verify slash command parsing, mode-based ACP gating, /internal/stage lock, and /plan/exit."""
+    assert parse_slash_commands("/plan build monitor") == (["plan"], "build monitor")
+    assert parse_slash_commands("/grill-me /plan  architecture") == (
+        ["grill-me", "plan"],
+        "architecture",
+    )
+    assert parse_slash_commands("/PLAN   /Grill-Me   dashboard") == (
+        ["plan", "grill-me"],
+        "dashboard",
+    )
+    assert parse_slash_commands("Explain /plan in the middle") == (
+        [],
+        "Explain /plan in the middle",
+    )
+    assert parse_slash_commands("/plan") == (["plan"], "")
+
+    from acp.schema import PermissionOption, ToolCallUpdate
+
+    stage_tc = ToolCallUpdate(tool_call_id="s1", name="dashkit:stage_create_node")
+    plan_tc = ToolCallUpdate(tool_call_id="p1", name="dashkit:save_plan")
+    ask_tc = ToolCallUpdate(tool_call_id="a1", name="dashkit:ask_question")
+    read_tc = ToolCallUpdate(tool_call_id="r1", name="dashkit:get_graph")
+
+    assert is_tool_allowed_for_mode(read_tc, plan_mode=True)[0] is True
+    assert is_tool_allowed_for_mode(plan_tc, plan_mode=True)[0] is True
+    assert is_tool_allowed_for_mode(ask_tc, plan_mode=True)[0] is True
+    assert is_tool_allowed_for_mode(stage_tc, plan_mode=True)[0] is False
+
+    assert is_tool_allowed_for_mode(read_tc, plan_mode=False)[0] is True
+    assert is_tool_allowed_for_mode(stage_tc, plan_mode=False)[0] is True
+    assert is_tool_allowed_for_mode(plan_tc, plan_mode=False)[0] is False
+    assert is_tool_allowed_for_mode(ask_tc, plan_mode=False)[0] is False
+
+    client = DashkitACPClient(project_id="proj-gate", ws_hub=WebSocketHub())
+    plan_entry = PromptEntry(id="prm-1", node_id=None, session_scope="project", prompt="/plan")
+    client.begin_turn(plan_entry, plan_mode=True)
+    resp = await client.request_permission(
+        "sess-1",
+        stage_tc,
+        [
+            PermissionOption(option_id="allow", name="Allow", kind="allow_once"),
+            PermissionOption(option_id="reject", name="Reject", kind="reject_once"),
+        ],
+    )
+    assert getattr(resp.outcome, "option_id", None) == "reject"
+    assert plan_entry.tool_calls[-1].status == "denied"
+    assert "Plan mode" in (plan_entry.tool_calls[-1].output or "")
+    client.end_turn()
+
+    token = "plan-gate-token"
+    app = create_app(data_dir=tmp_path, internal_token=token, attach_acp=False)
+    store: ProjectStore = app.state.store
+    project = await store.create_project(name="PlanGate")
+    project.plan_mode = True
+    project.grill_active = False
+    plan_doc = PlanDocument(id="plan-1", title="Draft", markdown="# Plan", version=1)
+    project.active_plan_id = plan_doc.id
+    project.prompt_history.append(
+        PromptEntry(
+            id="prm-plan",
+            node_id=None,
+            session_scope="project",
+            prompt="/plan build",
+            status="completed",
+            mode="plan",
+            commands=["plan"],
+            plan=plan_doc,
+        )
+    )
+    await store.save_project(project)
+
+    with TestClient(app) as http:
+        blocked_stage = http.post(
+            f"/internal/projects/{project.id}/stage",
+            headers={"X-Dashkit-Token": token},
+            json={"op": "create_node", "targetId": "x", "payload": {"name": "X"}},
+        )
+        assert blocked_stage.status_code == 409
+
+        exited = http.post(f"/api/projects/{project.id}/plan/exit")
+        assert exited.status_code == 200
+        exited_json = exited.json()
+        assert exited_json["planMode"] is False
+        assert exited_json["grillActive"] is False
+        assert exited_json["activePlanId"] is None
+        assert exited_json["promptHistory"][0]["plan"]["status"] == "cancelled"
+
+
+async def test_unstage_changes_transitive_cleanup_and_reconcile_tool_gating(
+    tmp_path: Path,
+) -> None:
+    """Verify unstage_changes prunes dependent staged entries and reconcile gating works."""
+    from acp.schema import ToolCallUpdate
+
+    from dashkit import mcp_server
+    from dashkit.staging import unstage_changes
+
+    stage_tc = ToolCallUpdate(tool_call_id="s1", name="dashkit:stage_create_node")
+    unstage_tc = ToolCallUpdate(tool_call_id="u1", name="dashkit:unstage_changes")
+    rec_tc = ToolCallUpdate(tool_call_id="rec1", name="dashkit:save_reconciliation")
+    plan_tc = ToolCallUpdate(tool_call_id="p1", name="dashkit:save_plan")
+    ask_tc = ToolCallUpdate(tool_call_id="a1", name="dashkit:ask_question")
+    read_tc = ToolCallUpdate(tool_call_id="r1", name="dashkit:get_graph")
+
+    assert is_tool_allowed_for_mode(read_tc, turn_mode="reconcile")[0] is True
+    assert is_tool_allowed_for_mode(stage_tc, turn_mode="reconcile")[0] is True
+    assert is_tool_allowed_for_mode(unstage_tc, turn_mode="reconcile")[0] is True
+    assert is_tool_allowed_for_mode(ask_tc, turn_mode="reconcile")[0] is True
+    assert is_tool_allowed_for_mode(rec_tc, turn_mode="reconcile")[0] is True
+    assert is_tool_allowed_for_mode(plan_tc, turn_mode="reconcile")[0] is False
+    assert is_tool_allowed_for_mode(rec_tc, turn_mode="plan")[0] is False
+    assert is_tool_allowed_for_mode(rec_tc, turn_mode="execute")[0] is False
+
+    tools_by_name = {tool.name: tool for tool in mcp_server.server._tool_manager.list_tools()}
+    create_name_desc = tools_by_name["stage_create_node"].parameters["properties"]["name"][
+        "description"
+    ]
+    assert "2-4 words" in create_name_desc
+
+    store = ProjectStore(data_dir=tmp_path)
+    project = await store.create_project(name="UnstageTest")
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(id="root-app", name="Root App", parent_id=None),
+    )
+
+    parent_staged = stage_change(
+        project,
+        StageChangeRequest(
+            op="create_node",
+            target_id="api",
+            payload={"name": "API Gateway", "parentId": "root-app"},
+        ),
+    )
+    stage_change(
+        project,
+        StageChangeRequest(
+            op="create_node",
+            target_id="auth",
+            payload={"name": "Auth Service", "parentId": "api"},
+        ),
+    )
+    stage_change(
+        project,
+        StageChangeRequest(
+            op="create_edge",
+            payload={"source": "root-app", "target": "api", "label": "calls", "kind": "relation"},
+        ),
+    )
+    assert len(project.staged_changes) == 5
+
+    removed = unstage_changes(project, [parent_staged[0].id])
+    assert len(removed) == 5
+    assert project.staged_changes == []
+
 
 

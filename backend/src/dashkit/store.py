@@ -26,6 +26,17 @@ from dashkit.models import (
 DEFAULT_PROJECT_NAME = "Untitled Project"
 _PROJECT_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
+_MAX_CONTEXT_NOTES = 20
+
+
+def append_context_note(project: Project, note: str) -> None:
+    """Append a bounded passive context note for the next agent prompt turn."""
+    cleaned = note.strip()
+    if not cleaned:
+        return
+    project.pending_context_notes.append(cleaned)
+    if len(project.pending_context_notes) > _MAX_CONTEXT_NOTES:
+        project.pending_context_notes = project.pending_context_notes[-_MAX_CONTEXT_NOTES:]
 
 
 def find_root_node(nodes: Iterable[GraphNode]) -> GraphNode | None:
@@ -263,6 +274,12 @@ class ProjectStore:
         self._validate_entry_id(entry_id)
         return self.checkpoints_dir / project_id / f"{entry_id}.json"
 
+    def _reconciliation_baseline_path(self, project_id: str, baseline_id: str) -> Path:
+        """Resolve the JSON baseline checkpoint path for a reconciliation cycle."""
+        self._validate_project_id(project_id)
+        self._validate_entry_id(baseline_id)
+        return self.checkpoints_dir / project_id / f"reconcile-{baseline_id}.json"
+
     def _write_json_atomic(self, target: Path, payload: str) -> None:
         """Atomically write a serialized JSON string to disk via temp file + fsync + replace."""
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -289,6 +306,43 @@ class ProjectStore:
         payload = project.model_dump_json(indent=2, by_alias=True)
         self._write_json_atomic(target, payload)
 
+    def save_reconciliation_baseline_unlocked(self, project: Project, baseline_id: str) -> None:
+        """Save an atomic pre-reconciliation baseline while caller holds the project lock."""
+        checkpoint = PromptCheckpoint(
+            project_name=project.name,
+            nodes=[node.model_copy(deep=True) for node in project.nodes],
+            edges=[edge.model_copy(deep=True) for edge in project.edges],
+            staged_changes=[change.model_copy(deep=True) for change in project.staged_changes],
+            plan_mode=project.plan_mode,
+            active_plan_id=project.active_plan_id,
+            grill_active=project.grill_active,
+            reconciliation_mode=project.reconciliation_mode,
+            active_reconciliation_id=project.active_reconciliation_id,
+            reconciliation_baseline_id=project.reconciliation_baseline_id,
+            pending_context_notes=list(project.pending_context_notes),
+        )
+        payload = checkpoint.model_dump_json(indent=2, by_alias=True)
+        self._write_json_atomic(
+            self._reconciliation_baseline_path(project.id, baseline_id), payload
+        )
+
+    def load_reconciliation_baseline_unlocked(
+        self,
+        project_id: str,
+        baseline_id: str,
+    ) -> PromptCheckpoint | None:
+        """Load a pre-reconciliation baseline snapshot if present on disk."""
+        path = self._reconciliation_baseline_path(project_id, baseline_id)
+        if not path.is_file():
+            return None
+        return PromptCheckpoint.model_validate_json(path.read_text(encoding="utf-8"))
+
+    def unlink_reconciliation_baseline(self, project_id: str, baseline_id: str | None) -> None:
+        """Delete a pre-reconciliation baseline snapshot file if present."""
+        if not baseline_id:
+            return
+        self._reconciliation_baseline_path(project_id, baseline_id).unlink(missing_ok=True)
+
     def save_prompt_checkpoint_unlocked(self, project: Project, entry_id: str) -> None:
         """Save an atomic pre-prompt checkpoint for project while caller holds its lock."""
         checkpoint = PromptCheckpoint(
@@ -296,12 +350,19 @@ class ProjectStore:
             nodes=[node.model_copy(deep=True) for node in project.nodes],
             edges=[edge.model_copy(deep=True) for edge in project.edges],
             staged_changes=[change.model_copy(deep=True) for change in project.staged_changes],
+            plan_mode=project.plan_mode,
+            active_plan_id=project.active_plan_id,
+            grill_active=project.grill_active,
+            reconciliation_mode=project.reconciliation_mode,
+            active_reconciliation_id=project.active_reconciliation_id,
+            reconciliation_baseline_id=project.reconciliation_baseline_id,
+            pending_context_notes=list(project.pending_context_notes),
         )
         payload = checkpoint.model_dump_json(indent=2, by_alias=True)
         self._write_json_atomic(self._checkpoint_path(project.id, entry_id), payload)
 
     async def revert_to_prompt(self, project_id: str, entry_id: str) -> Project:
-        """Restore committed graph, staging, and prompt history to before entry_id ran."""
+        """Restore committed graph, staging, plan/reconcile mode, and history before entry_id."""
         self._validate_project_id(project_id)
         self._validate_entry_id(entry_id)
         async with self.get_lock(project_id):
@@ -324,12 +385,104 @@ class ProjectStore:
             project.staged_changes = [
                 change.model_copy(deep=True) for change in checkpoint.staged_changes
             ]
+            project.plan_mode = checkpoint.plan_mode
+            project.active_plan_id = checkpoint.active_plan_id
+            project.grill_active = checkpoint.grill_active
+            project.reconciliation_mode = checkpoint.reconciliation_mode
+            project.active_reconciliation_id = checkpoint.active_reconciliation_id
+            project.reconciliation_baseline_id = checkpoint.reconciliation_baseline_id
+            project.pending_context_notes = list(checkpoint.pending_context_notes)
             removed_ids = [item.id for item in project.prompt_history[idx:]]
+            removed_id_set = set(removed_ids)
             project.prompt_history = project.prompt_history[:idx]
+            for surviving in project.prompt_history:
+                if surviving.answered_by_entry_id in removed_id_set:
+                    surviving.question_answers = []
+                    surviving.answered_by_entry_id = None
+                if (
+                    surviving.plan is not None
+                    and checkpoint.active_plan_id is not None
+                    and surviving.plan.id == checkpoint.active_plan_id
+                ):
+                    surviving.plan.status = "draft"
+                if (
+                    surviving.reconciliation is not None
+                    and checkpoint.active_reconciliation_id is not None
+                    and surviving.reconciliation.id == checkpoint.active_reconciliation_id
+                ):
+                    surviving.reconciliation.status = "pending"
             saved = self.save_unlocked(project)
             for removed_id in removed_ids:
                 self._checkpoint_path(project_id, removed_id).unlink(missing_ok=True)
             return saved
+
+    async def revert_reconciliation(self, project_id: str, reconciliation_id: str) -> Project:
+        """Restore pre-reconciliation graph/staging state, mark card reverted, and note it."""
+        async with self.get_lock(project_id):
+            project = self._read_unlocked(project_id)
+            target_doc = next(
+                (
+                    item.reconciliation
+                    for item in project.prompt_history
+                    if item.reconciliation is not None
+                    and item.reconciliation.id == reconciliation_id
+                ),
+                None,
+            )
+            if target_doc is None:
+                raise EntityNotFoundError(f"Reconciliation '{reconciliation_id}' not found")
+            if (
+                not project.reconciliation_mode
+                or project.active_reconciliation_id != reconciliation_id
+                or target_doc.status != "pending"
+            ):
+                raise ValueError(f"Reconciliation '{reconciliation_id}' is not active")
+
+            baseline_id = project.reconciliation_baseline_id
+            baseline = (
+                self.load_reconciliation_baseline_unlocked(project_id, baseline_id)
+                if baseline_id
+                else None
+            )
+            if baseline is not None:
+                project.name = baseline.project_name
+                project.nodes = [node.model_copy(deep=True) for node in baseline.nodes]
+                project.edges = [edge.model_copy(deep=True) for edge in baseline.edges]
+                project.staged_changes = [
+                    change.model_copy(deep=True) for change in baseline.staged_changes
+                ]
+            else:
+                project.staged_changes = []
+
+            for item in project.prompt_history:
+                if item.reconciliation is not None and item.reconciliation.status == "pending":
+                    item.reconciliation.status = "reverted"
+
+            project.reconciliation_mode = False
+            project.active_reconciliation_id = None
+            project.reconciliation_baseline_id = None
+            append_context_note(
+                project,
+                (
+                    f"User reverted reconciliation '{target_doc.title}'; "
+                    "graph and staging were restored to their pre-reconciliation state."
+                ),
+            )
+            saved = self.save_unlocked(project)
+            self.unlink_reconciliation_baseline(project_id, baseline_id)
+            return saved
+
+    async def exit_plan_mode(self, project_id: str) -> Project:
+        """Exit Plan mode for a project and mark any active draft plan as cancelled."""
+        async with self.get_lock(project_id):
+            project = self._read_unlocked(project_id)
+            for item in project.prompt_history:
+                if item.plan is not None and item.plan.status == "draft":
+                    item.plan.status = "cancelled"
+            project.plan_mode = False
+            project.grill_active = False
+            project.active_plan_id = None
+            return self.save_unlocked(project)
 
     def _read_unlocked(self, project_id: str) -> Project:
         """Read and validate a project JSON file without acquiring a lock."""

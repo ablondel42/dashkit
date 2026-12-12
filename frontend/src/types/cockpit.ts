@@ -19,6 +19,13 @@ export type StagedOp =
 export type StagedStatus = "pending" | "accepted" | "rejected";
 export type ToolCallStatus = "running" | "completed" | "denied" | "error";
 export type PromptStatus = "running" | "completed" | "error" | "cancelled";
+export type TurnMode = "execute" | "plan" | "grill" | "reconcile";
+export type PlanStatus = "draft" | "approved" | "superseded" | "cancelled";
+export type ReconciliationStatus =
+  | "pending"
+  | "approved"
+  | "reverted"
+  | "superseded";
 export type LayoutDirection = "DOWN" | "RIGHT";
 export type EdgeFilterMode = "all" | "hierarchy" | "relation";
 export type GhostDiffKind = "proposed" | "modified" | "deleted";
@@ -82,6 +89,39 @@ export interface SessionContextUsage {
   totalTokens?: number | null;
 }
 
+export interface QuestionItem {
+  id: string;
+  question: string;
+  options: string[];
+  isMultiSelect: boolean;
+}
+
+export interface QuestionAnswer {
+  questionId: string;
+  selectedOptions: string[];
+  customText?: string | null;
+}
+
+export interface PlanDocument {
+  id: string;
+  title: string;
+  markdown: string;
+  version: number;
+  status: PlanStatus;
+  createdAt: string;
+}
+
+export interface ReconciliationDocument {
+  id: string;
+  title: string;
+  summary: string;
+  markdown: string;
+  version: number;
+  status: ReconciliationStatus;
+  stagedChangeCount?: number;
+  createdAt: string;
+}
+
 export interface PromptEntry {
   id: string;
   nodeId: string | null;
@@ -94,6 +134,13 @@ export interface PromptEntry {
   error: string | null;
   canRevert?: boolean;
   contextUsage?: SessionContextUsage | null;
+  mode?: TurnMode;
+  commands?: string[];
+  questions?: QuestionItem[];
+  questionAnswers?: QuestionAnswer[];
+  answeredByEntryId?: string | null;
+  plan?: PlanDocument | null;
+  reconciliation?: ReconciliationDocument | null;
   createdAt: string;
 }
 
@@ -115,6 +162,12 @@ export interface Project {
   edges: GraphEdge[];
   stagedChanges: StagedChange[];
   promptHistory: PromptEntry[];
+  planMode?: boolean;
+  activePlanId?: string | null;
+  grillActive?: boolean;
+  reconciliationMode?: boolean;
+  activeReconciliationId?: string | null;
+  reconciliationBaselineId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -198,20 +251,6 @@ export interface DeleteProjectResponse {
   id: string;
 }
 
-export interface CreateNodeInput {
-  id?: string;
-  kind?: NodeKind;
-  containerType?: ContainerType | null;
-  name: string;
-  description?: string;
-  tags?: string[];
-  prompt?: string;
-  parentId?: string | null;
-  isolatedSession?: boolean;
-  collapsed?: boolean;
-  createdBy?: NodeAuthor;
-}
-
 export interface UpdateNodeInput {
   kind?: NodeKind;
   containerType?: ContainerType | null;
@@ -255,6 +294,11 @@ export interface WsAgentTurnStartedEvent {
   prompt?: string;
   entry?: PromptEntry;
   createdAt?: string;
+  planMode?: boolean;
+  activePlanId?: string | null;
+  grillActive?: boolean;
+  reconciliationMode?: boolean;
+  activeReconciliationId?: string | null;
 }
 
 export interface WsAgentChunkEvent {
@@ -278,6 +322,29 @@ export interface WsAgentToolCallEvent {
   toolCall: ToolCallRecord;
 }
 
+export interface WsAgentQuestionsEvent {
+  type: "agent.questions";
+  nodeId: string | null;
+  entryId: string;
+  questions: QuestionItem[];
+}
+
+export interface WsAgentPlanEvent {
+  type: "agent.plan";
+  nodeId: string | null;
+  entryId: string;
+  plan: PlanDocument;
+  activePlanId: string;
+}
+
+export interface WsAgentReconciliationEvent {
+  type: "agent.reconciliation";
+  nodeId: string | null;
+  entryId: string;
+  reconciliation: ReconciliationDocument;
+  activeReconciliationId: string;
+}
+
 export interface WsAgentUsageEvent {
   type: "agent.usage";
   nodeId: string | null;
@@ -292,6 +359,11 @@ export interface WsAgentTurnFinishedEvent {
   status: Exclude<PromptStatus, "running">;
   error?: string | null;
   entry?: PromptEntry;
+  planMode?: boolean;
+  activePlanId?: string | null;
+  grillActive?: boolean;
+  reconciliationMode?: boolean;
+  activeReconciliationId?: string | null;
 }
 
 export interface WsAgentErrorEvent {
@@ -314,6 +386,9 @@ export type WsServerEvent =
   | WsAgentChunkEvent
   | WsAgentThoughtEvent
   | WsAgentToolCallEvent
+  | WsAgentQuestionsEvent
+  | WsAgentPlanEvent
+  | WsAgentReconciliationEvent
   | WsAgentUsageEvent
   | WsAgentTurnFinishedEvent
   | WsAgentErrorEvent
@@ -325,6 +400,16 @@ export interface WsPromptSendCommand {
   type: "prompt.send";
   nodeId: string | null;
   prompt: string;
+  isolatedSession?: boolean;
+  diagramView?: DiagramViewId;
+  answeredEntryId?: string;
+  questionAnswers?: QuestionAnswer[];
+}
+
+export interface WsPlanProceedCommand {
+  type: "plan.proceed";
+  planId: string;
+  nodeId?: string | null;
   isolatedSession?: boolean;
   diagramView?: DiagramViewId;
 }
@@ -341,5 +426,6 @@ export interface WsPingCommand {
 
 export type WsClientCommand =
   | WsPromptSendCommand
+  | WsPlanProceedCommand
   | WsPromptCancelCommand
   | WsPingCommand;

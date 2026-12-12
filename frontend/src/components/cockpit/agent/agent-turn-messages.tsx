@@ -4,11 +4,13 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
+import type { UIEvent } from "react";
 import {
   AlertCircle,
   Ban,
@@ -21,7 +23,11 @@ import {
   Maximize2,
   Undo2,
 } from "lucide-react";
+import { PlanSummaryCard } from "@/components/cockpit/agent/plan-card";
+import { QuestionCard } from "@/components/cockpit/agent/question-card";
+import { ReconciliationSummaryCard } from "@/components/cockpit/agent/reconciliation-card";
 import { HoverScrollArea } from "@/components/cockpit/hover-scroll-area";
+import { MarkdownContent } from "@/components/cockpit/markdown-content";
 import { ResponseInspectorDialog } from "@/components/cockpit/response-inspector-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
@@ -60,6 +66,7 @@ import type { ToolCallGroup } from "@/lib/inspector";
 import { cn, copyTextToClipboard } from "@/lib/utils";
 import type {
   PromptEntry,
+  QuestionAnswer,
   SessionContextUsage,
   ToolCallRecord,
   ToolCallStatus,
@@ -68,9 +75,23 @@ import type {
 interface AgentTurnMessagesProps {
   entry: PromptEntry;
   nodeName: string;
+  planMode: boolean;
+  activePlanId: string | null;
+  reconciliationMode: boolean;
+  activeReconciliationId: string | null;
+  reconcilingId: string | null;
+  canInteract: boolean;
   isUndoDisabled: boolean;
   isReverting: boolean;
   onUndoPrompt: (entry: PromptEntry) => Promise<void>;
+  onSubmitQuestionAnswers: (
+    answeredEntryId: string,
+    answers: QuestionAnswer[],
+    promptText: string,
+  ) => void;
+  onProceedPlan: (planId: string) => void;
+  onApplyReconciliation: (reconciliationId: string) => void;
+  onRevertReconciliation: (reconciliationId: string) => void;
 }
 
 const RING_RADIUS = 5.5;
@@ -334,9 +355,42 @@ function getSingleToolLineStatus(
 }
 
 /** Lazily mounted scrollable reasoning text wrapper inside collapsible content. */
-const ReasoningBody = memo(function ReasoningBody({ text }: { text: string }) {
+const ReasoningBody = memo(function ReasoningBody({
+  text,
+  streaming,
+}: {
+  text: string;
+  streaming: boolean;
+}) {
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const prevTextLengthRef = useRef(text.length);
+
+  const handleViewportScroll = useCallback(
+    (event: UIEvent<HTMLDivElement>) => {
+      const el = event.currentTarget;
+      stickToBottomRef.current =
+        el.scrollHeight - el.clientHeight - el.scrollTop <= 24;
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    const el = viewportRef.current;
+    const grew = text.length > prevTextLengthRef.current;
+    prevTextLengthRef.current = text.length;
+    if (!el || (!streaming && !grew)) return;
+    if (stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [text, streaming]);
+
   return (
-    <HoverScrollArea className="flex max-h-60 flex-col overflow-hidden *:data-[slot=scroll-area-viewport]:max-h-60 *:data-[slot=scroll-area-viewport]:overflow-x-hidden!">
+    <HoverScrollArea
+      viewportRef={viewportRef}
+      onViewportScroll={handleViewportScroll}
+      className="flex max-h-60 flex-col overflow-hidden *:data-[slot=scroll-area-viewport]:max-h-60 *:data-[slot=scroll-area-viewport]:overflow-x-hidden!"
+    >
       <div className="pr-3 whitespace-pre-wrap wrap-break-word">{text}</div>
     </HoverScrollArea>
   );
@@ -346,9 +400,11 @@ const ReasoningBody = memo(function ReasoningBody({ text }: { text: string }) {
 const ReasoningStepRow = memo(function ReasoningStepRow({
   text,
   running,
+  streaming,
 }: {
   text: string;
   running: boolean;
+  streaming: boolean;
 }) {
   const [open, setOpen] = useState<boolean | undefined>(undefined);
 
@@ -366,7 +422,10 @@ const ReasoningStepRow = memo(function ReasoningStepRow({
         </TraceLine>
       </TraceCollapsibleTrigger>
       <TraceCollapsibleContent className="text-xs">
-        <ReasoningBody text={text} />
+        <ReasoningBody
+          text={text}
+          streaming={streaming}
+        />
       </TraceCollapsibleContent>
     </TraceCollapsible>
   );
@@ -627,10 +686,12 @@ const ToolGroupStepRow = memo(function ToolGroupStepRow({
 const ChainOfThoughtSteps = memo(function ChainOfThoughtSteps({
   thoughts,
   hasThoughts,
+  streaming,
   toolCallGroups,
 }: {
   thoughts: string;
   hasThoughts: boolean;
+  streaming: boolean;
   toolCallGroups: ToolCallGroup[];
 }) {
   return (
@@ -639,6 +700,7 @@ const ChainOfThoughtSteps = memo(function ChainOfThoughtSteps({
         <ReasoningStepRow
           text={thoughts}
           running={false}
+          streaming={streaming}
         />
       )}
       {toolCallGroups.map((group) =>
@@ -710,7 +772,10 @@ const ChainOfThought = memo(function ChainOfThought({
             </TraceLine>
           </TraceCollapsibleTrigger>
           <TraceCollapsibleContent className="text-xs">
-            <ReasoningBody text={entry.thoughts} />
+            <ReasoningBody
+              text={entry.thoughts}
+              streaming={entry.status === "running"}
+            />
           </TraceCollapsibleContent>
         </TraceCollapsible>
       </Trace>
@@ -758,6 +823,7 @@ const ChainOfThought = memo(function ChainOfThought({
           <ChainOfThoughtSteps
             thoughts={entry.thoughts}
             hasThoughts={hasThoughts}
+            streaming={entry.status === "running"}
             toolCallGroups={toolCallGroups}
           />
         </TraceCollapsibleContent>
@@ -779,7 +845,7 @@ const ResponseSummaryCard = memo(function ResponseSummaryCard({
   return (
     <div
       onClick={onExpand}
-      className="group w-full max-w-[80%] cursor-pointer rounded-lg border border-border bg-card/70 px-3 py-2.5 transition-colors hover:border-foreground/20 hover:bg-muted/40"
+      className="group w-full cursor-pointer rounded-lg border border-border bg-card/70 px-3 py-2.5 transition-colors hover:border-foreground/20 hover:bg-muted/40"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
@@ -810,15 +876,69 @@ const ResponseSummaryCard = memo(function ResponseSummaryCard({
   );
 });
 
+const LEADING_COMMAND_CHUNK_RE = /^(\s*)((?:\/(?:plan|grill-me)(?=\s|$)\s*)+)([\s\S]*)$/i;
+const COMMAND_TOKEN_SPLIT_RE = /(\/(?:plan|grill-me))/gi;
+
+/** Render user prompt text with subtle pills on leading /plan and /grill-me tokens. */
+function UserPromptText({
+  prompt,
+  hasCommands,
+}: {
+  prompt: string;
+  hasCommands: boolean;
+}) {
+  if (!hasCommands) {
+    return <>{prompt}</>;
+  }
+  const match = LEADING_COMMAND_CHUNK_RE.exec(prompt);
+  if (!match) {
+    return <>{prompt}</>;
+  }
+  const [, leadingWs, cmdChunk, rest] = match;
+  const segments = cmdChunk.split(COMMAND_TOKEN_SPLIT_RE).filter(Boolean);
+
+  return (
+    <>
+      {leadingWs}
+      {segments.map((part, index) => {
+        if (/^\/(?:plan|grill-me)$/i.test(part)) {
+          return (
+            <span
+              key={`${part}-${index}`}
+              className="mr-1 inline-flex items-center rounded bg-blue-500/15 px-1.5 py-0.5 font-mono text-[11px] font-medium text-blue-600 dark:text-blue-400"
+            >
+              {part}
+            </span>
+          );
+        }
+        return part;
+      })}
+      {rest}
+    </>
+  );
+}
+
 /** Render a single prompt turn as a scroll-anchored user bubble and an assistant message row. */
 function AgentTurnMessagesInner({
   entry,
   nodeName,
+  planMode,
+  activePlanId,
+  reconciliationMode,
+  activeReconciliationId,
+  reconcilingId,
+  canInteract,
   isUndoDisabled,
   isReverting,
   onUndoPrompt,
+  onSubmitQuestionAnswers,
+  onProceedPlan,
+  onApplyReconciliation,
+  onRevertReconciliation,
 }: AgentTurnMessagesProps) {
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorTarget, setInspectorTarget] = useState<
+    "summary" | "plan" | "reconciliation" | null
+  >(null);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const promptCopyTimerRef = useRef<number | null>(null);
 
@@ -830,8 +950,22 @@ function AgentTurnMessagesInner({
     };
   }, []);
 
-  const handleOpenInspector = useCallback(() => {
-    setInspectorOpen(true);
+  const handleOpenSummaryInspector = useCallback(() => {
+    setInspectorTarget("summary");
+  }, []);
+
+  const handleOpenPlanInspector = useCallback(() => {
+    setInspectorTarget("plan");
+  }, []);
+
+  const handleOpenReconciliationInspector = useCallback(() => {
+    setInspectorTarget("reconciliation");
+  }, []);
+
+  const handleInspectorOpenChange = useCallback((open: boolean) => {
+    if (!open) {
+      setInspectorTarget(null);
+    }
   }, []);
 
   const handleCopyPrompt = async () => {
@@ -850,7 +984,21 @@ function AgentTurnMessagesInner({
   const timestamp = formatTimestamp(entry.createdAt);
 
   const hasPrompt = entry.prompt.trim().length > 0;
-  const showFooter = entry.response.length > 0 || entry.status !== "running";
+  const hasCommands = (entry.commands?.length ?? 0) > 0;
+  const questions = entry.questions ?? [];
+  const hasQuestions = questions.length > 0;
+  const plan = entry.plan ?? null;
+  const hasPlan = plan !== null;
+  const reconciliation = entry.reconciliation ?? null;
+  const hasReconciliation = reconciliation !== null;
+  const isPlanOrGrillMode =
+    entry.mode !== undefined && entry.mode !== "execute";
+  const showFooter =
+    entry.response.length > 0 ||
+    hasPlan ||
+    hasReconciliation ||
+    hasQuestions ||
+    entry.status !== "running";
 
   return (
     <>
@@ -863,7 +1011,10 @@ function AgentTurnMessagesInner({
                 variant="muted"
               >
                 <BubbleContent className="whitespace-pre-wrap text-xs">
-                  {entry.prompt}
+                  <UserPromptText
+                    prompt={entry.prompt}
+                    hasCommands={hasCommands}
+                  />
                 </BubbleContent>
               </Bubble>
               <MessageFooter className="gap-1.5 px-1 pt-0 text-[11px] font-normal text-muted-foreground">
@@ -905,15 +1056,54 @@ function AgentTurnMessagesInner({
 
       <MessageScrollerItem messageId={`${entry.id}:assistant`}>
         <Message>
-          <MessageContent className="gap-2.5">
+          <MessageContent className="max-w-[80%] gap-2.5">
             <ChainOfThought entry={entry} />
 
-            {entry.response.length > 0 && (
-              <ResponseSummaryCard
-                response={entry.response}
-                onExpand={handleOpenInspector}
+            {hasQuestions && (
+              <QuestionCard
+                entryId={entry.id}
+                questions={questions}
+                questionAnswers={entry.questionAnswers}
+                interactive={
+                  canInteract &&
+                  (planMode || reconciliationMode) &&
+                  (entry.questionAnswers?.length ?? 0) === 0
+                }
+                onSubmit={onSubmitQuestionAnswers}
               />
             )}
+
+            {hasPlan ? (
+              <PlanSummaryCard
+                plan={plan}
+                activePlanId={activePlanId}
+                canProceed={canInteract}
+                onExpand={handleOpenPlanInspector}
+                onProceed={onProceedPlan}
+              />
+            ) : hasReconciliation ? (
+              <ReconciliationSummaryCard
+                reconciliation={reconciliation}
+                activeReconciliationId={activeReconciliationId}
+                canReconcile={canInteract && reconcilingId === null}
+                isBusy={reconcilingId === reconciliation.id}
+                onExpand={handleOpenReconciliationInspector}
+                onApply={onApplyReconciliation}
+                onRevert={onRevertReconciliation}
+              />
+            ) : !hasQuestions && entry.response.length > 0 ? (
+              isPlanOrGrillMode ? (
+                <MarkdownContent
+                  content={entry.response}
+                  variant="compact"
+                />
+              ) : (
+                <ResponseSummaryCard
+                  response={entry.response}
+                  onExpand={handleOpenSummaryInspector}
+                />
+              )
+            ) : null}
 
             {entry.error && (
               <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-2 text-xs text-destructive">
@@ -932,20 +1122,50 @@ function AgentTurnMessagesInner({
             )}
 
             {showFooter && (
-              <MessageFooter className="w-full max-w-[80%] justify-start px-1 pt-0 text-[11px] font-normal text-muted-foreground">
+              <MessageFooter className="w-full justify-start px-1 pt-0 text-[11px] font-normal text-muted-foreground">
                 <RelativeTime iso={entry.createdAt} />
               </MessageFooter>
             )}
 
-            {inspectorOpen && entry.response.length > 0 && (
-              <ResponseInspectorDialog
-                open={inspectorOpen}
-                onOpenChange={setInspectorOpen}
-                entry={entry}
-                nodeName={nodeName}
-                timestamp={timestamp}
-              />
-            )}
+            {inspectorTarget !== null &&
+              (inspectorTarget === "plan"
+                ? hasPlan
+                : inspectorTarget === "reconciliation"
+                  ? hasReconciliation
+                  : entry.response.length > 0) && (
+                <ResponseInspectorDialog
+                  open
+                  onOpenChange={handleInspectorOpenChange}
+                  entry={entry}
+                  nodeName={nodeName}
+                  timestamp={timestamp}
+                  plan={inspectorTarget === "plan" ? plan : null}
+                  isActivePlan={
+                    inspectorTarget === "plan" &&
+                    plan !== null &&
+                    plan.status === "draft" &&
+                    plan.id === activePlanId
+                  }
+                  canProceed={canInteract}
+                  onProceed={onProceedPlan}
+                  reconciliation={
+                    inspectorTarget === "reconciliation" ? reconciliation : null
+                  }
+                  isActiveReconciliation={
+                    inspectorTarget === "reconciliation" &&
+                    reconciliation !== null &&
+                    reconciliation.status === "pending" &&
+                    reconciliation.id === activeReconciliationId
+                  }
+                  canReconcile={canInteract && reconcilingId === null}
+                  isReconcileBusy={
+                    reconciliation !== null &&
+                    reconcilingId === reconciliation.id
+                  }
+                  onApplyReconciliation={onApplyReconciliation}
+                  onRevertReconciliation={onRevertReconciliation}
+                />
+              )}
           </MessageContent>
         </Message>
       </MessageScrollerItem>

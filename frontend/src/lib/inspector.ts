@@ -1,11 +1,8 @@
 /** Pure helpers for inspector draft diffs, tag merging, prompt formatting, and subtree counts. */
 
-import { readParentIdField, readTrimmedString } from "@/lib/payload";
+import { readTrimmedString } from "@/lib/payload";
 import type {
-  GraphEdge,
-  GraphNode,
   PromptStatus,
-  StagedChange,
   ToolCallRecord,
   ToolCallStatus,
 } from "@/types/cockpit";
@@ -106,6 +103,50 @@ const TOOL_STEP_COPY: Record<string, ToolStepCopy> = {
     },
     singularFallback: "nodes",
     pluralNoun: "nodes",
+    allowTargetHint: true,
+  },
+  ask_question: {
+    verbs: {
+      running: "Asking",
+      completed: "Asked",
+      error: "Failed to ask",
+      denied: "Denied asking",
+    },
+    singularFallback: "clarifying question",
+    pluralNoun: "clarifying questions",
+    allowTargetHint: false,
+  },
+  save_plan: {
+    verbs: {
+      running: "Drafting",
+      completed: "Drafted",
+      error: "Failed to draft",
+      denied: "Denied drafting",
+    },
+    singularFallback: "architecture plan",
+    pluralNoun: "architecture plans",
+    allowTargetHint: true,
+  },
+  unstage_changes: {
+    verbs: {
+      running: "Unstaging",
+      completed: "Unstaged",
+      error: "Failed to unstage",
+      denied: "Denied unstaging",
+    },
+    singularFallback: "preview change",
+    pluralNoun: "preview changes",
+    allowTargetHint: false,
+  },
+  save_reconciliation: {
+    verbs: {
+      running: "Summarizing",
+      completed: "Summarized",
+      error: "Failed to summarize",
+      denied: "Denied summarizing",
+    },
+    singularFallback: "reconciliation diff",
+    pluralNoun: "reconciliation diffs",
     allowTargetHint: true,
   },
 };
@@ -341,33 +382,6 @@ export function extractResponsePreview(markdown: string): ResponsePreview {
   };
 }
 
-/** Check exact element-by-element equality between two tag lists. */
-export function tagsEqual(left: string[], right: string[]): boolean {
-  if (left.length !== right.length) return false;
-  for (let i = 0; i < left.length; i += 1) {
-    if (left[i] !== right[i]) return false;
-  }
-  return true;
-}
-
-/** Split comma-separated input and append unique non-empty tags onto existing ones. */
-export function mergeTags(existing: string[], rawInput: string): string[] {
-  const candidates = rawInput
-    .split(",")
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0);
-  if (candidates.length === 0) return existing;
-  const seen = new Set(existing);
-  const next = [...existing];
-  for (const tag of candidates) {
-    if (!seen.has(tag)) {
-      seen.add(tag);
-      next.push(tag);
-    }
-  }
-  return next;
-}
-
 /** Format an ISO timestamp into HH:MM:SS for prompt turn headers. */
 export function formatTimestamp(iso: string): string {
   const date = new Date(iso);
@@ -434,7 +448,14 @@ export function getToolCallTargetHint(toolCall: ToolCallRecord): string | null {
   if (source && target) {
     return `${source.trim()} → ${target.trim()}`;
   }
-  for (const key of ["name", "node_id", "nodeId", "edge_id", "edgeId"] as const) {
+  for (const key of [
+    "name",
+    "title",
+    "node_id",
+    "nodeId",
+    "edge_id",
+    "edgeId",
+  ] as const) {
     const candidate = readTrimmedString(input[key]);
     if (candidate) {
       return candidate.trim();
@@ -521,144 +542,4 @@ export function getPromptStatusMeta(status: PromptStatus): PromptStatusMeta {
         className: "border-destructive/30 bg-destructive/10 text-destructive",
       };
   }
-}
-
-/** Collect rootId and all committed descendant node IDs in a subtree. */
-export function collectSubtreeNodeIds(
-  nodes: GraphNode[],
-  edges: GraphEdge[],
-  rootId: string,
-): Set<string> {
-  const subtree = new Set<string>([rootId]);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const node of nodes) {
-      if (
-        node.parentId &&
-        subtree.has(node.parentId) &&
-        !subtree.has(node.id)
-      ) {
-        subtree.add(node.id);
-        changed = true;
-      }
-    }
-    for (const edge of edges) {
-      if (
-        edge.kind === "hierarchy" &&
-        subtree.has(edge.source) &&
-        !subtree.has(edge.target)
-      ) {
-        subtree.add(edge.target);
-        changed = true;
-      }
-    }
-  }
-  return subtree;
-}
-
-/** Count pending/accepted/rejected staged diffs that reference a subtree being deleted. */
-export function countDependentStagedChanges(
-  subtreeNodeIds: Set<string>,
-  edges: GraphEdge[],
-  stagedChanges: StagedChange[],
-): number {
-  if (stagedChanges.length === 0 || subtreeNodeIds.size === 0) return 0;
-
-  const removedNodeIds = new Set<string>(subtreeNodeIds);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const change of stagedChanges) {
-      if (change.op !== "create_node") continue;
-      const parentId = readParentIdField(change.payload, false).value;
-      const createdId =
-        typeof change.payload.id === "string" && change.payload.id.length > 0
-          ? change.payload.id
-          : change.targetId;
-      if (
-        removedNodeIds.has(change.targetId) ||
-        removedNodeIds.has(createdId) ||
-        (parentId !== null && removedNodeIds.has(parentId))
-      ) {
-        if (change.targetId && !removedNodeIds.has(change.targetId)) {
-          removedNodeIds.add(change.targetId);
-          changed = true;
-        }
-        if (createdId && !removedNodeIds.has(createdId)) {
-          removedNodeIds.add(createdId);
-          changed = true;
-        }
-      }
-    }
-  }
-
-  const removedEdgeIds = new Set<string>();
-  for (const edge of edges) {
-    if (removedNodeIds.has(edge.source) || removedNodeIds.has(edge.target)) {
-      removedEdgeIds.add(edge.id);
-    }
-  }
-  for (const change of stagedChanges) {
-    if (change.op !== "create_edge") continue;
-    const source = change.payload.source;
-    const target = change.payload.target;
-    if (
-      (typeof source === "string" && removedNodeIds.has(source)) ||
-      (typeof target === "string" && removedNodeIds.has(target))
-    ) {
-      removedEdgeIds.add(change.targetId);
-      if (typeof change.payload.id === "string" && change.payload.id.length > 0) {
-        removedEdgeIds.add(change.payload.id);
-      }
-    }
-  }
-
-  let count = 0;
-  for (const change of stagedChanges) {
-    if (change.op === "create_node") {
-      const parentId = readParentIdField(change.payload, false).value;
-      const createdId = change.payload.id;
-      if (
-        removedNodeIds.has(change.targetId) ||
-        (typeof createdId === "string" && removedNodeIds.has(createdId)) ||
-        (parentId !== null && removedNodeIds.has(parentId))
-      ) {
-        count += 1;
-      }
-    } else if (change.op === "update_node") {
-      const parentId = readParentIdField(change.payload, false).value;
-      if (
-        removedNodeIds.has(change.targetId) ||
-        (parentId !== null && removedNodeIds.has(parentId))
-      ) {
-        count += 1;
-      }
-    } else if (change.op === "delete_node") {
-      if (removedNodeIds.has(change.targetId)) {
-        count += 1;
-      }
-    } else if (change.op === "create_edge") {
-      const source = change.payload.source;
-      const target = change.payload.target;
-      if (
-        removedEdgeIds.has(change.targetId) ||
-        (typeof source === "string" && removedNodeIds.has(source)) ||
-        (typeof target === "string" && removedNodeIds.has(target))
-      ) {
-        count += 1;
-      }
-    } else if (change.op === "delete_edge") {
-      const beforeSource = change.before?.source;
-      const beforeTarget = change.before?.target;
-      if (
-        removedEdgeIds.has(change.targetId) ||
-        (typeof beforeSource === "string" && removedNodeIds.has(beforeSource)) ||
-        (typeof beforeTarget === "string" && removedNodeIds.has(beforeTarget))
-      ) {
-        count += 1;
-      }
-    }
-  }
-  return count;
 }

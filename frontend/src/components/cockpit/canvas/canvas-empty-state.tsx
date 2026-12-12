@@ -1,9 +1,7 @@
 /** Empty-project and loading placeholder overlays for the cockpit canvas. */
 
-import { useState } from "react";
-import { Layers, Loader2, Plus, X } from "lucide-react";
+import { Layers, Loader2, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 
 interface CanvasEmptyStateProps {
   loading: boolean;
@@ -51,100 +49,34 @@ export function CanvasEmptyState({
   );
 }
 
-interface AddRootComponentActionProps {
-  onCreateRoot: (name: string) => Promise<void>;
-  inputClassName?: string;
+interface GetStartedPromptButtonProps {
+  onGetStarted: () => void;
 }
 
-/** Shared inline toggle button + input form for manually creating the root component. */
-export function AddRootComponentAction({
-  onCreateRoot,
-  inputClassName,
-}: AddRootComponentActionProps) {
-  const [isAdding, setIsAdding] = useState(false);
-  const [rootName, setRootName] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
-  const handleSubmit = async (): Promise<void> => {
-    if (isSubmitting) return;
-    setIsSubmitting(true);
-    try {
-      const cleaned = rootName.trim();
-      await onCreateRoot(cleaned.length > 0 ? cleaned : "Root Component");
-      setRootName("");
-      setIsAdding(false);
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  if (!isAdding) {
-    return (
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="gap-1.5 text-xs"
-        onClick={() => setIsAdding(true)}
-      >
-        <Plus className="size-3.5" />
-        <span>Add Root Component</span>
-      </Button>
-    );
-  }
-
+/** Action button that reveals the Agent panel and focuses the prompt composer. */
+export function GetStartedPromptButton({
+  onGetStarted,
+}: GetStartedPromptButtonProps) {
   return (
-    <div className={inputClassName ?? "flex w-full items-center gap-1.5"}>
-      <Input
-        value={rootName}
-        onChange={(event) => setRootName(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            void handleSubmit();
-          } else if (event.key === "Escape") {
-            setIsAdding(false);
-            setRootName("");
-          }
-        }}
-        placeholder="Root component name…"
-        className="h-7 bg-background text-xs"
-        autoFocus
-        disabled={isSubmitting}
-      />
-      <Button
-        type="button"
-        size="sm"
-        className="h-7 px-2.5 text-xs"
-        disabled={isSubmitting}
-        onClick={() => void handleSubmit()}
-      >
-        {isSubmitting ? <Loader2 className="size-3.5 animate-spin" /> : "Add"}
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        className="size-7 shrink-0"
-        onClick={() => {
-          setIsAdding(false);
-          setRootName("");
-        }}
-        aria-label="Cancel adding root component"
-      >
-        <X className="size-3.5" />
-      </Button>
-    </div>
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="text-xs"
+      onClick={onGetStarted}
+    >
+      <span>Get started</span>
+    </Button>
   );
 }
 
 interface EmptyProjectCanvasOverlayProps {
-  onCreateRoot: (name: string) => Promise<void>;
+  onGetStarted: () => void;
 }
 
-/** Centered empty-canvas hint and compact manual root component creator. */
+/** Centered empty-canvas hint and button directing focus to the Agent composer. */
 export function EmptyProjectCanvasOverlay({
-  onCreateRoot,
+  onGetStarted,
 }: EmptyProjectCanvasOverlayProps) {
   return (
     <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6">
@@ -153,12 +85,12 @@ export function EmptyProjectCanvasOverlay({
           <Layers className="size-4" />
         </span>
         <div className="space-y-1">
-          <p className="text-xs font-medium text-foreground">Empty canvas</p>
+          <p className="text-xs font-medium text-foreground">Empty Project</p>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Describe your architecture in the Agent panel to get started.
+            Describe what you want to build in the Agent panel.
           </p>
         </div>
-        <AddRootComponentAction onCreateRoot={onCreateRoot} />
+        <GetStartedPromptButton onGetStarted={onGetStarted} />
       </div>
     </div>
   );

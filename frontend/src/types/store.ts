@@ -4,18 +4,22 @@ import type { StoreApi } from "zustand";
 import type {
   ApplyStagedResponse,
   CockpitTab,
-  CreateNodeInput,
   CreateProjectInput,
   DiagramViewId,
   EdgeFilterMode,
   LayoutDirection,
   Project,
   ProjectSummary,
+  QuestionAnswer,
   StagedStatus,
-  UpdateNodeInput,
   WsClientCommand,
   WsConnectionStatus,
 } from "@/types/cockpit";
+
+export interface SendPromptOptions {
+  answeredEntryId?: string;
+  questionAnswers?: QuestionAnswer[];
+}
 
 /** Workspace panel identifier for collapsible cockpit panels. */
 export type WorkspacePanelId = "left" | "bottom" | "right";
@@ -40,6 +44,7 @@ export interface CockpitState {
   bottomPanelOpen: boolean;
   rightPanelOpen: boolean;
   expandNodePanelsRequestId: number;
+  focusPromptRequestId: number;
   panelToggleRequest: PanelToggleRequest | null;
   diagramView: DiagramViewId;
   architectureFocusNodeId: string | null;
@@ -52,20 +57,21 @@ export interface CockpitState {
   selectProject: (projectId: string) => Promise<void>;
   createProject: (input?: CreateProjectInput) => Promise<Project | null>;
   deleteProject: (projectId: string) => Promise<void>;
-  updateNode: (nodeId: string, input: UpdateNodeInput) => Promise<void>;
-  addChildNode: (
-    parentId: string | null,
-    input?: Partial<CreateNodeInput>,
-  ) => Promise<void>;
-  deleteNode: (nodeId: string) => Promise<void>;
   toggleCollapseNode: (nodeId: string) => Promise<void>;
-  deleteEdge: (edgeId: string) => Promise<void>;
-  flipEdge: (edgeId: string) => Promise<void>;
   sendPrompt: (
     nodeId: string | null,
     prompt: string,
     isolatedSession?: boolean,
+    options?: SendPromptOptions,
   ) => boolean;
+  proceedWithPlan: (
+    planId: string,
+    nodeId: string | null,
+    isolatedSession?: boolean,
+  ) => boolean;
+  exitPlanMode: () => Promise<boolean>;
+  applyReconciliation: (reconciliationId: string) => Promise<boolean>;
+  revertReconciliation: (reconciliationId: string) => Promise<boolean>;
   cancelPrompt: (nodeId?: string | null, isolatedSession?: boolean) => boolean;
   revertPrompt: (entryId: string) => Promise<boolean>;
   clearNodeContext: (nodeId: string) => Promise<boolean>;
@@ -82,6 +88,7 @@ export interface CockpitState {
   setBottomPanelOpen: (open: boolean) => void;
   setRightPanelOpen: (open: boolean) => void;
   requestExpandNodePanels: () => void;
+  requestFocusPrompt: () => void;
   requestTogglePanel: (panel: WorkspacePanelId) => void;
   setDiagramView: (view: DiagramViewId) => void;
   setArchitectureFocusNodeId: (nodeId: string | null) => void;

@@ -1,7 +1,7 @@
 /** Wide modal reader for inspecting formatted Markdown agent responses. */
 
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, X } from "lucide-react";
+import { Check, Copy, LoaderCircle, RotateCcw, X } from "lucide-react";
 import { HoverScrollArea } from "@/components/cockpit/hover-scroll-area";
 import { MarkdownContent } from "@/components/cockpit/markdown-content";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { copyTextToClipboard } from "@/lib/utils";
-import type { PromptEntry } from "@/types/cockpit";
+import type {
+  PlanDocument,
+  PromptEntry,
+  ReconciliationDocument,
+} from "@/types/cockpit";
 
 interface ResponseInspectorDialogProps {
   open: boolean;
@@ -22,10 +26,20 @@ interface ResponseInspectorDialogProps {
   entry: PromptEntry;
   nodeName: string;
   timestamp: string;
+  plan?: PlanDocument | null;
+  isActivePlan?: boolean;
+  canProceed?: boolean;
+  onProceed?: (planId: string) => void;
+  reconciliation?: ReconciliationDocument | null;
+  isActiveReconciliation?: boolean;
+  canReconcile?: boolean;
+  isReconcileBusy?: boolean;
+  onApplyReconciliation?: (reconciliationId: string) => void;
+  onRevertReconciliation?: (reconciliationId: string) => void;
 }
 
 /**
- * Modal dialog displaying full-width formatted Markdown for an agent prompt turn.
+ * Modal dialog displaying full-width formatted Markdown for an agent response, plan, or reconciliation.
  */
 export function ResponseInspectorDialog({
   open,
@@ -33,9 +47,34 @@ export function ResponseInspectorDialog({
   entry,
   nodeName,
   timestamp,
+  plan,
+  isActivePlan = false,
+  canProceed = false,
+  onProceed,
+  reconciliation,
+  isActiveReconciliation = false,
+  canReconcile = false,
+  isReconcileBusy = false,
+  onApplyReconciliation,
+  onRevertReconciliation,
 }: ResponseInspectorDialogProps) {
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
+  const markdownContent = plan
+    ? plan.markdown
+    : reconciliation
+      ? reconciliation.markdown
+      : entry.response;
+  const headerTitle = plan
+    ? plan.title
+    : reconciliation
+      ? reconciliation.title
+      : nodeName;
+  const headerKind = plan
+    ? "Plan"
+    : reconciliation
+      ? "Reconciliation"
+      : "Summary";
 
   useEffect(() => {
     return () => {
@@ -46,7 +85,7 @@ export function ResponseInspectorDialog({
   }, []);
 
   const handleCopy = async () => {
-    const ok = await copyTextToClipboard(entry.response);
+    const ok = await copyTextToClipboard(markdownContent);
     if (!ok) return;
     setCopied(true);
     if (copyTimerRef.current !== null) {
@@ -67,12 +106,12 @@ export function ResponseInspectorDialog({
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-4 py-2.5">
           <DialogHeader className="min-w-0 flex-1">
             <DialogTitle className="flex min-w-0 items-center gap-1.5 text-sm font-semibold">
-              <span className="shrink-0">Summary</span>
+              <span className="shrink-0">{headerKind}</span>
               <span className="shrink-0 font-normal text-muted-foreground">
                 -
               </span>
               <span className="min-w-0 truncate font-normal text-muted-foreground">
-                {nodeName}
+                {headerTitle}
               </span>
               {timestamp && (
                 <>
@@ -90,13 +129,65 @@ export function ResponseInspectorDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1.5">
+            {plan && isActivePlan && onProceed && (
+              <Button
+                type="button"
+                size="xs"
+                disabled={!canProceed}
+                onClick={() => {
+                  onProceed(plan.id);
+                  onOpenChange(false);
+                }}
+                className="h-7 cursor-pointer rounded-md bg-blue-600 px-2.5 text-xs font-medium text-white hover:bg-blue-500 dark:bg-blue-600 dark:hover:bg-blue-500"
+              >
+                Proceed
+              </Button>
+            )}
+
+            {reconciliation &&
+              isActiveReconciliation &&
+              onApplyReconciliation &&
+              onRevertReconciliation && (
+                <>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    disabled={!canReconcile || isReconcileBusy}
+                    onClick={() => {
+                      onRevertReconciliation(reconciliation.id);
+                      onOpenChange(false);
+                    }}
+                    className="h-7 cursor-pointer gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+                  >
+                    <RotateCcw className="size-3" />
+                    Revert
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    disabled={!canReconcile || isReconcileBusy}
+                    onClick={() => {
+                      onApplyReconciliation(reconciliation.id);
+                      onOpenChange(false);
+                    }}
+                    className="h-7 cursor-pointer gap-1 rounded-md bg-blue-600 px-2.5 text-xs font-medium text-white hover:bg-blue-500 dark:bg-blue-600 dark:hover:bg-blue-500"
+                  >
+                    {isReconcileBusy && (
+                      <LoaderCircle className="size-3 animate-spin" />
+                    )}
+                    Reconcile
+                  </Button>
+                </>
+              )}
+
             <Button
               type="button"
               variant="ghost"
               size="sm"
               onClick={() => void handleCopy()}
-              aria-label="Copy response markdown"
+              aria-label={plan ? "Copy plan markdown" : "Copy response markdown"}
               className="gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
             >
               {copied ? (
@@ -130,7 +221,7 @@ export function ResponseInspectorDialog({
 
         <HoverScrollArea className="min-h-0 flex-1 overflow-hidden">
           <div className="min-w-0 p-5">
-            <MarkdownContent content={entry.response} variant="reader" />
+            <MarkdownContent content={markdownContent} variant="reader" />
           </div>
         </HoverScrollArea>
       </DialogContent>

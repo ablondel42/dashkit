@@ -1,12 +1,6 @@
-/** Directional incoming/outgoing edge list rendered inside the Node Inspector. */
+/** Read-only directional incoming/outgoing edge list rendered inside the Node Inspector. */
 
-import {
-  ArrowLeft,
-  ArrowLeftRight,
-  ArrowRight,
-  Loader2,
-  X,
-} from "lucide-react";
+import { ArrowLeft, ArrowRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import type { GraphEdge, GraphNode } from "@/types/cockpit";
@@ -15,31 +9,17 @@ interface ConnectionListGroupProps {
   direction: "outgoing" | "incoming";
   edges: GraphEdge[];
   nodesById: Map<string, GraphNode>;
-  reverseRelationEdgeIds: Set<string>;
-  proposedEdgeIds?: Set<string>;
-  deletingEdgeId: string | null;
-  flippingEdgeId: string | null;
   onSelectNode: (nodeId: string) => void;
-  onFlipEdge: (edgeId: string) => Promise<void>;
-  onDeleteEdge: (edgeId: string) => Promise<void>;
 }
 
-/** Render a directional group of connected edges with navigation and flip/remove actions. */
+/** Render a read-only directional group of connected edges with click-to-jump navigation. */
 export function ConnectionListGroup({
   direction,
   edges,
   nodesById,
-  reverseRelationEdgeIds,
-  proposedEdgeIds,
-  deletingEdgeId,
-  flippingEdgeId,
   onSelectNode,
-  onFlipEdge,
-  onDeleteEdge,
 }: ConnectionListGroupProps) {
   if (edges.length === 0) return null;
-
-  const isBusy = deletingEdgeId !== null || flippingEdgeId !== null;
 
   return (
     <div className="space-y-1.5">
@@ -62,10 +42,6 @@ export function ConnectionListGroup({
                 ? "Hierarchy link"
                 : "Unlabeled flow";
           const isHierarchy = edge.kind === "hierarchy";
-          const isProposedEdge = Boolean(proposedEdgeIds?.has(edge.id));
-          const hasReverseRelation = reverseRelationEdgeIds.has(edge.id);
-          const isFlippingEdge = flippingEdgeId === edge.id;
-          const isDeletingEdge = deletingEdgeId === edge.id;
 
           return (
             <div
@@ -109,50 +85,6 @@ export function ConnectionListGroup({
                   {labelText}
                 </p>
               </div>
-
-              {!isProposedEdge && (
-                <div className="mt-0.5 flex shrink-0 items-center gap-0.5">
-                  {!isHierarchy && (
-                    <button
-                      type="button"
-                      disabled={isBusy || hasReverseRelation}
-                      onClick={() => void onFlipEdge(edge.id)}
-                      aria-label={
-                        hasReverseRelation
-                          ? `Two-way connection already exists (${neighborName})`
-                          : `Flip direction for ${labelText} (${neighborName})`
-                      }
-                      title={
-                        hasReverseRelation
-                          ? "Two-way connection already exists"
-                          : "Flip direction"
-                      }
-                      className="cursor-pointer rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
-                    >
-                      {isFlippingEdge ? (
-                        <Loader2 className="size-3 animate-spin" />
-                      ) : (
-                        <ArrowLeftRight className="size-3" />
-                      )}
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => void onDeleteEdge(edge.id)}
-                    aria-label={`Remove connection ${labelText} (${neighborName})`}
-                    title="Remove connection"
-                    className="cursor-pointer rounded p-1 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {isDeletingEdge ? (
-                      <Loader2 className="size-3 animate-spin" />
-                    ) : (
-                      <X className="size-3" />
-                    )}
-                  </button>
-                </div>
-              )}
             </div>
           );
         })}

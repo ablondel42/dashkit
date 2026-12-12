@@ -75,6 +75,7 @@ export const useCockpitStore = create<CockpitState>((set, get) => {
     bottomPanelOpen: true,
     rightPanelOpen: true,
     expandNodePanelsRequestId: 0,
+    focusPromptRequestId: 0,
     panelToggleRequest: null,
     diagramView: "architecture",
     architectureFocusNodeId: null,
@@ -109,6 +110,10 @@ export const useCockpitStore = create<CockpitState>((set, get) => {
     requestExpandNodePanels: () =>
       set((state) => ({
         expandNodePanelsRequestId: state.expandNodePanelsRequestId + 1,
+      })),
+    requestFocusPrompt: () =>
+      set((state) => ({
+        focusPromptRequestId: state.focusPromptRequestId + 1,
       })),
     requestTogglePanel: (panel) =>
       set((state) => ({

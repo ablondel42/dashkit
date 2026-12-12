@@ -14,6 +14,9 @@ StagedOp = Literal["create_node", "update_node", "delete_node", "create_edge", "
 StagedStatus = Literal["pending", "accepted", "rejected"]
 ToolCallStatus = Literal["running", "completed", "denied", "error"]
 PromptStatus = Literal["running", "completed", "error", "cancelled"]
+TurnMode = Literal["execute", "plan", "grill", "reconcile"]
+PlanStatus = Literal["draft", "approved", "superseded", "cancelled"]
+ReconciliationStatus = Literal["pending", "approved", "reverted", "superseded"]
 ApplyMode = Literal["all_non_rejected", "accepted_only"]
 
 
@@ -118,6 +121,47 @@ class SessionContextUsage(CamelModel):
     total_tokens: int | None = None
 
 
+class QuestionItem(CamelModel):
+    """Structured multiple-choice clarifying question rendered in chat."""
+
+    id: str
+    question: str
+    options: list[str] = Field(default_factory=list)
+    is_multi_select: bool = False
+
+
+class QuestionAnswer(CamelModel):
+    """User-submitted selection or custom text answering a clarifying question."""
+
+    question_id: str
+    selected_options: list[str] = Field(default_factory=list)
+    custom_text: str | None = None
+
+
+class PlanDocument(CamelModel):
+    """Persisted Markdown architecture plan generated during Plan mode."""
+
+    id: str
+    title: str
+    markdown: str
+    version: int = 1
+    status: PlanStatus = "draft"
+    created_at: str = Field(default_factory=utc_now_iso)
+
+
+class ReconciliationDocument(CamelModel):
+    """Persisted Markdown reconciliation diff summary generated during Reconcile mode."""
+
+    id: str
+    title: str
+    summary: str = ""
+    markdown: str
+    version: int = 1
+    status: ReconciliationStatus = "pending"
+    staged_change_count: int = 0
+    created_at: str = Field(default_factory=utc_now_iso)
+
+
 class PromptEntry(CamelModel):
     """History entry capturing a user prompt and streamed agent turn outcome."""
 
@@ -132,16 +176,30 @@ class PromptEntry(CamelModel):
     error: str | None = None
     can_revert: bool = False
     context_usage: SessionContextUsage | None = None
+    mode: TurnMode = "execute"
+    commands: list[str] = Field(default_factory=list)
+    questions: list[QuestionItem] = Field(default_factory=list)
+    question_answers: list[QuestionAnswer] = Field(default_factory=list)
+    answered_by_entry_id: str | None = None
+    plan: PlanDocument | None = None
+    reconciliation: ReconciliationDocument | None = None
     created_at: str = Field(default_factory=utc_now_iso)
 
 
 class PromptCheckpoint(CamelModel):
-    """Pre-prompt snapshot of committed graph and staged changes for direct undo."""
+    """Pre-prompt snapshot of committed graph, staging, plan, and reconciliation state."""
 
     project_name: str
     nodes: list[GraphNode] = Field(default_factory=list)
     edges: list[GraphEdge] = Field(default_factory=list)
     staged_changes: list[StagedChange] = Field(default_factory=list)
+    plan_mode: bool = False
+    active_plan_id: str | None = None
+    grill_active: bool = False
+    reconciliation_mode: bool = False
+    active_reconciliation_id: str | None = None
+    reconciliation_baseline_id: str | None = None
+    pending_context_notes: list[str] = Field(default_factory=list)
 
 
 class ProjectSummary(CamelModel):
@@ -166,6 +224,13 @@ class Project(CamelModel):
     edges: list[GraphEdge] = Field(default_factory=list)
     staged_changes: list[StagedChange] = Field(default_factory=list)
     prompt_history: list[PromptEntry] = Field(default_factory=list)
+    plan_mode: bool = False
+    active_plan_id: str | None = None
+    grill_active: bool = False
+    reconciliation_mode: bool = False
+    active_reconciliation_id: str | None = None
+    reconciliation_baseline_id: str | None = None
+    pending_context_notes: list[str] = Field(default_factory=list)
     created_at: str = Field(default_factory=utc_now_iso)
     updated_at: str = Field(default_factory=utc_now_iso)
 
@@ -267,6 +332,44 @@ class ReportToolResultRequest(CamelModel):
     input: dict[str, Any] | None = None
     status: ToolCallStatus
     output: str | None = None
+
+
+class AskQuestionPayload(CamelModel):
+    """Single clarifying question payload submitted from MCP ask_question."""
+
+    question: str
+    options: list[str]
+    is_multi_select: bool = False
+
+
+class AskQuestionsRequest(CamelModel):
+    """Internal request payload attaching clarifying questions to the active turn."""
+
+    scope: str | None = None
+    questions: list[AskQuestionPayload]
+
+
+class SavePlanRequest(CamelModel):
+    """Internal request payload attaching a Markdown architecture plan to the active turn."""
+
+    scope: str | None = None
+    title: str
+    markdown: str
+
+
+class SaveReconciliationRequest(CamelModel):
+    """Internal request payload attaching a reconciliation summary to the active turn."""
+
+    scope: str | None = None
+    title: str
+    summary: str = ""
+    markdown: str
+
+
+class UnstageChangesRequest(CamelModel):
+    """Internal request payload removing previously staged preview changes."""
+
+    change_ids: list[str]
 
 
 class HealthResponse(CamelModel):

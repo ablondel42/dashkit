@@ -178,6 +178,9 @@ export function createWsEventDispatcher(set: CockpitSet): {
         return;
 
       case "agent.turn_started":
+      case "agent.questions":
+      case "agent.plan":
+      case "agent.reconciliation":
       case "agent.usage":
       case "agent.turn_finished":
       case "agent.error":
@@ -297,6 +300,19 @@ export function applyWsServerEvent(
           runningNodeIds: nextRunning,
           activeProject: {
             ...syncedProject,
+            ...(event.planMode !== undefined ? { planMode: event.planMode } : {}),
+            ...(event.activePlanId !== undefined
+              ? { activePlanId: event.activePlanId }
+              : {}),
+            ...(event.grillActive !== undefined
+              ? { grillActive: event.grillActive }
+              : {}),
+            ...(event.reconciliationMode !== undefined
+              ? { reconciliationMode: event.reconciliationMode }
+              : {}),
+            ...(event.activeReconciliationId !== undefined
+              ? { activeReconciliationId: event.activeReconciliationId }
+              : {}),
             promptHistory: nextHistory,
           },
         };
@@ -361,6 +377,105 @@ export function applyWsServerEvent(
           runningNodeIds: nextRunning,
           activeProject: {
             ...state.activeProject,
+            promptHistory: nextHistory,
+          },
+        };
+      });
+      return;
+    }
+
+    case "agent.questions": {
+      set((state) => {
+        if (!state.activeProject) return state;
+        const nextHistory = upsertPromptEntry(
+          state.activeProject.promptHistory,
+          event.entryId,
+          event.nodeId,
+          (existing) => ({
+            ...existing,
+            questions: event.questions,
+          }),
+        );
+        return {
+          activeProject: {
+            ...state.activeProject,
+            promptHistory: nextHistory,
+          },
+        };
+      });
+      return;
+    }
+
+    case "agent.plan": {
+      set((state) => {
+        if (!state.activeProject) return state;
+        const withPlan = upsertPromptEntry(
+          state.activeProject.promptHistory,
+          event.entryId,
+          event.nodeId,
+          (existing) => ({
+            ...existing,
+            plan: event.plan,
+          }),
+        );
+        const nextHistory = withPlan.map((entry) => {
+          if (
+            entry.id !== event.entryId &&
+            entry.plan &&
+            entry.plan.status === "draft"
+          ) {
+            return {
+              ...entry,
+              plan: { ...entry.plan, status: "superseded" as const },
+            };
+          }
+          return entry;
+        });
+        return {
+          activeProject: {
+            ...state.activeProject,
+            activePlanId: event.activePlanId,
+            grillActive: false,
+            promptHistory: nextHistory,
+          },
+        };
+      });
+      return;
+    }
+
+    case "agent.reconciliation": {
+      set((state) => {
+        if (!state.activeProject) return state;
+        const withRec = upsertPromptEntry(
+          state.activeProject.promptHistory,
+          event.entryId,
+          event.nodeId,
+          (existing) => ({
+            ...existing,
+            reconciliation: event.reconciliation,
+          }),
+        );
+        const nextHistory = withRec.map((entry) => {
+          if (
+            entry.id !== event.entryId &&
+            entry.reconciliation &&
+            entry.reconciliation.status === "pending"
+          ) {
+            return {
+              ...entry,
+              reconciliation: {
+                ...entry.reconciliation,
+                status: "superseded" as const,
+              },
+            };
+          }
+          return entry;
+        });
+        return {
+          activeProject: {
+            ...state.activeProject,
+            reconciliationMode: true,
+            activeReconciliationId: event.activeReconciliationId,
             promptHistory: nextHistory,
           },
         };
@@ -435,6 +550,19 @@ export function applyWsServerEvent(
         return {
           activeProject: {
             ...state.activeProject,
+            ...(event.planMode !== undefined ? { planMode: event.planMode } : {}),
+            ...(event.activePlanId !== undefined
+              ? { activePlanId: event.activePlanId }
+              : {}),
+            ...(event.grillActive !== undefined
+              ? { grillActive: event.grillActive }
+              : {}),
+            ...(event.reconciliationMode !== undefined
+              ? { reconciliationMode: event.reconciliationMode }
+              : {}),
+            ...(event.activeReconciliationId !== undefined
+              ? { activeReconciliationId: event.activeReconciliationId }
+              : {}),
             promptHistory: nextHistory,
           },
           runningNodeIds: nextRunning,

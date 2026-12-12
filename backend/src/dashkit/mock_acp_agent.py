@@ -287,7 +287,186 @@ class MockACPAgent(Agent):
                 None,
             )
 
-            if "refine_proposed" in text:
+            is_grill_mode = "STRICT PLAN/GRILL MODE" in text
+            is_plan_mode = "STRICT PLAN MODE" in text
+            is_reconcile_mode = "INTERACTIVE MODIFICATION & RECONCILIATION" in text
+            is_plan_refine = "Current Plan (" in text
+            ready_for_plan = (
+                "ready_for_plan" in text
+                or "PostgreSQL" in text
+                or "Cosmos DB" in text
+            )
+
+            if (is_grill_mode or is_plan_mode) and "try_stage_in_plan" in text:
+                perm = await self._conn.request_permission(
+                    session_id=session_id,
+                    tool_call=ToolCallUpdate(
+                        tool_call_id=f"tc-stage-denied-{session.turn_count}",
+                        name="dashkit:stage_create_node",
+                        title="stage_create_node",
+                        kind="other",
+                        status="pending",
+                        raw_input={"name": "Blocked Node"},
+                    ),
+                    options=[
+                        PermissionOption(option_id="allow", name="Allow", kind="allow_once"),
+                        PermissionOption(option_id="reject", name="Reject", kind="reject_once"),
+                    ],
+                )
+                if perm.outcome.outcome != "cancelled" and (
+                    getattr(perm.outcome, "option_id", None) == "allow"
+                ):
+                    raise RuntimeError("Expected stage_create_node denial during Plan mode")
+
+            if is_reconcile_mode and "pure_question" in text:
+                summary = (
+                    f"Read-only architecture answer "
+                    f"(session={session_id}, turn={session.turn_count})."
+                )
+            elif is_reconcile_mode and "reconcile_modify" in text:
+                await self._call_tracked_mcp_tool(
+                    session_id,
+                    mcp_session,
+                    f"tc-rec-upd-{session.turn_count}",
+                    "stage_update_node",
+                    {
+                        "node_id": "api-gateway",
+                        "description": "Updated API Gateway with rate limits",
+                        "tags": ["gateway", "rate-limit"],
+                        "summary": "Update API Gateway description and tags",
+                    },
+                )
+                await self._call_tracked_mcp_tool(
+                    session_id,
+                    mcp_session,
+                    f"tc-rec-ask-{session.turn_count}",
+                    "ask_question",
+                    {
+                        "questions": [
+                            {
+                                "question": (
+                                    "Should Auth Service also be updated for rate-limit tokens?"
+                                ),
+                                "options": [
+                                    "(Recommended) Update Auth Service to match",
+                                    "Keep Auth Service unchanged",
+                                ],
+                                "is_multi_select": False,
+                            }
+                        ]
+                    },
+                )
+                summary = "Staged API Gateway preview and asked reconciliation question."
+            elif is_reconcile_mode and "reconcile_unstage" in text:
+                auth_chg_ids = [
+                    c["id"]
+                    for c in graph.get("stagedChanges", [])
+                    if c.get("op") == "update_node" and c.get("targetId") == "auth-service"
+                ]
+                if auth_chg_ids:
+                    await self._call_tracked_mcp_tool(
+                        session_id,
+                        mcp_session,
+                        f"tc-rec-unstage-{session.turn_count}",
+                        "unstage_changes",
+                        {"change_ids": auth_chg_ids},
+                    )
+                saved_rec = await self._call_tracked_mcp_tool(
+                    session_id,
+                    mcp_session,
+                    f"tc-rec-save2-{session.turn_count}",
+                    "save_reconciliation",
+                    {
+                        "title": "API Gateway Only Update",
+                        "summary": "Removed Auth Service update; keeping only API Gateway.",
+                        "markdown": (
+                            "# API Gateway Only Update\n\n"
+                            "- **api-gateway**: Updated description & tags\n"
+                        ),
+                    },
+                )
+                summary = f"Refined reconciliation {saved_rec.get('reconciliationId')}."
+            elif is_reconcile_mode and "Update Auth Service" in text:
+                await self._call_tracked_mcp_tool(
+                    session_id,
+                    mcp_session,
+                    f"tc-rec-auth-{session.turn_count}",
+                    "stage_update_node",
+                    {
+                        "node_id": "auth-service",
+                        "description": "Auth Service enforcing rate-limit JWT claims",
+                        "summary": "Update Auth Service to match API Gateway",
+                    },
+                )
+                saved_rec = await self._call_tracked_mcp_tool(
+                    session_id,
+                    mcp_session,
+                    f"tc-rec-save-{session.turn_count}",
+                    "save_reconciliation",
+                    {
+                        "title": "API Gateway & Auth Update",
+                        "summary": "Update API Gateway and Auth Service for rate limiting.",
+                        "markdown": (
+                            "# API Gateway & Auth Update\n\n"
+                            "- **api-gateway**: Updated description & tags\n"
+                            "- **auth-service**: Enforces rate-limit JWT claims\n"
+                        ),
+                    },
+                )
+                summary = f"Published reconciliation {saved_rec.get('reconciliationId')}."
+            elif is_grill_mode and not ready_for_plan:
+                await self._call_tracked_mcp_tool(
+                    session_id,
+                    mcp_session,
+                    f"tc-ask-{session.turn_count}",
+                    "ask_question",
+                    {
+                        "questions": [
+                            {
+                                "question": (
+                                    "Which primary data store should back document flows?"
+                                ),
+                                "options": [
+                                    "(Recommended) PostgreSQL + TimescaleDB",
+                                    "Azure Cosmos DB",
+                                    "MongoDB Atlas",
+                                ],
+                                "is_multi_select": False,
+                            }
+                        ]
+                    },
+                )
+                summary = "Presented clarifying question before drafting the architecture plan."
+            elif is_plan_mode or (is_grill_mode and ready_for_plan):
+                version_label = "v2" if is_plan_refine else "v1"
+                plan_markdown = (
+                    "# React Document Operations Architecture Plan\n\n"
+                    f"Revision: {version_label}\n\n"
+                    "## Components\n"
+                    "- **React Dashboard** (`frontend`) — Root operations UI\n"
+                    "- **API Gateway** (`service`) — Query and REST façade\n"
+                    "- **Auth Service** (`service`) — Token issuance and validation\n"
+                    + (
+                        "- **Dead-Letter Inspector** (`frontend`) — Refined audit table\n"
+                        if is_plan_refine
+                        else ""
+                    )
+                )
+                saved_plan = await self._call_tracked_mcp_tool(
+                    session_id,
+                    mcp_session,
+                    f"tc-plan-{session.turn_count}",
+                    "save_plan",
+                    {
+                        "title": "React Document Operations Plan",
+                        "markdown": plan_markdown,
+                    },
+                )
+                summary = (
+                    f"Saved architecture plan {saved_plan.get('planId')} "
+                    f"(v{saved_plan.get('version')})."
+                )
+            elif "refine_proposed" in text:
                 focused_id = existing_root
                 for line in text.splitlines():
                     if line.startswith("- id: "):

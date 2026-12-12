@@ -759,3 +759,57 @@ def discard_staged_changes(project: Project) -> Project:
     """Clear all queued staged changes without mutating committed graph state."""
     project.staged_changes = []
     return project
+
+
+def unstage_changes(project: Project, change_ids: list[str]) -> list[str]:
+    """Remove specified staged changes (plus dependent staged entries) from staging."""
+    requested = {cid.strip() for cid in change_ids if isinstance(cid, str) and cid.strip()}
+    if not requested or not project.staged_changes:
+        return []
+
+    to_remove = {c.id for c in project.staged_changes if c.id in requested}
+    if not to_remove:
+        return []
+
+    removed_node_ids: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        for change in project.staged_changes:
+            if change.id in to_remove and change.op == "create_node":
+                if change.target_id not in removed_node_ids:
+                    removed_node_ids.add(change.target_id)
+                    changed = True
+                raw_id = change.payload.get("id")
+                if isinstance(raw_id, str) and raw_id and raw_id not in removed_node_ids:
+                    removed_node_ids.add(raw_id)
+                    changed = True
+
+        if not removed_node_ids:
+            continue
+
+        for change in project.staged_changes:
+            if change.id in to_remove:
+                continue
+            if change.op == "create_node":
+                parent_id = _read_payload_parent_id(change.payload)
+                if parent_id is not None and parent_id in removed_node_ids:
+                    to_remove.add(change.id)
+                    changed = True
+            elif change.op in ("update_node", "delete_node"):
+                parent_id = _read_payload_parent_id(change.payload)
+                if change.target_id in removed_node_ids or (
+                    parent_id is not None and parent_id in removed_node_ids
+                ):
+                    to_remove.add(change.id)
+                    changed = True
+            elif change.op == "create_edge":
+                src = change.payload.get("source")
+                dst = change.payload.get("target")
+                if src in removed_node_ids or dst in removed_node_ids:
+                    to_remove.add(change.id)
+                    changed = True
+
+    removed_in_order = [c.id for c in project.staged_changes if c.id in to_remove]
+    project.staged_changes = [c for c in project.staged_changes if c.id not in to_remove]
+    return removed_in_order

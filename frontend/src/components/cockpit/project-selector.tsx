@@ -205,8 +205,7 @@ export function ProjectSelector() {
           <DialogHeader>
             <DialogTitle>Create Architecture Project</DialogTitle>
             <DialogDescription>
-              Starts with an empty canvas ready to prompt the agent or add
-              components manually.
+              Starts with an empty canvas ready to prompt the agent.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleCreateSubmit} className="grid gap-4">

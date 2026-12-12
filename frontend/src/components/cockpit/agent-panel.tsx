@@ -1,6 +1,14 @@
 /** Right-hand collapsible Agent chat panel built on shadcn AI Elements Chat primitives. */
 
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { ScrollArea as ScrollAreaPrimitive } from "@base-ui/react/scroll-area";
 import {
@@ -9,11 +17,26 @@ import {
   MessageCircleDashed,
   Sparkles,
   Square,
+  X,
 } from "lucide-react";
 import {
   AgentTurnMessages,
   ContextUsageIndicator,
 } from "@/components/cockpit/agent/agent-turn-messages";
+import { SlashCommandMenu } from "@/components/cockpit/agent/slash-command-menu";
+import {
+  composePromptWithCommands,
+  consumeSlashTrigger,
+  detectSlashTrigger,
+  extractLeadingSlashCommands,
+  getMatchingSlashCommands,
+  getSlashCommandById,
+  mergeSlashCommandIds,
+} from "@/lib/slash-commands";
+import type {
+  SlashCommandId,
+  SlashCommandItem,
+} from "@/lib/slash-commands";
 import {
   HoverScrollBar,
   HoverScrollBottomBlur,
@@ -47,26 +70,51 @@ import { useCockpitStore } from "@/store/useCockpitStore";
 import type {
   GraphNode,
   PromptEntry,
+  QuestionAnswer,
   WsConnectionStatus,
 } from "@/types/cockpit";
 
 interface AgentMessageListProps {
   history: PromptEntry[];
   projectName: string;
+  planMode: boolean;
+  activePlanId: string | null;
+  reconciliationMode: boolean;
+  activeReconciliationId: string | null;
+  reconcilingId: string | null;
   nodeNamesById: Map<string, string>;
   isRunning: boolean;
+  canInteract: boolean;
   revertingEntryId: string | null;
   onUndoPrompt: (entry: PromptEntry) => Promise<void>;
+  onSubmitQuestionAnswers: (
+    answeredEntryId: string,
+    answers: QuestionAnswer[],
+    promptText: string,
+  ) => void;
+  onProceedPlan: (planId: string) => void;
+  onApplyReconciliation: (reconciliationId: string) => void;
+  onRevertReconciliation: (reconciliationId: string) => void;
 }
 
 /** Memoized chat thread viewport isolated from composer input state updates. */
 const AgentMessageList = memo(function AgentMessageList({
   history,
   projectName,
+  planMode,
+  activePlanId,
+  reconciliationMode,
+  activeReconciliationId,
+  reconcilingId,
   nodeNamesById,
   isRunning,
+  canInteract,
   revertingEntryId,
   onUndoPrompt,
+  onSubmitQuestionAnswers,
+  onProceedPlan,
+  onApplyReconciliation,
+  onRevertReconciliation,
 }: AgentMessageListProps) {
   if (history.length === 0) {
     return (
@@ -117,9 +165,19 @@ const AgentMessageList = memo(function AgentMessageList({
                     key={entry.id}
                     entry={entry}
                     nodeName={entryTitle}
+                    planMode={planMode}
+                    activePlanId={activePlanId}
+                    reconciliationMode={reconciliationMode}
+                    activeReconciliationId={activeReconciliationId}
+                    reconcilingId={reconcilingId}
+                    canInteract={canInteract}
                     isUndoDisabled={isRunning || revertingEntryId !== null}
                     isReverting={revertingEntryId === entry.id}
                     onUndoPrompt={onUndoPrompt}
+                    onSubmitQuestionAnswers={onSubmitQuestionAnswers}
+                    onProceedPlan={onProceedPlan}
+                    onApplyReconciliation={onApplyReconciliation}
+                    onRevertReconciliation={onRevertReconciliation}
                   />
                 );
               })}
@@ -136,6 +194,10 @@ const AgentMessageList = memo(function AgentMessageList({
 
 interface AgentPanelBodyProps {
   projectName: string;
+  planMode: boolean;
+  activePlanId: string | null;
+  reconciliationMode: boolean;
+  activeReconciliationId: string | null;
   selectedNode: GraphNode | null;
   nodeNamesById: Map<string, string>;
   history: PromptEntry[];
@@ -146,6 +208,10 @@ interface AgentPanelBodyProps {
 /** Render the active project's unified chat thread and target-aware InputGroup composer. */
 function AgentPanelBody({
   projectName,
+  planMode,
+  activePlanId,
+  reconciliationMode,
+  activeReconciliationId,
   selectedNode,
   nodeNamesById,
   history,
@@ -153,22 +219,64 @@ function AgentPanelBody({
   wsStatus,
 }: AgentPanelBodyProps) {
   const storeError = useCockpitStore((state) => state.error);
+  const rightPanelOpen = useCockpitStore((state) => state.rightPanelOpen);
+  const focusPromptRequestId = useCockpitStore(
+    (state) => state.focusPromptRequestId,
+  );
   const sendPrompt = useCockpitStore((state) => state.sendPrompt);
+  const proceedWithPlan = useCockpitStore((state) => state.proceedWithPlan);
+  const applyReconciliation = useCockpitStore(
+    (state) => state.applyReconciliation,
+  );
+  const revertReconciliation = useCockpitStore(
+    (state) => state.revertReconciliation,
+  );
   const cancelPrompt = useCockpitStore((state) => state.cancelPrompt);
   const revertPrompt = useCockpitStore((state) => state.revertPrompt);
 
   const [promptText, setPromptText] = useState("");
+  const [selectedCommands, setSelectedCommands] = useState<SlashCommandId[]>(
+    [],
+  );
+  const [caretIndex, setCaretIndex] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [slashSelectedIndex, setSlashSelectedIndex] = useState(0);
   const [revertingEntryId, setRevertingEntryId] = useState<string | null>(null);
+  const [reconcilingId, setReconcilingId] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const hasComposerDraftRef = useRef(false);
+  const lastFocusPromptRequestRef = useRef(focusPromptRequestId);
+  const pendingPromptFocusRef = useRef(false);
+
+  useEffect(() => {
+    hasComposerDraftRef.current =
+      promptText.trim().length > 0 || selectedCommands.length > 0;
+  }, [promptText, selectedCommands]);
+
+  useEffect(() => {
+    if (focusPromptRequestId !== lastFocusPromptRequestRef.current) {
+      lastFocusPromptRequestRef.current = focusPromptRequestId;
+      pendingPromptFocusRef.current = true;
+    }
+    if (!pendingPromptFocusRef.current || !rightPanelOpen) return;
+    pendingPromptFocusRef.current = false;
+
+    const frame = requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusPromptRequestId, rightPanelOpen]);
 
   useLayoutEffect(() => {
     textareaRef.current?.dispatchEvent(new Event("scroll"));
   }, [promptText]);
 
   const targetName = selectedNode?.name ?? projectName;
+  const canInteract = wsStatus === "connected" && !isRunning;
   const canSendPrompt =
-    wsStatus === "connected" && promptText.trim().length > 0 && !isRunning;
+    canInteract &&
+    (promptText.trim().length > 0 || selectedCommands.length > 0);
   const activeScope = selectedNode?.isolatedSession
     ? `node:${selectedNode.id}`
     : "project";
@@ -177,17 +285,126 @@ function AgentPanelBody({
     (entry) => entry.status === "running",
   );
 
+  const slashTrigger =
+    !isRunning && !slashDismissed
+      ? detectSlashTrigger(promptText, caretIndex, selectedCommands)
+      : null;
+  const slashMatches = useMemo(
+    () => getMatchingSlashCommands(slashTrigger),
+    [slashTrigger],
+  );
+  const safeSlashIndex =
+    slashMatches.length > 0
+      ? Math.min(slashSelectedIndex, slashMatches.length - 1)
+      : 0;
+
+  const handleSelectSlashCommand = useCallback(
+    (item: SlashCommandItem): void => {
+      if (!slashTrigger) return;
+      const { nextText, nextCaret } = consumeSlashTrigger(
+        promptText,
+        slashTrigger,
+      );
+      setSelectedCommands((prev) => mergeSlashCommandIds(prev, [item.id]));
+      setPromptText(nextText);
+      setCaretIndex(nextCaret);
+      setSlashDismissed(false);
+      setSlashSelectedIndex(0);
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(nextCaret, nextCaret);
+      });
+    },
+    [promptText, slashTrigger],
+  );
+
+  const handleRemoveSelectedCommand = (id: SlashCommandId): void => {
+    if (isRunning) return;
+    setSelectedCommands((prev) => prev.filter((item) => item !== id));
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
+  };
+
   const handleSendPrompt = (): void => {
     if (!canSendPrompt) return;
+    const composedPrompt = composePromptWithCommands(
+      selectedCommands,
+      promptText,
+    );
+    if (!composedPrompt) return;
     const sent = sendPrompt(
       selectedNode?.id ?? null,
-      promptText.trim(),
+      composedPrompt,
       selectedNode?.isolatedSession,
     );
     if (sent) {
       setPromptText("");
+      setSelectedCommands([]);
+      setCaretIndex(0);
+      setSlashDismissed(false);
+      setSlashSelectedIndex(0);
     }
   };
+
+  const handleSubmitQuestionAnswers = useCallback(
+    (answeredEntryId: string, answers: QuestionAnswer[], text: string): void => {
+      if (!canInteract) return;
+      sendPrompt(
+        selectedNode?.id ?? null,
+        text,
+        selectedNode?.isolatedSession,
+        { answeredEntryId, questionAnswers: answers },
+      );
+    },
+    [
+      canInteract,
+      selectedNode?.id,
+      selectedNode?.isolatedSession,
+      sendPrompt,
+    ],
+  );
+
+  const handleProceedPlan = useCallback(
+    (planId: string): void => {
+      if (!canInteract) return;
+      proceedWithPlan(
+        planId,
+        selectedNode?.id ?? null,
+        selectedNode?.isolatedSession,
+      );
+    },
+    [
+      canInteract,
+      proceedWithPlan,
+      selectedNode?.id,
+      selectedNode?.isolatedSession,
+    ],
+  );
+
+  const handleApplyReconciliation = useCallback(
+    (reconciliationId: string): void => {
+      if (!canInteract || reconcilingId !== null) return;
+      setReconcilingId(reconciliationId);
+      void applyReconciliation(reconciliationId).finally(() => {
+        setReconcilingId(null);
+      });
+    },
+    [applyReconciliation, canInteract, reconcilingId],
+  );
+
+  const handleRevertReconciliation = useCallback(
+    (reconciliationId: string): void => {
+      if (!canInteract || reconcilingId !== null) return;
+      setReconcilingId(reconciliationId);
+      void revertReconciliation(reconciliationId).finally(() => {
+        setReconcilingId(null);
+      });
+    },
+    [canInteract, reconcilingId, revertReconciliation],
+  );
 
   const handleUndoPrompt = useCallback(
     async (entry: PromptEntry): Promise<void> => {
@@ -195,10 +412,14 @@ function AgentPanelBody({
       setRevertingEntryId(entry.id);
       try {
         const reverted = await revertPrompt(entry.id);
-        if (reverted) {
-          setPromptText((current) =>
-            current.trim().length === 0 ? entry.prompt : current,
+        if (reverted && !hasComposerDraftRef.current) {
+          const { extracted, remainingText } = extractLeadingSlashCommands(
+            entry.prompt,
+            true,
           );
+          setSelectedCommands(extracted);
+          setPromptText(remainingText);
+          setCaretIndex(remainingText.length);
         }
       } finally {
         setRevertingEntryId(null);
@@ -215,6 +436,44 @@ function AgentPanelBody({
   const handlePromptKeyDown = (
     event: KeyboardEvent<HTMLTextAreaElement>,
   ): void => {
+    if (slashMatches.length > 0 && !event.nativeEvent.isComposing) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setSlashSelectedIndex((safeSlashIndex + 1) % slashMatches.length);
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setSlashSelectedIndex(
+          (safeSlashIndex - 1 + slashMatches.length) % slashMatches.length,
+        );
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setSlashDismissed(true);
+        return;
+      }
+      if ((event.key === "Tab" || event.key === "Enter") && !event.shiftKey) {
+        event.preventDefault();
+        handleSelectSlashCommand(slashMatches[safeSlashIndex]);
+        return;
+      }
+    }
+
+    if (
+      event.key === "Backspace" &&
+      selectedCommands.length > 0 &&
+      !event.nativeEvent.isComposing
+    ) {
+      const target = event.currentTarget;
+      if (target.selectionStart === 0 && target.selectionEnd === 0) {
+        event.preventDefault();
+        setSelectedCommands((prev) => prev.slice(0, -1));
+        return;
+      }
+    }
+
     if (
       event.key === "Enter" &&
       !event.shiftKey &&
@@ -225,6 +484,10 @@ function AgentPanelBody({
     }
   };
 
+  const syncCaretFromTarget = (target: HTMLTextAreaElement): void => {
+    setCaretIndex(target.selectionStart ?? target.value.length);
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Chat Thread Viewport */}
@@ -232,10 +495,20 @@ function AgentPanelBody({
         <AgentMessageList
           history={history}
           projectName={projectName}
+          planMode={planMode}
+          activePlanId={activePlanId}
+          reconciliationMode={reconciliationMode}
+          activeReconciliationId={activeReconciliationId}
+          reconcilingId={reconcilingId}
           nodeNamesById={nodeNamesById}
           isRunning={isRunning}
+          canInteract={canInteract}
           revertingEntryId={revertingEntryId}
           onUndoPrompt={handleUndoPrompt}
+          onSubmitQuestionAnswers={handleSubmitQuestionAnswers}
+          onProceedPlan={handleProceedPlan}
+          onApplyReconciliation={handleApplyReconciliation}
+          onRevertReconciliation={handleRevertReconciliation}
         />
       </div>
 
@@ -251,8 +524,13 @@ function AgentPanelBody({
         <form
           ref={formRef}
           onSubmit={handleSubmit}
-          className="w-full"
+          className="relative w-full"
         >
+          <SlashCommandMenu
+            items={slashMatches}
+            selectedIndex={safeSlashIndex}
+            onSelect={handleSelectSlashCommand}
+          />
           <InputGroup
             className={cn(
               "rounded-xl focus-within:border-input! focus-within:ring-0!",
@@ -260,6 +538,41 @@ function AgentPanelBody({
                 "has-disabled:bg-transparent! has-disabled:opacity-100! dark:has-disabled:bg-input/30!",
             )}
           >
+            {selectedCommands.length > 0 && (
+              <InputGroupAddon
+                align="block-start"
+                onClick={(event) => {
+                  if (!(event.target as HTMLElement).closest("button")) {
+                    textareaRef.current?.focus();
+                  }
+                }}
+                className="flex-wrap gap-1.5 px-2.5 pt-2 pb-0"
+              >
+                {selectedCommands.map((cmdId) => {
+                  const item = getSlashCommandById(cmdId);
+                  const Icon = item.icon;
+                  return (
+                    <span
+                      key={cmdId}
+                      className="inline-flex h-6 items-center gap-1 rounded-md border border-blue-500/40 bg-blue-500/15 pr-1 pl-2 font-mono text-[11px] font-medium text-blue-600 dark:text-blue-400"
+                    >
+                      <Icon className="size-3 shrink-0" />
+                      <span>{item.command}</span>
+                      <button
+                        type="button"
+                        disabled={isRunning}
+                        onClick={() => handleRemoveSelectedCommand(cmdId)}
+                        aria-label={`Remove ${item.command} command`}
+                        title={`Remove ${item.command}`}
+                        className="inline-flex size-4 cursor-pointer items-center justify-center rounded-sm transition-colors hover:bg-blue-500/20 disabled:pointer-events-none disabled:opacity-40"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </span>
+                  );
+                })}
+              </InputGroupAddon>
+            )}
             <ScrollAreaPrimitive.Root
               data-slot="scroll-area"
               className="relative w-full min-w-0 overflow-hidden rounded-t-[inherit]"
@@ -277,11 +590,44 @@ function AgentPanelBody({
                   <InputGroupTextarea
                     ref={textareaRef}
                     value={promptText}
-                    onChange={(event) => setPromptText(event.target.value)}
+                    onChange={(event) => {
+                      const rawValue = event.target.value;
+                      const rawCaret =
+                        event.target.selectionStart ?? rawValue.length;
+                      const { extracted, remainingText } =
+                        extractLeadingSlashCommands(rawValue);
+                      if (extracted.length > 0) {
+                        const strippedLen = rawValue.length - remainingText.length;
+                        const nextCaret = Math.max(0, rawCaret - strippedLen);
+                        setSelectedCommands((prev) =>
+                          mergeSlashCommandIds(prev, extracted),
+                        );
+                        setPromptText(remainingText);
+                        setCaretIndex(nextCaret);
+                        setSlashDismissed(false);
+                        setSlashSelectedIndex(0);
+                        requestAnimationFrame(() => {
+                          const el = textareaRef.current;
+                          if (!el) return;
+                          el.setSelectionRange(nextCaret, nextCaret);
+                        });
+                        return;
+                      }
+                      setPromptText(rawValue);
+                      setCaretIndex(rawCaret);
+                      setSlashDismissed(false);
+                      setSlashSelectedIndex(0);
+                    }}
+                    onClick={(event) => syncCaretFromTarget(event.currentTarget)}
+                    onKeyUp={(event) => syncCaretFromTarget(event.currentTarget)}
+                    onSelect={(event) => syncCaretFromTarget(event.currentTarget)}
                     onKeyDown={handlePromptKeyDown}
                     placeholder={`Message ${targetName}…`}
                     aria-label={`Message ${targetName}`}
-                    className="no-scrollbar min-h-14 max-h-[calc(10lh+1rem+1px)] w-full pr-3 text-xs leading-relaxed"
+                    className={cn(
+                      "no-scrollbar max-h-[calc(10lh+1rem+1px)] w-full pr-3 text-xs leading-relaxed",
+                      selectedCommands.length > 0 ? "min-h-11" : "min-h-14",
+                    )}
                     disabled={isRunning}
                   />
                 }
@@ -410,6 +756,10 @@ export function AgentPanel() {
         <AgentPanelBody
           key={activeProject.id}
           projectName={activeProject.name}
+          planMode={Boolean(activeProject.planMode)}
+          activePlanId={activeProject.activePlanId ?? null}
+          reconciliationMode={Boolean(activeProject.reconciliationMode)}
+          activeReconciliationId={activeProject.activeReconciliationId ?? null}
           selectedNode={selectedNode}
           nodeNamesById={nodeNamesById}
           history={history}

@@ -3,6 +3,7 @@
 import * as api from "@/lib/api";
 import {
   buildGraphMutationPatch,
+  buildStagingMutationPatch,
   deriveRunningNodeIds,
   ensureRootExpanded,
   ensureRunningNode,
@@ -23,6 +24,10 @@ import type {
 
 type PromptActionKeys =
   | "sendPrompt"
+  | "proceedWithPlan"
+  | "exitPlanMode"
+  | "applyReconciliation"
+  | "revertReconciliation"
   | "cancelPrompt"
   | "revertPrompt"
   | "clearNodeContext";
@@ -34,7 +39,7 @@ export function createPromptActions(
   bridge: StoreSocketBridge,
 ): Pick<CockpitState, PromptActionKeys> {
   return {
-    sendPrompt: (nodeId, prompt, isolatedSession) => {
+    sendPrompt: (nodeId, prompt, isolatedSession, options) => {
       const trimmed = prompt.trim();
       if (trimmed.length === 0) return false;
       const sent = bridge.sendCommand({
@@ -43,6 +48,12 @@ export function createPromptActions(
         prompt: trimmed,
         diagramView: get().diagramView,
         ...(isolatedSession !== undefined ? { isolatedSession } : {}),
+        ...(options?.answeredEntryId !== undefined
+          ? { answeredEntryId: options.answeredEntryId }
+          : {}),
+        ...(options?.questionAnswers !== undefined
+          ? { questionAnswers: options.questionAnswers }
+          : {}),
       });
 
       if (!sent) {
@@ -58,6 +69,81 @@ export function createPromptActions(
           : state.activeProject,
       }));
       return true;
+    },
+
+    proceedWithPlan: (planId, nodeId, isolatedSession) => {
+      const sent = bridge.sendCommand({
+        type: "plan.proceed",
+        planId,
+        nodeId,
+        diagramView: get().diagramView,
+        ...(isolatedSession !== undefined ? { isolatedSession } : {}),
+      });
+
+      if (!sent) {
+        set({ error: "Not connected to project WebSocket" });
+        return false;
+      }
+
+      set((state) => ({
+        error: null,
+        runningNodeIds: ensureRunningNode(state.runningNodeIds, nodeId),
+      }));
+      return true;
+    },
+
+    exitPlanMode: async () => {
+      const projectId = get().activeProject?.id;
+      if (!projectId) return false;
+      try {
+        const updated = await api.exitPlanMode(projectId);
+        set((state) => ({
+          ...buildGraphMutationPatch(state, updated),
+          error: null,
+        }));
+        return true;
+      } catch (error) {
+        set({ error: toErrorMessage(error) });
+        return false;
+      }
+    },
+
+    applyReconciliation: async (reconciliationId) => {
+      const projectId = get().activeProject?.id;
+      if (!projectId) return false;
+      try {
+        const result = await api.applyReconciliation(
+          projectId,
+          reconciliationId,
+        );
+        set((state) => ({
+          ...buildStagingMutationPatch(state, result.project),
+          error: null,
+        }));
+        return true;
+      } catch (error) {
+        set({ error: toErrorMessage(error) });
+        return false;
+      }
+    },
+
+    revertReconciliation: async (reconciliationId) => {
+      const projectId = get().activeProject?.id;
+      if (!projectId) return false;
+      try {
+        const updated = await api.revertReconciliation(
+          projectId,
+          reconciliationId,
+        );
+        set((state) => ({
+          ...buildGraphMutationPatch(state, updated),
+          error: null,
+        }));
+        return true;
+      } catch (error) {
+        set({ error: toErrorMessage(error) });
+        return false;
+      }
     },
 
     cancelPrompt: (nodeId, isolatedSession) => {

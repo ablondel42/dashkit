@@ -1,11 +1,4 @@
-/** Shared draft, session-scope, and prompt-status types for the Node Inspector. */
-
-/** Local unsaved field overrides keyed by node form fields. */
-export interface NodeDraftOverrides {
-  name?: string;
-  description?: string;
-  tags?: string[];
-}
+/** Shared session-scope and prompt-status types for the Node Inspector. */
 
 /** Normalized prompt session scope label and isolation flag. */
 export interface SessionScopeMeta {
