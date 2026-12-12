@@ -13,10 +13,10 @@ import type {
 export const DIAGRAM_VIEWS: readonly DiagramViewMeta[] = [
   {
     id: "architecture",
-    label: "Architecture / Container",
-    shortLabel: "Architecture",
+    label: "Components",
+    shortLabel: "Components",
     description:
-      "Centered system overview with top-level containers arranged radially",
+      "Centered system overview with top-level components arranged radially",
     supportsDirection: false,
     supportsEdgeFilter: false,
   },
