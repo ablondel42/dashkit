@@ -133,7 +133,9 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
     event.stopPropagation();
     if (event.detail > 1) return;
     setArchitectureFocusNodeId(isTopRoot ? null : node.id);
-    setSelectedNodeId(node.id, { focusCanvas: true });
+    setSelectedNodeId(isTopRoot ? null : node.id, {
+      focusCanvas: !isTopRoot,
+    });
   };
 
   const handleStopDoubleClick = (event: MouseEvent<HTMLButtonElement>) => {

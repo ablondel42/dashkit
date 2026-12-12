@@ -91,18 +91,27 @@ export function useCanvasInteractions({
 
   const handleNodeClick: NodeMouseHandler<CockpitCanvasNode> = useCallback(
     (_event, node) => {
-      const targetNodeId =
-        node.type === "miniSatellite"
-          ? (node.data.nodeId ?? node.data.parentId)
-          : node.id;
       const { activeTab } = useCockpitStore.getState();
-      setSelectedNodeId(targetNodeId, { focusCanvas: true });
+      if (
+        diagramView === "architecture" &&
+        node.type === "cockpit" &&
+        !node.data.node.parentId &&
+        !node.data.isAncestor
+      ) {
+        setSelectedNodeId(null);
+      } else {
+        const targetNodeId =
+          node.type === "miniSatellite"
+            ? (node.data.nodeId ?? node.data.parentId)
+            : node.id;
+        setSelectedNodeId(targetNodeId, { focusCanvas: true });
+      }
       if (activeTab === "review") {
         setActiveTab("inspector");
       }
       scheduleNodePanelsOpen(node);
     },
-    [scheduleNodePanelsOpen, setActiveTab, setSelectedNodeId],
+    [diagramView, scheduleNodePanelsOpen, setActiveTab, setSelectedNodeId],
   );
 
   const handleSelectionChange = useCallback(
@@ -110,6 +119,17 @@ export function useCanvasInteractions({
       if (nodes.length === 1) {
         const picked = nodes[0] as CockpitCanvasNode | undefined;
         if (!picked || picked.type === "miniSatellite") return;
+        if (
+          diagramView === "architecture" &&
+          picked.type === "cockpit" &&
+          !picked.data.node.parentId &&
+          !picked.data.isAncestor
+        ) {
+          if (useCockpitStore.getState().selectedNodeId !== null) {
+            setSelectedNodeId(null);
+          }
+          return;
+        }
         if (picked.id !== useCockpitStore.getState().selectedNodeId) {
           const { activeTab } = useCockpitStore.getState();
           setSelectedNodeId(picked.id, {
@@ -122,7 +142,7 @@ export function useCanvasInteractions({
         }
       }
     },
-    [scheduleNodePanelsOpen, setActiveTab, setSelectedNodeId],
+    [diagramView, scheduleNodePanelsOpen, setActiveTab, setSelectedNodeId],
   );
 
   const handleNodeDoubleClick: NodeMouseHandler<CockpitCanvasNode> =
@@ -135,6 +155,12 @@ export function useCanvasInteractions({
             if (node.data.nodeId && node.data.hasChildren) {
               setArchitectureFocusNodeId(node.data.nodeId);
               setSelectedNodeId(node.data.nodeId, { focusCanvas: true });
+            } else if (
+              !node.data.nodeId &&
+              node.data.parentId === (breadcrumbs[0]?.id ?? null)
+            ) {
+              setArchitectureFocusNodeId(null);
+              setSelectedNodeId(null);
             } else {
               const targetSelectId = node.data.nodeId ?? node.data.parentId;
               setArchitectureFocusNodeId(node.data.parentId);
@@ -155,7 +181,9 @@ export function useCanvasInteractions({
             : null;
           setHoveredNode(null);
           setArchitectureFocusNodeId(targetFocusId);
-          setSelectedNodeId(node.data.node.id, { focusCanvas: true });
+          setSelectedNodeId(targetFocusId, {
+            focusCanvas: targetFocusId !== null,
+          });
           return;
         }
 
@@ -186,6 +214,7 @@ export function useCanvasInteractions({
         }
       },
       [
+        breadcrumbs,
         clearPendingPanelsExpand,
         diagramView,
         setArchitectureFocusNodeId,
@@ -222,9 +251,11 @@ export function useCanvasInteractions({
     breadcrumbs.length > 1;
 
   const handleNavigateBreadcrumb = useCallback(
-    (targetId: string) => {
-      setArchitectureFocusNodeId(targetId);
-      setSelectedNodeId(targetId, { focusCanvas: true });
+    (targetId: string, isTopRoot: boolean) => {
+      setArchitectureFocusNodeId(isTopRoot ? null : targetId);
+      setSelectedNodeId(isTopRoot ? null : targetId, {
+        focusCanvas: !isTopRoot,
+      });
     },
     [setArchitectureFocusNodeId, setSelectedNodeId],
   );
@@ -250,7 +281,7 @@ export function useCanvasInteractions({
       if (document.querySelector('[role="dialog"], [role="menu"]')) {
         return;
       }
-      handleNavigateBreadcrumb(parentBreadcrumb.id);
+      handleNavigateBreadcrumb(parentBreadcrumb.id, breadcrumbs.length === 2);
     };
 
     window.addEventListener("keydown", handleKeyDown);

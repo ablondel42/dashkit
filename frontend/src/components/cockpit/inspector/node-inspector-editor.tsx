@@ -29,13 +29,16 @@ export function NodeInspectorEditor({
     hasChildren: boolean,
     isExpanding: boolean,
   ): void => {
-    const targetFocusId = !targetNode.parentId
-      ? null
-      : hasChildren
-        ? isExpanding
-          ? targetNode.id
-          : targetNode.parentId
-        : targetNode.parentId;
+    if (!targetNode.parentId) {
+      setArchitectureFocusNodeId(null);
+      setSelectedNodeId(null);
+      return;
+    }
+    const targetFocusId = hasChildren
+      ? isExpanding
+        ? targetNode.id
+        : targetNode.parentId
+      : targetNode.parentId;
     setArchitectureFocusNodeId(targetFocusId);
     setSelectedNodeId(targetNode.id, { focusCanvas: true });
   };

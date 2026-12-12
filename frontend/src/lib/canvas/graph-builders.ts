@@ -429,7 +429,10 @@ export function buildArchitectureFlowGraph(options: {
             node: graphNode,
             diagramView: "architecture",
             isFocusedSubtreeRoot: projection.isSubtree,
-            parentFocusId: parentBreadcrumb?.id ?? null,
+            parentFocusId:
+              projection.breadcrumbs.length > 2
+                ? (parentBreadcrumb?.id ?? null)
+                : null,
             parentFocusName: parentBreadcrumb?.name,
             directChildCount:
               projection.directChildCountById.get(previewNode.id) ?? 0,
