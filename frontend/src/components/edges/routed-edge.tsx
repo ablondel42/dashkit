@@ -156,7 +156,10 @@ function RoutedEdgeInner({
             : 0.82;
 
   if (ghostState === "proposed") {
-    stroke = "#10b981";
+    stroke =
+      isSelectionFocused || isSubtleSelectionFocused
+        ? "var(--selection-accent)"
+        : "#10b981";
     strokeDasharray = isHierarchy ? "5 5" : "6 6";
     opacity = 1;
   } else if (ghostState === "deleted") {

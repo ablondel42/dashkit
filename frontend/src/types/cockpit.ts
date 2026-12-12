@@ -30,7 +30,7 @@ export type LayoutDirection = "DOWN" | "RIGHT";
 export type EdgeFilterMode = "all" | "hierarchy" | "relation";
 export type GhostDiffKind = "proposed" | "modified" | "deleted";
 export type WsConnectionStatus = "connecting" | "connected" | "disconnected";
-export type CockpitTab = "inspector" | "review";
+export type CockpitTab = "inspector" | "connections" | "review";
 
 export interface GraphNode {
   id: string;
@@ -209,6 +209,8 @@ export interface CockpitNodeData extends Record<string, unknown> {
 
 export interface MiniSatelliteNodeData extends Record<string, unknown> {
   parentId: string;
+  nodeId?: string;
+  overflowNodeIds?: string[];
   label: string;
   ghostState: GhostDiffKind | null;
   overflowCount?: number;
@@ -216,6 +218,7 @@ export interface MiniSatelliteNodeData extends Record<string, unknown> {
   subtleHighlighted?: boolean;
   selectionHighlighted?: boolean;
   subtleSelectionHighlighted?: boolean;
+  isSelectionTarget?: boolean;
   entranceKey?: string;
   entranceReady?: boolean;
   entranceDelayMs?: number;

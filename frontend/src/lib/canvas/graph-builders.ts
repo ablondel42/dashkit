@@ -209,7 +209,7 @@ export function hasNodeDoubleClickAction(
   diagramView: DiagramViewId,
 ): boolean {
   if (node.type !== "cockpit") {
-    return false;
+    return diagramView === "architecture";
   }
 
   if (!node.data.node.parentId) {
@@ -399,6 +399,7 @@ export function buildArchitectureFlowGraph(options: {
         focusable: false,
         data: {
           parentId: container.id,
+          nodeId: child.id,
           label:
             child.ghostState === "proposed"
               ? `${child.name} (Proposed)`
@@ -449,6 +450,7 @@ export function buildArchitectureFlowGraph(options: {
         focusable: false,
         data: {
           parentId: container.id,
+          overflowNodeIds: overflowChildren.map((child) => child.id),
           label: `+${overflowChildren.length} more component${overflowChildren.length === 1 ? "" : "s"}`,
           ghostState: overflowGhostState,
           overflowCount: overflowChildren.length,

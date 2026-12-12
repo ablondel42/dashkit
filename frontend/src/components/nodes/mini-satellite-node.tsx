@@ -19,6 +19,7 @@ function MiniSatelliteNodeInner({ data }: NodeProps<MiniSatelliteFlowNode>) {
     subtleHighlighted = false,
     selectionHighlighted = false,
     subtleSelectionHighlighted = false,
+    isSelectionTarget = false,
     entranceKey,
     entranceReady = true,
     entranceDelayMs = 0,
@@ -56,31 +57,34 @@ function MiniSatelliteNodeInner({ data }: NodeProps<MiniSatelliteFlowNode>) {
           title={label}
           aria-label={label}
           className={cn(
-            "flex size-8 cursor-default select-none items-center justify-center rounded-full border border-border bg-card shadow-xs transition-all",
+            "flex size-8 cursor-pointer select-none items-center justify-center rounded-full border border-border bg-card shadow-xs transition-all",
             ghostState === "proposed" &&
               "border-dashed border-emerald-500/85 shadow-xs dark:border-emerald-500/85",
             ghostState === "modified" &&
               "border-dashed border-amber-500/85",
             ghostState === "deleted" &&
               "border-dashed border-destructive/80 opacity-65",
-            selectionHighlighted &&
-              (ghostState === "proposed"
-                ? "border-emerald-500 shadow-sm dark:border-emerald-400"
-                : !ghostState &&
-                  "border-blue-500 shadow-sm dark:border-blue-400"),
-            !selectionHighlighted &&
+            isSelectionTarget &&
+              ghostState !== "deleted" &&
+              "border-blue-500 ring-2 ring-blue-500/30 shadow-md dark:border-blue-400 dark:ring-blue-400/30",
+            !isSelectionTarget &&
+              selectionHighlighted &&
+              ghostState !== "deleted" &&
+              "border-blue-500 shadow-sm dark:border-blue-400",
+            !isSelectionTarget &&
+              !selectionHighlighted &&
               highlighted &&
               (ghostState === "proposed"
                 ? "border-emerald-500 shadow-sm dark:border-emerald-400"
                 : !ghostState && "border-foreground/75 shadow-sm"),
-            !selectionHighlighted &&
+            !isSelectionTarget &&
+              !selectionHighlighted &&
               !highlighted &&
               subtleSelectionHighlighted &&
-              (ghostState === "proposed"
-                ? "border-emerald-500/95 shadow-xs dark:border-emerald-400/95"
-                : !ghostState &&
-                  "border-blue-500/55 shadow-xs dark:border-blue-400/55"),
-            !selectionHighlighted &&
+              ghostState !== "deleted" &&
+              "border-blue-500/55 shadow-xs dark:border-blue-400/55",
+            !isSelectionTarget &&
+              !selectionHighlighted &&
               !highlighted &&
               !subtleSelectionHighlighted &&
               subtleHighlighted &&
@@ -93,9 +97,11 @@ function MiniSatelliteNodeInner({ data }: NodeProps<MiniSatelliteFlowNode>) {
             <span
               className={cn(
                 "flex size-full items-center justify-center rounded-full text-[10px] font-semibold tracking-tight",
-                ghostState === "proposed"
-                  ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
-                  : "bg-muted/80 text-muted-foreground",
+                isSelectionTarget && ghostState !== "deleted"
+                  ? "bg-blue-500/15 text-blue-600 dark:text-blue-400"
+                  : ghostState === "proposed"
+                    ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                    : "bg-muted/80 text-muted-foreground",
               )}
             >
               +{overflowCount}
@@ -104,13 +110,15 @@ function MiniSatelliteNodeInner({ data }: NodeProps<MiniSatelliteFlowNode>) {
             <span
               className={cn(
                 "flex size-full items-center justify-center rounded-full",
-                ghostState === "proposed"
-                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                  : ghostState === "modified"
-                    ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                    : ghostState === "deleted"
-                      ? "bg-destructive/10 text-destructive"
-                      : "bg-muted/70 text-foreground/75",
+                isSelectionTarget && ghostState !== "deleted"
+                  ? "bg-blue-500/15 text-blue-600 dark:text-blue-400"
+                  : ghostState === "proposed"
+                    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                    : ghostState === "modified"
+                      ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                      : ghostState === "deleted"
+                        ? "bg-destructive/10 text-destructive"
+                        : "bg-muted/70 text-foreground/75",
               )}
             >
               <Box

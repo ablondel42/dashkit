@@ -14,24 +14,23 @@ export function NodeSpecSection({
   description,
   tags,
 }: NodeSpecSectionProps) {
+  const trimmedDescription = description.trim();
+
   return (
     <section className="space-y-3">
-      <div className="flex items-center justify-between">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-          Specifications
-        </h3>
-      </div>
-
       <div className="space-y-2.5 text-xs leading-relaxed">
         <div className="wrap-break-word">
-          <span className="font-medium text-foreground">Component: </span>
-          <span className="text-foreground/90">{name}</span>
+          <span className="font-medium text-foreground">Name: </span>
+          <span className="text-muted-foreground">{name}</span>
         </div>
 
-        <div className="whitespace-pre-wrap wrap-break-word">
+        <div
+          title={trimmedDescription.length > 0 ? trimmedDescription : undefined}
+          className="line-clamp-2 text-muted-foreground wrap-break-word"
+        >
           <span className="font-medium text-foreground">Description: </span>
-          <span className="text-muted-foreground">
-            {description.trim().length > 0 ? description : "—"}
+          <span>
+            {trimmedDescription.length > 0 ? trimmedDescription : "—"}
           </span>
         </div>
 

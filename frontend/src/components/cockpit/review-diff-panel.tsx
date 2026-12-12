@@ -4,7 +4,7 @@ import { useCallback, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCheck,
-  GitCompareArrows,
+  GitBranch,
   Loader2,
   Trash2,
   X,
@@ -304,7 +304,7 @@ export function ReviewDiffPanel() {
       {nodeChanges.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
           <div className="flex size-10 items-center justify-center rounded-full border border-border bg-muted/50 text-muted-foreground">
-            <GitCompareArrows className="size-5" />
+            <GitBranch className="size-5" />
           </div>
           {stagedChanges.length === 0 ? (
             <div className="space-y-1">

@@ -1,17 +1,16 @@
-/** Left-panel inspector container projecting selected node spec and connections. */
+/** Left-panel inspector container projecting selected node specifications and explorer. */
 
 import { useMemo } from "react";
 import { Layers, MousePointerClick } from "lucide-react";
 import { GetStartedPromptButton } from "@/components/cockpit/canvas/canvas-empty-state";
 import { NodeInspectorEditor } from "@/components/cockpit/inspector/node-inspector-editor";
 import { useSelectedNode } from "@/hooks/use-selected-node";
-import { buildConnectionGraphIndex } from "@/lib/connection-chains";
 import { findRootNode } from "@/store/helpers";
 import { useCockpitStore } from "@/store/useCockpitStore";
 
 /**
  * Node inspector panel for inspecting architecture specifications
- * and connections for the selected canvas node.
+ * and navigating the project's component explorer.
  */
 export function NodeInspector() {
   const activeProjectId = useCockpitStore(
@@ -23,12 +22,6 @@ export function NodeInspector() {
   const { preview, selectedNode } = useSelectedNode();
 
   const previewNodes = useMemo(() => preview?.nodes ?? [], [preview]);
-  const previewEdges = useMemo(() => preview?.edges ?? [], [preview]);
-
-  const connectionIndex = useMemo(
-    () => buildConnectionGraphIndex(previewNodes, previewEdges),
-    [previewNodes, previewEdges],
-  );
 
   const fallbackRootNode = useMemo(
     () => findRootNode(previewNodes) ?? previewNodes[0] ?? null,
@@ -65,8 +58,7 @@ export function NodeInspector() {
             No node selected
           </p>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Select a node on the canvas to inspect its specifications and
-            connections.
+            Select a node on the canvas to inspect its specifications.
           </p>
         </div>
       </div>
@@ -75,9 +67,9 @@ export function NodeInspector() {
 
   return (
     <NodeInspectorEditor
-      key={inspectedNode.id}
+      projectKey={activeProjectId ?? "none"}
       node={inspectedNode}
-      connectionIndex={connectionIndex}
+      nodes={previewNodes}
     />
   );
 }

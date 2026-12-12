@@ -55,6 +55,15 @@ function ConnectionSubgroup({
 }) {
   if (edges.length === 0) return null;
 
+  const reserveChevronSlot =
+    direction === "outgoing" &&
+    kind === "hierarchy" &&
+    edges.some((edge) =>
+      (index.outgoingByKind.hierarchy.get(edge.target) ?? []).some(
+        (nextEdge) => nextEdge.target !== selectedNodeId,
+      ),
+    );
+
   return (
     <Collapsible open={open} onOpenChange={onOpenChange} className="space-y-1">
       <CollapsibleTrigger className="group/subgroup-trigger flex w-full cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground">
@@ -74,6 +83,7 @@ function ConnectionSubgroup({
             edge={edge}
             index={index}
             bulkExpandCommand={bulkExpandCommand}
+            reserveChevronSlot={reserveChevronSlot}
             onSelectNode={onSelectNode}
           />
         ))}

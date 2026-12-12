@@ -1,7 +1,7 @@
 /** Flat borderless connection row, inline Flow connector, and Hierarchy lineage components. */
 
 import { useState } from "react";
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -37,6 +37,7 @@ interface ConnectionChainRowProps {
   edge: GraphEdge;
   index: ConnectionGraphIndex;
   bulkExpandCommand?: ConnectionBulkExpandCommand | null;
+  reserveChevronSlot?: boolean;
   onSelectNode: (nodeId: string) => void;
 }
 
@@ -67,10 +68,15 @@ function NodeJumpButton({
   name: string;
   onSelectNode: (nodeId: string) => void;
 }) {
+  const handleClick = (event: MouseEvent<HTMLButtonElement>): void => {
+    event.stopPropagation();
+    onSelectNode(nodeId);
+  };
+
   return (
     <button
       type="button"
-      onClick={() => onSelectNode(nodeId)}
+      onClick={handleClick}
       title={`Jump to ${name}`}
       className="cursor-pointer text-left text-xs font-medium text-foreground transition-colors hover:text-primary hover:underline wrap-break-word"
     >
@@ -176,12 +182,19 @@ function HierarchyEdgeInline({
 }
 
 /** Render a compact chevron trigger to expand or collapse deeper hierarchy hops. */
-function ChainExpandButton({ label }: { label: string }) {
+function ChainExpandButton({
+  label,
+  onClick,
+}: {
+  label: string;
+  onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
+}) {
   return (
     <CollapsibleTrigger
       aria-label={label}
       title={label}
-      className="group/row-trigger mt-0.5 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+      onClick={onClick}
+      className="group/row-trigger flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
     >
       <ChevronRight className="size-3.5 transition-transform duration-150 group-aria-expanded/row-trigger:rotate-90" />
     </CollapsibleTrigger>
@@ -256,6 +269,7 @@ function OutgoingHierarchyBranchItem({
   visited,
   index,
   bulkExpandCommand,
+  reserveChevronSlot = false,
   onSelectNode,
 }: {
   entry: OutgoingChildEntry;
@@ -263,6 +277,7 @@ function OutgoingHierarchyBranchItem({
   visited: ReadonlySet<string>;
   index: ConnectionGraphIndex;
   bulkExpandCommand?: ConnectionBulkExpandCommand | null;
+  reserveChevronSlot?: boolean;
   onSelectNode: (nodeId: string) => void;
 }) {
   const [localToggle, setLocalToggle] = useState<{
@@ -276,6 +291,12 @@ function OutgoingHierarchyBranchItem({
       : (bulkExpandCommand?.open ?? false);
   const handleOpenChange = (nextOpen: boolean): void => {
     setLocalToggle({ seq: commandSeq, open: nextOpen });
+  };
+  const handleTriggerClick = (event: MouseEvent<HTMLButtonElement>): void => {
+    event.stopPropagation();
+  };
+  const handleToggleRow = (): void => {
+    handleOpenChange(!open);
   };
 
   if (entry.isCycle) {
@@ -305,10 +326,24 @@ function OutgoingHierarchyBranchItem({
     <Collapsible
       open={open}
       onOpenChange={handleOpenChange}
-      className="space-y-1"
+      className="space-y-0.5"
     >
-      <div className="flex items-start justify-between gap-1.5 py-0.5">
-        <div className="min-w-0 flex-1">
+      <div
+        onClick={entry.hasFurtherHops ? handleToggleRow : undefined}
+        className={cn(
+          "flex items-start gap-1 rounded-md px-1 py-1 transition-colors hover:bg-muted/40",
+          entry.hasFurtherHops && "cursor-pointer",
+        )}
+      >
+        {entry.hasFurtherHops ? (
+          <ChainExpandButton
+            label={`Expand ${entry.targetName} connections`}
+            onClick={handleTriggerClick}
+          />
+        ) : reserveChevronSlot ? (
+          <span className="size-5 shrink-0" aria-hidden="true" />
+        ) : null}
+        <div className="min-w-0 flex-1 py-0.5">
           <HierarchyEdgeInline
             parentId={parentNodeId}
             parentName={parentName}
@@ -319,13 +354,10 @@ function OutgoingHierarchyBranchItem({
             onSelectNode={onSelectNode}
           />
         </div>
-        {entry.hasFurtherHops && (
-          <ChainExpandButton label={`Expand ${entry.targetName} connections`} />
-        )}
       </div>
 
       {open && entry.hasFurtherHops && (
-        <CollapsibleContent className="pt-0.5">
+        <CollapsibleContent className="pt-0.5 pl-2.5">
           <OutgoingHierarchyTreeBranch
             nodeId={entry.targetId}
             visited={nextVisited}
@@ -366,8 +398,12 @@ function OutgoingHierarchyTreeBranch({
 
   if (entries.length === 0) return null;
 
+  const reserveChevronSlot = entries.some(
+    (item) => !item.isCycle && item.hasFurtherHops,
+  );
+
   return (
-    <div className="space-y-1 border-l border-border/70 pl-2.5">
+    <div className="space-y-0.5 border-l border-border/70 pl-2">
       {entries.map((entry) => (
         <OutgoingHierarchyBranchItem
           key={entry.edge.id}
@@ -376,6 +412,7 @@ function OutgoingHierarchyTreeBranch({
           visited={visited}
           index={index}
           bulkExpandCommand={bulkExpandCommand}
+          reserveChevronSlot={reserveChevronSlot}
           onSelectNode={onSelectNode}
         />
       ))}
@@ -391,6 +428,7 @@ export function ConnectionChainRow({
   edge,
   index,
   bulkExpandCommand,
+  reserveChevronSlot = false,
   onSelectNode,
 }: ConnectionChainRowProps) {
   const [localToggle, setLocalToggle] = useState<{
@@ -404,6 +442,12 @@ export function ConnectionChainRow({
       : (bulkExpandCommand?.open ?? false);
   const handleOpenChange = (nextOpen: boolean): void => {
     setLocalToggle({ seq: commandSeq, open: nextOpen });
+  };
+  const handleTriggerClick = (event: MouseEvent<HTMLButtonElement>): void => {
+    event.stopPropagation();
+  };
+  const handleToggleRow = (): void => {
+    handleOpenChange(!open);
   };
 
   if (direction === "incoming" && kind === "hierarchy") {
@@ -462,10 +506,24 @@ export function ConnectionChainRow({
     <Collapsible
       open={open}
       onOpenChange={handleOpenChange}
-      className="rounded-md px-1.5 py-1 transition-colors hover:bg-muted/40"
+      className="space-y-0.5"
     >
-      <div className="flex items-start justify-between gap-1.5">
-        <div className="min-w-0 flex-1">
+      <div
+        onClick={hasDeeperHops ? handleToggleRow : undefined}
+        className={cn(
+          "flex items-start gap-1 rounded-md px-1 py-1 transition-colors hover:bg-muted/40",
+          hasDeeperHops && "cursor-pointer",
+        )}
+      >
+        {hasDeeperHops ? (
+          <ChainExpandButton
+            label={`Expand ${neighborName} chain`}
+            onClick={handleTriggerClick}
+          />
+        ) : reserveChevronSlot ? (
+          <span className="size-5 shrink-0" aria-hidden="true" />
+        ) : null}
+        <div className="min-w-0 flex-1 py-0.5">
           <HierarchyEdgeInline
             parentId={selectedNodeId}
             parentName={selectedNodeName}
@@ -476,13 +534,10 @@ export function ConnectionChainRow({
             onSelectNode={onSelectNode}
           />
         </div>
-        {hasDeeperHops && (
-          <ChainExpandButton label={`Expand ${neighborName} chain`} />
-        )}
       </div>
 
       {open && hasDeeperHops && (
-        <CollapsibleContent className="mt-1.5 pl-1">
+        <CollapsibleContent className="mt-0.5 pl-2.5">
           <OutgoingHierarchyTreeBranch
             nodeId={neighborId}
             visited={new Set([selectedNodeId, neighborId])}

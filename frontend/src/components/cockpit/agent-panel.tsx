@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { FormEvent, KeyboardEvent } from "react";
+import type { ChangeEvent, FormEvent, KeyboardEvent, MouseEvent } from "react";
 import { ScrollArea as ScrollAreaPrimitive } from "@base-ui/react/scroll-area";
 import {
   AlertCircle,
@@ -492,6 +492,46 @@ function AgentPanelBody({
     setCaretIndex(target.selectionStart ?? target.value.length);
   };
 
+  const handlePromptChange = (event: ChangeEvent<HTMLTextAreaElement>): void => {
+    const rawValue = event.target.value;
+    const rawCaret = event.target.selectionStart ?? rawValue.length;
+    const { extracted, remainingText } = extractLeadingSlashCommands(rawValue);
+    if (extracted.length > 0) {
+      const strippedLen = rawValue.length - remainingText.length;
+      const nextCaret = Math.max(0, rawCaret - strippedLen);
+      setSelectedCommands((prev) => mergeSlashCommandIds(prev, extracted));
+      setPromptText(remainingText);
+      setCaretIndex(nextCaret);
+      setSlashDismissed(false);
+      setSlashSelectedIndex(0);
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.setSelectionRange(nextCaret, nextCaret);
+      });
+      return;
+    }
+    setPromptText(rawValue);
+    setCaretIndex(rawCaret);
+    setSlashDismissed(false);
+    setSlashSelectedIndex(0);
+  };
+
+  const handleCommandStripClick = (event: MouseEvent<HTMLDivElement>): void => {
+    if (!(event.target as HTMLElement).closest("button")) {
+      textareaRef.current?.focus();
+    }
+  };
+
+  const handleCancelPrompt = (): void => {
+    cancelPrompt(
+      activeRunningEntry
+        ? activeRunningEntry.nodeId
+        : (selectedNode?.id ?? null),
+      selectedNode?.isolatedSession,
+    );
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Chat Thread Viewport */}
@@ -545,11 +585,7 @@ function AgentPanelBody({
             {selectedCommands.length > 0 && (
               <InputGroupAddon
                 align="block-start"
-                onClick={(event) => {
-                  if (!(event.target as HTMLElement).closest("button")) {
-                    textareaRef.current?.focus();
-                  }
-                }}
+                onClick={handleCommandStripClick}
                 className="flex-wrap gap-1.5 px-2.5 pt-2 pb-0"
               >
                 {selectedCommands.map((cmdId) => {
@@ -594,34 +630,7 @@ function AgentPanelBody({
                   <InputGroupTextarea
                     ref={textareaRef}
                     value={promptText}
-                    onChange={(event) => {
-                      const rawValue = event.target.value;
-                      const rawCaret =
-                        event.target.selectionStart ?? rawValue.length;
-                      const { extracted, remainingText } =
-                        extractLeadingSlashCommands(rawValue);
-                      if (extracted.length > 0) {
-                        const strippedLen = rawValue.length - remainingText.length;
-                        const nextCaret = Math.max(0, rawCaret - strippedLen);
-                        setSelectedCommands((prev) =>
-                          mergeSlashCommandIds(prev, extracted),
-                        );
-                        setPromptText(remainingText);
-                        setCaretIndex(nextCaret);
-                        setSlashDismissed(false);
-                        setSlashSelectedIndex(0);
-                        requestAnimationFrame(() => {
-                          const el = textareaRef.current;
-                          if (!el) return;
-                          el.setSelectionRange(nextCaret, nextCaret);
-                        });
-                        return;
-                      }
-                      setPromptText(rawValue);
-                      setCaretIndex(rawCaret);
-                      setSlashDismissed(false);
-                      setSlashSelectedIndex(0);
-                    }}
+                    onChange={handlePromptChange}
                     onClick={(event) => syncCaretFromTarget(event.currentTarget)}
                     onKeyUp={(event) => syncCaretFromTarget(event.currentTarget)}
                     onSelect={(event) => syncCaretFromTarget(event.currentTarget)}
@@ -651,14 +660,7 @@ function AgentPanelBody({
                   size="icon-sm"
                   aria-label="Cancel agent run"
                   title="Cancel"
-                  onClick={() =>
-                    cancelPrompt(
-                      activeRunningEntry
-                        ? activeRunningEntry.nodeId
-                        : (selectedNode?.id ?? null),
-                      selectedNode?.isolatedSession,
-                    )
-                  }
+                  onClick={handleCancelPrompt}
                   className="ml-auto size-6.5 rounded-md"
                 >
                   <Square className="size-3 fill-current" />
@@ -728,7 +730,7 @@ export function AgentPanel() {
                 : "ACP disconnected"
           }
           className={cn(
-            "inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-0.5 text-[11px]",
+            "inline-flex shrink-0 items-center gap-1.5 text-[11px]",
             wsStatus === "connected"
               ? "text-emerald-600 dark:text-emerald-400"
               : wsStatus === "connecting"

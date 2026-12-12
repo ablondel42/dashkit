@@ -1,7 +1,7 @@
 /** Vertical left-edge Activity Bar rail switching and toggling left panel views. */
 
 import { useMemo } from "react";
-import { Box, GitCompareArrows } from "lucide-react";
+import { Box, GitBranch, Waypoints } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import {
   Tooltip,
@@ -21,8 +21,9 @@ interface ActivityBarItem {
 }
 
 const ACTIVITY_ITEMS: ActivityBarItem[] = [
-  { id: "inspector", label: "Nodes", icon: Box },
-  { id: "review", label: "Changes", icon: GitCompareArrows },
+  { id: "inspector", label: "Components", icon: Box },
+  { id: "connections", label: "Connections", icon: Waypoints },
+  { id: "review", label: "Changes", icon: GitBranch },
 ];
 
 interface ActivityBarProps {
@@ -31,7 +32,7 @@ interface ActivityBarProps {
   onSelectTab: (tab: CockpitTab) => void;
 }
 
-/** Render the always-visible left Activity Bar with Nodes and Diff triggers. */
+/** Render the always-visible left Activity Bar with Nodes, Connections, and Changes triggers. */
 export function ActivityBar({
   activeTab,
   leftPanelOpen,

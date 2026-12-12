@@ -31,10 +31,45 @@ export function collectNodeFocusNeighborhood(
   }
 
   const focusTargetNode = layoutState.nodes.find(
-    (node) => node.id === focusNodeId,
+    (node) => node.type === "cockpit" && node.id === focusNodeId,
   );
   if (!focusTargetNode || focusTargetNode.type !== "cockpit") {
-    return createEmptyFocusNeighborhood();
+    const matchedSat = layoutState.nodes.find(
+      (node) =>
+        node.type === "miniSatellite" &&
+        (node.id === focusNodeId ||
+          node.data.nodeId === focusNodeId ||
+          node.data.overflowNodeIds?.includes(focusNodeId)),
+    );
+    if (!matchedSat || matchedSat.type !== "miniSatellite") {
+      return createEmptyFocusNeighborhood();
+    }
+
+    const parentId = matchedSat.data.parentId;
+    const highlightedNodeIds = new Set<string>([matchedSat.id, parentId]);
+    const highlightedEdgeIds = new Set<string>();
+    const subtleHighlightedNodeIds = new Set<string>();
+    const subtleHighlightedEdgeIds = new Set<string>();
+
+    for (const edge of layoutState.edges) {
+      if (edge.source === parentId && edge.target === matchedSat.id) {
+        highlightedEdgeIds.add(edge.id);
+      } else if (
+        edge.target === parentId &&
+        edge.data?.edge.kind === "hierarchy"
+      ) {
+        highlightedEdgeIds.add(edge.id);
+        highlightedNodeIds.add(edge.source);
+      }
+    }
+
+    return {
+      targetId: matchedSat.id,
+      highlightedNodeIds,
+      highlightedEdgeIds,
+      subtleHighlightedNodeIds,
+      subtleHighlightedEdgeIds,
+    };
   }
 
   const highlightedNodeIds = new Set<string>([focusTargetNode.id]);
@@ -103,12 +138,14 @@ export function decorateDisplayNodes(
       );
       const subtleSelectionHighlighted =
         focusState.selection.subtleHighlightedNodeIds.has(node.id);
+      const isSelectionTarget = focusState.selection.targetId === node.id;
       if (
         Boolean(node.data.highlighted) === highlighted &&
         Boolean(node.data.subtleHighlighted) === subtleHighlighted &&
         Boolean(node.data.selectionHighlighted) === selectionHighlighted &&
         Boolean(node.data.subtleSelectionHighlighted) ===
           subtleSelectionHighlighted &&
+        Boolean(node.data.isSelectionTarget) === isSelectionTarget &&
         node.data.entranceReady === isArchEntranceReady
       ) {
         return node;
@@ -122,6 +159,7 @@ export function decorateDisplayNodes(
           subtleHighlighted,
           selectionHighlighted,
           subtleSelectionHighlighted,
+          isSelectionTarget,
         },
       };
     }

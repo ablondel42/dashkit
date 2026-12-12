@@ -114,14 +114,15 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
     event.stopPropagation();
     if (event.detail > 1) return;
     setArchitectureFocusNodeId(node.id);
-    setSelectedNodeId(node.id);
+    setSelectedNodeId(node.id, { focusCanvas: true });
   };
 
   const handleReturnToParent = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
     if (event.detail > 1) return;
-    setArchitectureFocusNodeId(parentFocusId ?? null);
-    setSelectedNodeId(parentFocusId ?? null);
+    const targetId = parentFocusId ?? null;
+    setArchitectureFocusNodeId(targetId);
+    setSelectedNodeId(targetId, { focusCanvas: targetId !== null });
   };
 
   const handleStopDoubleClick = (event: MouseEvent<HTMLButtonElement>) => {
@@ -173,6 +174,12 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
               !selectionHighlighted &&
               !ghostState &&
               "border-primary/45 shadow-sm",
+            ghostState === "proposed" &&
+              "border-dashed border-emerald-500/80 bg-emerald-500/5 dark:border-emerald-500/80",
+            ghostState === "modified" &&
+              "border-dashed border-amber-500/80 dark:border-amber-500/80",
+            ghostState === "deleted" &&
+              "border-dashed border-destructive/80 bg-destructive/5 opacity-65 dark:border-destructive/80",
             highlighted &&
               !isFocusTarget &&
               !selected &&
@@ -181,24 +188,15 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
               "border-foreground/25 shadow-xs",
             selectionHighlighted &&
               !selected &&
-              !isFocusTarget &&
-              !ghostState &&
-              "border-blue-500/65 shadow-sm dark:border-blue-400/65",
+              ghostState !== "deleted" &&
+              "border-blue-500/75 shadow-sm dark:border-blue-400/75",
             isFocusTarget &&
               !selected &&
               !ghostState &&
               "border-foreground/85 shadow-md",
             selected &&
-              ghostState !== "proposed" &&
+              ghostState !== "deleted" &&
               "border-blue-500 in-[.selected]:border-blue-500 shadow-md dark:border-blue-400 dark:in-[.selected]:border-blue-400",
-            ghostState === "proposed" &&
-              (selected
-                ? "border-dashed border-emerald-500 bg-emerald-500/8 shadow-md dark:border-emerald-400"
-                : "border-dashed border-emerald-500/80 bg-emerald-500/5 dark:border-emerald-500/80"),
-            ghostState === "modified" &&
-              "border-dashed border-amber-500/80 dark:border-amber-500/80",
-            ghostState === "deleted" &&
-              "border-dashed border-destructive/80 bg-destructive/5 opacity-65 dark:border-destructive/80",
           )}
         >
           <BaseNodeHeader
