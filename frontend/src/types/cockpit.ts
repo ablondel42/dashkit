@@ -203,6 +203,7 @@ export interface CockpitNodeData extends Record<string, unknown> {
   isFocusTarget?: boolean;
   entranceKey?: string;
   entranceReady?: boolean;
+  suppressEntrance?: boolean;
   entranceDelayMs?: number;
   entranceDurationMs?: number;
   entranceOffset?: EdgeRoutePoint;
@@ -223,6 +224,7 @@ export interface MiniSatelliteNodeData extends Record<string, unknown> {
   isSelectionTarget?: boolean;
   entranceKey?: string;
   entranceReady?: boolean;
+  suppressEntrance?: boolean;
   entranceDelayMs?: number;
   entranceDurationMs?: number;
   entranceOffset?: EdgeRoutePoint;
@@ -240,6 +242,7 @@ export interface CockpitEdgeData extends Record<string, unknown> {
   subtleSelectionHighlighted?: boolean;
   entranceKey?: string;
   entranceReady?: boolean;
+  suppressEntrance?: boolean;
   entranceDelayMs?: number;
   entranceDurationMs?: number;
 }

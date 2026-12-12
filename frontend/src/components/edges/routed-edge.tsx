@@ -7,7 +7,7 @@ import {
   useInternalNode,
 } from "@xyflow/react";
 import type { Edge, EdgeProps } from "@xyflow/react";
-import { GRAPH_STROKE_WIDTH } from "@/constants/layout";
+import { resolveRoutedEdgeStyle } from "@/lib/canvas/focus";
 import {
   buildQuadraticArcPath,
   buildRoundedOrthogonalPath,
@@ -57,19 +57,8 @@ function RoutedEdgeInner({
         ) > 1
       : false;
 
-  const isSelectionFocused = Boolean(data?.selectionHighlighted);
-  const isSubtleSelectionFocused =
-    Boolean(data?.subtleSelectionHighlighted) && !isSelectionFocused;
-  const isHoverFocused = Boolean(data?.highlighted);
-  const isSubtleHoverFocused =
-    Boolean(data?.subtleHighlighted) && !isHoverFocused;
-  const isFocused = isSelectionFocused || isHoverFocused;
-  const isSubtleFocused =
-    !isFocused && (isSubtleSelectionFocused || isSubtleHoverFocused);
-  const isHierarchy = data?.edge.kind === "hierarchy";
-  const isSatellite = Boolean(data?.isSatellite);
-  const ghostState = data?.ghostState ?? null;
   const entranceKey = data?.entranceKey;
+  const suppressEntrance = Boolean(data?.suppressEntrance);
   const entranceDelayMs = data?.entranceDelayMs;
   const entranceDurationMs = data?.entranceDurationMs;
 
@@ -127,48 +116,10 @@ function RoutedEdgeInner({
     edgePath = fallbackPath;
   }
 
-  let stroke =
-    isSelectionFocused || isSubtleSelectionFocused
-      ? "var(--selection-accent)"
-      : isHoverFocused
-        ? isHierarchy
-          ? "var(--foreground)"
-          : "var(--primary)"
-        : isHierarchy
-          ? "var(--muted-foreground)"
-          : "var(--primary)";
-  let strokeDasharray: string | undefined = isHierarchy ? undefined : "6 6";
-  const strokeWidth = GRAPH_STROKE_WIDTH;
-  let opacity = isSelectionFocused
-    ? 1
-    : isHoverFocused
-      ? isHierarchy
-        ? 0.9
-        : 1
-      : isSubtleSelectionFocused && isSatellite
-        ? 0.55
-        : isSubtleHoverFocused && isSatellite
-          ? 0.65
-          : isHierarchy
-            ? isSatellite
-              ? 0.48
-              : 0.42
-            : 0.82;
+  const { stroke, strokeDasharray, strokeWidth, opacity } =
+    resolveRoutedEdgeStyle(data);
 
-  if (ghostState === "proposed") {
-    stroke =
-      isSelectionFocused || isSubtleSelectionFocused
-        ? "var(--selection-accent)"
-        : "#10b981";
-    strokeDasharray = isHierarchy ? "5 5" : "6 6";
-    opacity = 1;
-  } else if (ghostState === "deleted") {
-    stroke = "var(--destructive)";
-    strokeDasharray = "4 4";
-    opacity = isSubtleFocused && isSatellite ? 0.65 : 0.55;
-  }
-
-  if (entranceDelayMs !== undefined) {
+  if (entranceDelayMs !== undefined && !suppressEntrance) {
     return (
       <g
         key={entranceKey}

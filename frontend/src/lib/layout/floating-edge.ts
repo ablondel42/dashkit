@@ -44,40 +44,36 @@ function getInternalNodeDimensions(node: InternalNode): {
   };
 }
 
-/** Find where the center-to-center ray leaves a rectangular or rounded-square node border. */
-function getNodeBorderIntersection(
-  fromNode: InternalNode,
-  toNode: InternalNode,
+/** Find where the center-to-center ray leaves a rounded-rectangle border. */
+export function getRoundedRectBorderPoint(
+  fromCenterX: number,
+  fromCenterY: number,
+  fromWidth: number,
+  fromHeight: number,
+  fromRadius: number,
+  toCenterX: number,
+  toCenterY: number,
 ): EdgeRoutePoint {
-  const { width: fromW, height: fromH } = getInternalNodeDimensions(fromNode);
-  const { width: toW, height: toH } = getInternalNodeDimensions(toNode);
-  const fromPos = fromNode.internals.positionAbsolute;
-  const toPos = toNode.internals.positionAbsolute;
-
-  const halfW = fromW / 2;
-  const halfH = fromH / 2;
-  const x1 = fromPos.x + halfW;
-  const y1 = fromPos.y + halfH;
-  const x2 = toPos.x + toW / 2;
-  const y2 = toPos.y + toH / 2;
-
-  const dx = x2 - x1;
-  const dy = y2 - y1;
+  const halfW = fromWidth / 2;
+  const halfH = fromHeight / 2;
+  const dx = toCenterX - fromCenterX;
+  const dy = toCenterY - fromCenterY;
   const dist = Math.hypot(dx, dy);
   if (dist < 1e-6) {
-    return { x: x1, y: y1 };
+    return { x: fromCenterX, y: fromCenterY };
   }
 
-  if (fromNode.type === "miniSatellite") {
-    const r = Math.min(10, halfW, halfH);
-    const ux = dx / dist;
-    const uy = dy / dist;
-    const ax = Math.abs(ux);
-    const ay = Math.abs(uy);
-    const tRect = Math.min(
-      ax > 1e-6 ? halfW / ax : Number.POSITIVE_INFINITY,
-      ay > 1e-6 ? halfH / ay : Number.POSITIVE_INFINITY,
-    );
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const ax = Math.abs(ux);
+  const ay = Math.abs(uy);
+  const tRect = Math.min(
+    ax > 1e-6 ? halfW / ax : Number.POSITIVE_INFINITY,
+    ay > 1e-6 ? halfH / ay : Number.POSITIVE_INFINITY,
+  );
+  const r = Math.min(Math.max(0, fromRadius), halfW, halfH);
+
+  if (r > 0) {
     const px = ax * tRect;
     const py = ay * tRect;
     const cx = halfW - r;
@@ -88,27 +84,37 @@ function getNodeBorderIntersection(
       const c = cx * cx + cy * cy - r * r;
       const tCorner = b + Math.sqrt(Math.max(0, b * b - c));
       return {
-        x: x1 + ux * tCorner,
-        y: y1 + uy * tCorner,
+        x: fromCenterX + ux * tCorner,
+        y: fromCenterY + uy * tCorner,
       };
     }
-
-    return {
-      x: x1 + ux * tRect,
-      y: y1 + uy * tRect,
-    };
   }
 
-  const scaleX =
-    Math.abs(dx) > 1e-6 ? halfW / Math.abs(dx) : Number.POSITIVE_INFINITY;
-  const scaleY =
-    Math.abs(dy) > 1e-6 ? halfH / Math.abs(dy) : Number.POSITIVE_INFINITY;
-  const t = Math.min(scaleX, scaleY);
-
   return {
-    x: x1 + dx * t,
-    y: y1 + dy * t,
+    x: fromCenterX + ux * tRect,
+    y: fromCenterY + uy * tRect,
   };
+}
+
+/** Find where the center-to-center ray leaves a rectangular or rounded-square node border. */
+function getNodeBorderIntersection(
+  fromNode: InternalNode,
+  toNode: InternalNode,
+): EdgeRoutePoint {
+  const { width: fromW, height: fromH } = getInternalNodeDimensions(fromNode);
+  const { width: toW, height: toH } = getInternalNodeDimensions(toNode);
+  const fromPos = fromNode.internals.positionAbsolute;
+  const toPos = toNode.internals.positionAbsolute;
+
+  return getRoundedRectBorderPoint(
+    fromPos.x + fromW / 2,
+    fromPos.y + fromH / 2,
+    fromW,
+    fromH,
+    fromNode.type === "miniSatellite" ? 10 : 0,
+    toPos.x + toW / 2,
+    toPos.y + toH / 2,
+  );
 }
 
 /** Determine the nearest cardinal border side for a given intersection point. */

@@ -1,6 +1,6 @@
 /** Interactive React Flow canvas coordinating layout, focus, and navigation hooks. */
 
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -8,6 +8,7 @@ import {
   ReactFlowProvider,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import { ArchTransitionLayer } from "@/components/cockpit/canvas/arch-transition-layer";
 import { CanvasControls } from "@/components/cockpit/canvas/canvas-controls";
 import {
   CanvasEmptyState,
@@ -20,6 +21,7 @@ import { CockpitNode } from "@/components/nodes/cockpit-node";
 import { MiniSatelliteNode } from "@/components/nodes/mini-satellite-node";
 import { useTheme } from "@/components/theme/theme-provider";
 import { CANVAS_FIT_VIEW_OPTIONS } from "@/constants/layout";
+import { useArchTransition } from "@/hooks/use-arch-transition";
 import { useCanvasInteractions } from "@/hooks/use-canvas-interactions";
 import { useCanvasLayout } from "@/hooks/use-canvas-layout";
 import { useGenerationSnapshot } from "@/hooks/use-generation-snapshot";
@@ -29,6 +31,7 @@ import {
   decorateDisplayEdges,
   decorateDisplayNodes,
 } from "@/lib/canvas/focus";
+import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
 import type { CanvasFocusState } from "@/types/canvas";
 
@@ -79,6 +82,8 @@ function CockpitCanvasInner() {
     (state) => state.toggleCollapseNode,
   );
 
+  const activeTransitionScopeKeyRef = useRef<string | null>(null);
+
   const canvasScopeKey = activeProjectId
     ? `${activeProjectId}:${diagramView}:${
         diagramView === "architecture"
@@ -102,6 +107,7 @@ function CockpitCanvasInner() {
     handleNodesChange,
     handleEdgesChange,
     handleFitView,
+    markArchScopeReady,
   } = useCanvasLayout({
     activeProjectId,
     projectNodes,
@@ -114,6 +120,7 @@ function CockpitCanvasInner() {
     layoutDirection,
     edgeFilter,
     canvasScopeKey,
+    activeTransitionScopeKeyRef,
     setArchitectureFocusNodeId,
   });
 
@@ -174,7 +181,7 @@ function CockpitCanvasInner() {
     canvasFocusNodeId,
   ]);
 
-  const displayNodes = useMemo(() => {
+  const preDecoratedNodes = useMemo(() => {
     if (layoutState.projectId !== activeProjectId) {
       return [];
     }
@@ -193,7 +200,7 @@ function CockpitCanvasInner() {
     isArchEntranceReady,
   ]);
 
-  const displayEdges = useMemo(() => {
+  const preDecoratedEdges = useMemo(() => {
     if (layoutState.projectId !== activeProjectId) {
       return [];
     }
@@ -203,13 +210,86 @@ function CockpitCanvasInner() {
     });
   }, [layoutState, activeProjectId, focusState, isArchEntranceReady]);
 
+  const isLiveGeneration = useMemo(
+    () => Object.values(runningNodeIds).some(Boolean),
+    [runningNodeIds],
+  );
+
+  const {
+    activePlan,
+    settledScope,
+    latestFrameRef,
+    handleTransitionComplete,
+  } = useArchTransition({
+    activeProjectId,
+    diagramView,
+    scopeKey: layoutState.scopeKey,
+    breadcrumbs: layoutState.breadcrumbs,
+    displayNodes: preDecoratedNodes,
+    displayEdges: preDecoratedEdges,
+    isLiveGeneration,
+    activeTransitionScopeKeyRef,
+    onCommitSettledScope: markArchScopeReady,
+  });
+
+  const displayNodes = useMemo(() => {
+    if (layoutState.projectId !== activeProjectId) {
+      return [];
+    }
+    const settledNodeIds =
+      settledScope && settledScope.scopeKey === layoutState.scopeKey
+        ? settledScope.nodeIds
+        : undefined;
+    return decorateDisplayNodes(layoutState.nodes, {
+      selectedNodeId,
+      runningNodeIds,
+      focusState,
+      isArchEntranceReady,
+      settledNodeIds,
+    });
+  }, [
+    layoutState,
+    activeProjectId,
+    selectedNodeId,
+    runningNodeIds,
+    focusState,
+    isArchEntranceReady,
+    settledScope,
+  ]);
+
+  const displayEdges = useMemo(() => {
+    if (layoutState.projectId !== activeProjectId) {
+      return [];
+    }
+    const settledEdgeIds =
+      settledScope && settledScope.scopeKey === layoutState.scopeKey
+        ? settledScope.edgeIds
+        : undefined;
+    return decorateDisplayEdges(layoutState.edges, {
+      focusState,
+      isArchEntranceReady,
+      settledEdgeIds,
+    });
+  }, [
+    layoutState,
+    activeProjectId,
+    focusState,
+    isArchEntranceReady,
+    settledScope,
+  ]);
+
   const isProjectEmpty =
     activeProjectId !== null &&
     layoutState.projectId === activeProjectId &&
     displayNodes.length === 0;
 
   return (
-    <div className="relative h-full w-full bg-background">
+    <div
+      className={cn(
+        "relative h-full w-full bg-background",
+        activePlan !== null && "dashkit-arch-transitioning",
+      )}
+    >
       <div
         data-slot="canvas-top-bar"
         className="pointer-events-none absolute inset-x-3.75 top-3.75 z-20 flex items-center justify-between gap-3"
@@ -270,6 +350,14 @@ function CockpitCanvasInner() {
           </ReactFlow>
           {isProjectEmpty && (
             <EmptyProjectCanvasOverlay onGetStarted={requestFocusPrompt} />
+          )}
+          {activePlan && (
+            <ArchTransitionLayer
+              key={activePlan.id}
+              plan={activePlan}
+              latestFrameRef={latestFrameRef}
+              onComplete={handleTransitionComplete}
+            />
           )}
         </>
       )}

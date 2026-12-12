@@ -1,6 +1,6 @@
 /** Hook managing canvas radial/ELK layout calculation, measurement readiness, and adaptive auto-fit. */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import {
   applyEdgeChanges,
@@ -66,6 +66,7 @@ interface UseCanvasLayoutOptions {
   layoutDirection: LayoutDirection;
   edgeFilter: EdgeFilterMode;
   canvasScopeKey: string;
+  activeTransitionScopeKeyRef?: RefObject<string | null>;
   setArchitectureFocusNodeId: (nodeId: string | null) => void;
 }
 
@@ -82,6 +83,7 @@ export function useCanvasLayout({
   layoutDirection,
   edgeFilter,
   canvasScopeKey,
+  activeTransitionScopeKeyRef,
   setArchitectureFocusNodeId,
 }: UseCanvasLayoutOptions): {
   layoutState: CanvasLayoutState;
@@ -89,6 +91,7 @@ export function useCanvasLayout({
   handleNodesChange: OnNodesChange<CockpitCanvasNode>;
   handleEdgesChange: OnEdgesChange<CockpitFlowEdge>;
   handleFitView: () => void;
+  markArchScopeReady: (scopeKey: string, nodes: CockpitCanvasNode[]) => void;
 } {
   const { fitView, setViewport } = useReactFlow();
   const nodesInitialized = useNodesInitialized();
@@ -166,7 +169,125 @@ export function useCanvasLayout({
     };
   }, []);
 
-  useEffect(() => {
+  const commitLayoutResult = useCallback(
+    (
+      gen: number,
+      projectId: string,
+      isLiveGeneration: boolean,
+      result: CanvasLayoutRunResult,
+    ) => {
+      if (gen !== layoutGenRef.current) return;
+      const {
+        nodes: positioned,
+        edges: layoutedEdges,
+        fitSignature,
+        viewScopeKey,
+        breadcrumbs,
+        activeRingCount,
+        skipLayerDelays,
+        archEntranceCommit,
+      } = result;
+
+      if (archEntranceCommit && positioned.length > 0) {
+        pendingArchEntranceCommitRef.current = archEntranceCommit;
+        if (
+          archEntranceTrackerRef.current?.scopeKey ===
+          archEntranceCommit.scopeKey
+        ) {
+          archEntranceTrackerRef.current = mergeArchEntranceTracker(
+            archEntranceTrackerRef.current,
+            archEntranceCommit,
+            performance.now(),
+          );
+        } else {
+          archEntranceTrackerRef.current = null;
+        }
+      } else {
+        pendingArchEntranceCommitRef.current = null;
+        archEntranceTrackerRef.current = null;
+        lastArchBoundsKeyRef.current = null;
+        setReadyScopeKey(null);
+      }
+
+      const shouldFitView = lastFitSignatureRef.current !== fitSignature;
+      const staggeredNodes = skipLayerDelays
+        ? positioned
+        : assignEntranceDelays(positioned, layoutDirection, isLiveGeneration);
+
+      const isSameLayoutScope = lastLayoutScopeKeyRef.current === viewScopeKey;
+      lastLayoutScopeKeyRef.current = viewScopeKey;
+      const hydratedNodes = preserveInitializedNodeMeasurements(
+        staggeredNodes,
+        storeApi.getState().nodeLookup,
+        isSameLayoutScope,
+      );
+
+      const finalEdges = skipLayerDelays
+        ? layoutedEdges
+        : applyFullGraphEdgeDelays(
+            hydratedNodes,
+            layoutedEdges,
+            isLiveGeneration,
+          );
+
+      setLayoutState({
+        projectId,
+        scopeKey: viewScopeKey,
+        breadcrumbs,
+        activeRingCount,
+        nodes: hydratedNodes,
+        edges: finalEdges,
+      });
+
+      if (shouldFitView) {
+        const isFreshScope = lastFitScopeRef.current !== viewScopeKey;
+        lastFitSignatureRef.current = fitSignature;
+        lastFitScopeRef.current = viewScopeKey;
+        if (diagramView === "architecture") {
+          if (
+            !isFreshScope &&
+            activeTransitionScopeKeyRef?.current !== viewScopeKey
+          ) {
+            const boundsKey = formatViewportBoundsKey(
+              computeArchitectureViewportBounds(hydratedNodes),
+            );
+            if (boundsKey !== lastArchBoundsKeyRef.current) {
+              lastArchBoundsKeyRef.current = boundsKey;
+              requestAnimationFrame(() => {
+                requestAnimationFrame(() => {
+                  if (gen === layoutGenRef.current) {
+                    fitArchitectureViewport(hydratedNodes, 450, true);
+                  }
+                });
+              });
+            }
+          }
+        } else {
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              if (gen === layoutGenRef.current) {
+                void fitView({
+                  ...CANVAS_FIT_VIEW_OPTIONS,
+                  duration: isFreshScope ? 0 : 250,
+                });
+              }
+            });
+          });
+        }
+      }
+    },
+    [
+      activeTransitionScopeKeyRef,
+      diagramView,
+      fitArchitectureViewport,
+      fitView,
+      layoutDirection,
+      storeApi,
+    ],
+  );
+
+  useLayoutEffect(() => {
+    if (diagramView !== "architecture") return;
     const gen = ++layoutGenRef.current;
 
     if (
@@ -194,166 +315,30 @@ export function useCanvasLayout({
       nodeOrderRef.current,
     );
 
-    const runLayout = async (): Promise<CanvasLayoutRunResult> => {
-      if (diagramView === "architecture") {
-        boundaryIdsRef.current = new Set();
-        const archBuilt = buildArchitectureFlowGraph({
-          preview,
-          activeProjectId,
-          architectureFocusNodeId,
-          layoutDirection,
-          dimsVersion,
-          measuredDims: measuredDimsRef.current,
-          archEntranceTracker: archEntranceTrackerRef.current,
-          isLiveGeneration,
-        });
-        rootCardIdsRef.current = archBuilt.nextRootCardIds;
-        satelliteIdsRef.current = archBuilt.nextSatelliteIds;
+    boundaryIdsRef.current = new Set();
+    const archBuilt = buildArchitectureFlowGraph({
+      preview,
+      activeProjectId,
+      architectureFocusNodeId,
+      layoutDirection,
+      dimsVersion,
+      measuredDims: measuredDimsRef.current,
+      archEntranceTracker: archEntranceTrackerRef.current,
+      isLiveGeneration,
+    });
+    rootCardIdsRef.current = archBuilt.nextRootCardIds;
+    satelliteIdsRef.current = archBuilt.nextSatelliteIds;
 
-        if (archBuilt.fallbackNextFocusId !== undefined) {
-          const nextFocusId = archBuilt.fallbackNextFocusId;
-          queueMicrotask(() => {
-            if (gen === layoutGenRef.current) {
-              setArchitectureFocusNodeId(nextFocusId);
-            }
-          });
+    if (archBuilt.fallbackNextFocusId !== undefined) {
+      const nextFocusId = archBuilt.fallbackNextFocusId;
+      queueMicrotask(() => {
+        if (gen === layoutGenRef.current) {
+          setArchitectureFocusNodeId(nextFocusId);
         }
-
-        return archBuilt.result;
-      }
-
-      lastArchBoundsKeyRef.current = null;
-      boundaryIdsRef.current = new Set();
-      satelliteIdsRef.current = new Set();
-
-      const fullBuilt = buildFullFlowGraph({
-        preview,
-        activeProjectId,
-        layoutDirection,
-        edgeFilter,
-        dimsVersion,
-        measuredDims: measuredDimsRef.current,
       });
-      rootCardIdsRef.current = fullBuilt.nextRootCardIds;
+    }
 
-      const laid = await computeElkLayout(
-        fullBuilt.initialNodes,
-        fullBuilt.nextEdges,
-        {
-          direction: layoutDirection,
-        },
-      );
-      return {
-        nodes: laid.nodes,
-        edges: laid.edges,
-        fitSignature: fullBuilt.fitSignature,
-        viewScopeKey: fullBuilt.viewScopeKey,
-        breadcrumbs: [],
-        activeRingCount: 0,
-        archEntranceCommit: null,
-      };
-    };
-
-    void runLayout().then(
-      ({
-        nodes: positioned,
-        edges: layoutedEdges,
-        fitSignature,
-        viewScopeKey,
-        breadcrumbs,
-        activeRingCount,
-        skipLayerDelays,
-        archEntranceCommit,
-      }) => {
-        if (gen !== layoutGenRef.current) return;
-
-        if (archEntranceCommit && positioned.length > 0) {
-          pendingArchEntranceCommitRef.current = archEntranceCommit;
-          if (
-            archEntranceTrackerRef.current?.scopeKey ===
-            archEntranceCommit.scopeKey
-          ) {
-            archEntranceTrackerRef.current = mergeArchEntranceTracker(
-              archEntranceTrackerRef.current,
-              archEntranceCommit,
-              performance.now(),
-            );
-          } else {
-            archEntranceTrackerRef.current = null;
-          }
-        } else {
-          pendingArchEntranceCommitRef.current = null;
-          archEntranceTrackerRef.current = null;
-          lastArchBoundsKeyRef.current = null;
-          setReadyScopeKey(null);
-        }
-
-        const shouldFitView = lastFitSignatureRef.current !== fitSignature;
-        const staggeredNodes = skipLayerDelays
-          ? positioned
-          : assignEntranceDelays(positioned, layoutDirection, isLiveGeneration);
-
-        const isSameLayoutScope =
-          lastLayoutScopeKeyRef.current === viewScopeKey;
-        lastLayoutScopeKeyRef.current = viewScopeKey;
-        const hydratedNodes = preserveInitializedNodeMeasurements(
-          staggeredNodes,
-          storeApi.getState().nodeLookup,
-          isSameLayoutScope,
-        );
-
-        const finalEdges = skipLayerDelays
-          ? layoutedEdges
-          : applyFullGraphEdgeDelays(
-              hydratedNodes,
-              layoutedEdges,
-              isLiveGeneration,
-            );
-
-        setLayoutState({
-          projectId: activeProjectId,
-          scopeKey: viewScopeKey,
-          breadcrumbs,
-          activeRingCount,
-          nodes: hydratedNodes,
-          edges: finalEdges,
-        });
-
-        if (shouldFitView) {
-          const isFreshScope = lastFitScopeRef.current !== viewScopeKey;
-          lastFitSignatureRef.current = fitSignature;
-          lastFitScopeRef.current = viewScopeKey;
-          if (diagramView === "architecture") {
-            if (!isFreshScope) {
-              const boundsKey = formatViewportBoundsKey(
-                computeArchitectureViewportBounds(hydratedNodes),
-              );
-              if (boundsKey !== lastArchBoundsKeyRef.current) {
-                lastArchBoundsKeyRef.current = boundsKey;
-                requestAnimationFrame(() => {
-                  requestAnimationFrame(() => {
-                    if (gen === layoutGenRef.current) {
-                      fitArchitectureViewport(hydratedNodes, 450, true);
-                    }
-                  });
-                });
-              }
-            }
-          } else {
-            requestAnimationFrame(() => {
-              requestAnimationFrame(() => {
-                if (gen === layoutGenRef.current) {
-                  void fitView({
-                    ...CANVAS_FIT_VIEW_OPTIONS,
-                    duration: isFreshScope ? 0 : 250,
-                  });
-                }
-              });
-            });
-          }
-        }
-      },
-    );
+    commitLayoutResult(gen, activeProjectId, isLiveGeneration, archBuilt.result);
   }, [
     activeProjectId,
     projectNodes,
@@ -364,12 +349,79 @@ export function useCanvasLayout({
     diagramView,
     architectureFocusNodeId,
     layoutDirection,
+    dimsVersion,
+    commitLayoutResult,
+    setArchitectureFocusNodeId,
+  ]);
+
+  useEffect(() => {
+    if (diagramView === "architecture") return;
+    const gen = ++layoutGenRef.current;
+
+    if (
+      !activeProjectId ||
+      !projectNodes ||
+      !projectEdges ||
+      !effectiveStaged
+    ) {
+      lastFitSignatureRef.current = null;
+      lastFitScopeRef.current = null;
+      lastLayoutScopeKeyRef.current = null;
+      lastArchBoundsKeyRef.current = null;
+      archEntranceTrackerRef.current = null;
+      pendingArchEntranceCommitRef.current = null;
+      nodeOrderRef.current.clear();
+      return;
+    }
+
+    const isLiveGeneration =
+      isGeneratingRef.current || pendingFinalGenerationWaveRef.current;
+    pendingFinalGenerationWaveRef.current = false;
+
+    const preview = stabilizePreviewNodeOrder(
+      buildPreviewGraph(projectNodes, projectEdges, effectiveStaged),
+      nodeOrderRef.current,
+    );
+
+    lastArchBoundsKeyRef.current = null;
+    boundaryIdsRef.current = new Set();
+    satelliteIdsRef.current = new Set();
+
+    const fullBuilt = buildFullFlowGraph({
+      preview,
+      activeProjectId,
+      layoutDirection,
+      edgeFilter,
+      dimsVersion,
+      measuredDims: measuredDimsRef.current,
+    });
+    rootCardIdsRef.current = fullBuilt.nextRootCardIds;
+
+    void computeElkLayout(fullBuilt.initialNodes, fullBuilt.nextEdges, {
+      direction: layoutDirection,
+    }).then((laid) => {
+      commitLayoutResult(gen, activeProjectId, isLiveGeneration, {
+        nodes: laid.nodes,
+        edges: laid.edges,
+        fitSignature: fullBuilt.fitSignature,
+        viewScopeKey: fullBuilt.viewScopeKey,
+        breadcrumbs: [],
+        activeRingCount: 0,
+        archEntranceCommit: null,
+      });
+    });
+  }, [
+    activeProjectId,
+    projectNodes,
+    projectEdges,
+    effectiveStaged,
+    isGeneratingRef,
+    pendingFinalGenerationWaveRef,
+    diagramView,
+    layoutDirection,
     edgeFilter,
     dimsVersion,
-    storeApi,
-    fitView,
-    fitArchitectureViewport,
-    setArchitectureFocusNodeId,
+    commitLayoutResult,
   ]);
 
   useEffect(() => {
@@ -381,12 +433,16 @@ export function useCanvasLayout({
       layoutState.projectId !== activeProjectId ||
       layoutState.scopeKey !== canvasScopeKey ||
       layoutState.nodes.length === 0 ||
-      readyScopeKey === canvasScopeKey
+      readyScopeKey === canvasScopeKey ||
+      activeTransitionScopeKeyRef?.current === canvasScopeKey
     ) {
       return;
     }
 
     const rafId = requestAnimationFrame(() => {
+      if (activeTransitionScopeKeyRef?.current === canvasScopeKey) {
+        return;
+      }
       const rfState = storeApi.getState();
       if (!rfState.nodesInitialized) return;
       const allMeasured = layoutState.nodes.every((node) => {
@@ -425,6 +481,7 @@ export function useCanvasLayout({
     layoutState.scopeKey,
     layoutState.nodes,
     readyScopeKey,
+    activeTransitionScopeKeyRef,
     storeApi,
     fitArchitectureViewport,
   ]);
@@ -432,7 +489,7 @@ export function useCanvasLayout({
   const isArchEntranceReady =
     diagramView !== "architecture" ||
     (canvasScopeKey !== "" &&
-      readyScopeKey === canvasScopeKey &&
+      readyScopeKey === layoutState.scopeKey &&
       layoutState.scopeKey === canvasScopeKey);
 
   const handleNodesChange: OnNodesChange<CockpitCanvasNode> = useCallback(
@@ -511,11 +568,29 @@ export function useCanvasLayout({
     }
   }, [diagramView, fitArchitectureViewport, fitView, layoutState.nodes]);
 
+  const markArchScopeReady = useCallback(
+    (scopeKey: string, nodes: CockpitCanvasNode[]) => {
+      const commit = pendingArchEntranceCommitRef.current;
+      if (commit && commit.scopeKey === scopeKey) {
+        archEntranceTrackerRef.current = createArchEntranceTracker(
+          commit,
+          performance.now(),
+        );
+      }
+      lastArchBoundsKeyRef.current = formatViewportBoundsKey(
+        computeArchitectureViewportBounds(nodes),
+      );
+      setReadyScopeKey(scopeKey);
+    },
+    [],
+  );
+
   return {
     layoutState,
     isArchEntranceReady,
     handleNodesChange,
     handleEdgesChange,
     handleFitView,
+    markArchScopeReady,
   };
 }

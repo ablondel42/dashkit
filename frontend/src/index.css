@@ -215,6 +215,12 @@
   cursor: default !important;
 }
 
+.dashkit-arch-transitioning .react-flow__nodes,
+.dashkit-arch-transitioning .react-flow__edges {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
 .react-flow .react-flow__edges,
 .react-flow .react-flow__edge,
 .react-flow .react-flow__edge-path,
