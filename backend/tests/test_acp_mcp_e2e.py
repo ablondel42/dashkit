@@ -639,9 +639,11 @@ def test_mcp_tool_schemas_enforce_allowed_enum_labels() -> None:
     )
     assert update_container_enum == expected_containers
 
-    connect_props = tools_by_name["stage_connect_nodes"].parameters["properties"]
+    connect_tool = tools_by_name["stage_connect_nodes"]
+    connect_props = connect_tool.parameters["properties"]
     assert connect_props["kind"]["default"] == "relation"
     assert connect_props["kind"]["enum"] == ["hierarchy", "relation"]
+    assert "subcomponents and leaf nodes" in (connect_tool.description or "")
 
 
 async def test_e2e_mcp_server_reports_tool_success_and_failure_outputs(
@@ -1309,11 +1311,13 @@ async def test_e2e_plan_grill_flow_proceed_and_checkpoint_undo(tmp_path: Path) -
             assert t4_finished["planMode"] is False
             assert t4_finished["activePlanId"] is None
             assert t4_finished["entry"]["mode"] == "execute"
+            assert t4_finished["entry"]["prompt"] == ""
             t4_entry_id = t4_finished["entry"]["id"]
 
             persisted_4 = (await http.get(f"/api/projects/{project_id}")).json()
             assert persisted_4["planMode"] is False
             assert persisted_4["promptHistory"][2]["plan"]["status"] == "approved"
+            assert persisted_4["promptHistory"][3]["prompt"] == ""
             assert len(persisted_4["stagedChanges"]) >= 5
 
             # Undo Proceed turn -> returns to Plan mode with v2 back in "draft" and clean staging.

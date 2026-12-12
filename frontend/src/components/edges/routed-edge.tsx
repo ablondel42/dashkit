@@ -1,4 +1,4 @@
-/** Custom rounded orthogonal and floating Bezier edge component with clean endpoints. */
+/** Custom rounded orthogonal, floating Bezier, and quadratic arc edge component with clean endpoints. */
 
 import { memo } from "react";
 import {
@@ -8,7 +8,10 @@ import {
 } from "@xyflow/react";
 import type { Edge, EdgeProps } from "@xyflow/react";
 import { GRAPH_STROKE_WIDTH } from "@/constants/layout";
-import { buildRoundedOrthogonalPath } from "@/lib/layout/edge-path";
+import {
+  buildQuadraticArcPath,
+  buildRoundedOrthogonalPath,
+} from "@/lib/layout/edge-path";
 import { getFloatingEdgeParams } from "@/lib/layout/floating-edge";
 import type { CockpitEdgeData } from "@/types/cockpit";
 
@@ -36,7 +39,7 @@ function RoutedEdgeInner({
   }
 
   const route = data?.route ?? null;
-  const isBezier = data?.edgeStyle === "bezier";
+  const edgeStyle = data?.edgeStyle ?? "orthogonal";
 
   const sourceMoved =
     route && sourceNode
@@ -71,7 +74,14 @@ function RoutedEdgeInner({
   const entranceDurationMs = data?.entranceDurationMs;
 
   let edgePath: string;
-  if (isBezier) {
+  if (edgeStyle === "arc") {
+    if (sourceNode && targetNode) {
+      const { sx, sy, tx, ty } = getFloatingEdgeParams(sourceNode, targetNode);
+      edgePath = buildQuadraticArcPath(sx, sy, tx, ty);
+    } else {
+      edgePath = buildQuadraticArcPath(sourceX, sourceY, targetX, targetY);
+    }
+  } else if (edgeStyle === "bezier") {
     if (sourceNode && targetNode) {
       const { sx, sy, tx, ty, sourcePos, targetPos } = getFloatingEdgeParams(
         sourceNode,

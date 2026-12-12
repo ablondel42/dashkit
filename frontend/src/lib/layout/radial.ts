@@ -30,7 +30,7 @@ import type {
 /**
  * Place the root/focus node at center (0, 0) and space direct children evenly
  * on a compact collision-free horizontal ellipse (accounting for outward satellite clusters)
- * with floating Bezier edges and layer-by-layer (root -> subtrees -> satellites) entrance timing.
+ * with floating quadratic arc edges and layer-by-layer (root -> subtrees -> satellites) entrance timing.
  */
 export function computeRadialLayout<
   TNode extends Node<CockpitNodeData> = Node<CockpitNodeData>,
@@ -103,7 +103,7 @@ export function computeRadialLayout<
             data: {
               ...edge.data,
               route: null,
-              edgeStyle: "bezier" as const,
+              edgeStyle: "arc" as const,
             },
           }
         : edge,
@@ -512,7 +512,7 @@ export function computeRadialLayout<
       data: {
         ...edge.data,
         route: null,
-        edgeStyle: "bezier" as const,
+        edgeStyle: "arc" as const,
         ...(edgeSchedule
           ? {
               entranceDelayMs: edgeSchedule.delayMs,

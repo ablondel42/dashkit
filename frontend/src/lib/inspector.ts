@@ -41,7 +41,7 @@ interface ToolStepCopy {
 const TOOL_STEP_COPY: Record<string, ToolStepCopy> = {
   get_graph: {
     verbs: {
-      running: "Reading",
+      running: "Read",
       completed: "Read",
       error: "Failed to read",
       denied: "Denied reading",
@@ -52,10 +52,10 @@ const TOOL_STEP_COPY: Record<string, ToolStepCopy> = {
   },
   stage_create_node: {
     verbs: {
-      running: "Staging",
-      completed: "Staged",
-      error: "Failed to stage",
-      denied: "Denied staging",
+      running: "Generated",
+      completed: "Generated",
+      error: "Failed to generate",
+      denied: "Denied generating",
     },
     singularFallback: "component",
     pluralNoun: "components",
@@ -63,7 +63,7 @@ const TOOL_STEP_COPY: Record<string, ToolStepCopy> = {
   },
   stage_update_node: {
     verbs: {
-      running: "Updating",
+      running: "Updated",
       completed: "Updated",
       error: "Failed to update",
       denied: "Denied updating",
@@ -74,7 +74,7 @@ const TOOL_STEP_COPY: Record<string, ToolStepCopy> = {
   },
   stage_delete_node: {
     verbs: {
-      running: "Removing",
+      running: "Removed",
       completed: "Removed",
       error: "Failed to remove",
       denied: "Denied removing",
@@ -85,18 +85,18 @@ const TOOL_STEP_COPY: Record<string, ToolStepCopy> = {
   },
   stage_connect_nodes: {
     verbs: {
-      running: "Connecting",
-      completed: "Connected",
-      error: "Failed to connect",
-      denied: "Denied connecting",
+      running: "Generated",
+      completed: "Generated",
+      error: "Failed to generate",
+      denied: "Denied generating",
     },
-    singularFallback: "nodes",
-    pluralNoun: "nodes",
+    singularFallback: "connection",
+    pluralNoun: "connections",
     allowTargetHint: true,
   },
   stage_disconnect_nodes: {
     verbs: {
-      running: "Disconnecting",
+      running: "Disconnected",
       completed: "Disconnected",
       error: "Failed to disconnect",
       denied: "Denied disconnecting",
@@ -107,7 +107,7 @@ const TOOL_STEP_COPY: Record<string, ToolStepCopy> = {
   },
   ask_question: {
     verbs: {
-      running: "Asking",
+      running: "Asked",
       completed: "Asked",
       error: "Failed to ask",
       denied: "Denied asking",
@@ -118,7 +118,7 @@ const TOOL_STEP_COPY: Record<string, ToolStepCopy> = {
   },
   save_plan: {
     verbs: {
-      running: "Drafting",
+      running: "Drafted",
       completed: "Drafted",
       error: "Failed to draft",
       denied: "Denied drafting",
@@ -129,7 +129,7 @@ const TOOL_STEP_COPY: Record<string, ToolStepCopy> = {
   },
   unstage_changes: {
     verbs: {
-      running: "Unstaging",
+      running: "Unstaged",
       completed: "Unstaged",
       error: "Failed to unstage",
       denied: "Denied unstaging",
@@ -140,7 +140,7 @@ const TOOL_STEP_COPY: Record<string, ToolStepCopy> = {
   },
   save_reconciliation: {
     verbs: {
-      running: "Summarizing",
+      running: "Summarized",
       completed: "Summarized",
       error: "Failed to summarize",
       denied: "Denied summarizing",

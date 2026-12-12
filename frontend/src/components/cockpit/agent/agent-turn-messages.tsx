@@ -1122,8 +1122,24 @@ function AgentTurnMessagesInner({
             )}
 
             {showFooter && (
-              <MessageFooter className="w-full justify-start px-1 pt-0 text-[11px] font-normal text-muted-foreground">
+              <MessageFooter className="w-full justify-start gap-1.5 px-1 pt-0 text-[11px] font-normal text-muted-foreground">
                 <RelativeTime iso={entry.createdAt} />
+                {!hasPrompt && Boolean(entry.canRevert) && (
+                  <button
+                    type="button"
+                    disabled={isUndoDisabled}
+                    onClick={() => void onUndoPrompt(entry)}
+                    aria-label="Undo prompt and revert changes"
+                    title="Undo prompt and revert changes"
+                    className="inline-flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                  >
+                    {isReverting ? (
+                      <LoaderCircle className="size-3.5 animate-spin" />
+                    ) : (
+                      <Undo2 className="size-3.5" />
+                    )}
+                  </button>
+                )}
               </MessageFooter>
             )}
 

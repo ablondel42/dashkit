@@ -22,7 +22,7 @@ interface ActivityBarItem {
 
 const ACTIVITY_ITEMS: ActivityBarItem[] = [
   { id: "inspector", label: "Nodes", icon: Box },
-  { id: "review", label: "Diff", icon: GitCompareArrows },
+  { id: "review", label: "Changes", icon: GitCompareArrows },
 ];
 
 interface ActivityBarProps {

@@ -175,11 +175,13 @@ server = _ReportingMCPServer(
         "get_graph. Always keep component names concise and scannable (2-4 words max, "
         "putting technologies and details in description or tags). Propose changes via "
         "stage_* (kind='component', container_type one of frontend, service, database, "
-        "queue, or external) and remove stale preview items via unstage_changes. In "
-        "read-only Plan/Grill mode, stage_* tools are disabled — use ask_question and "
-        "save_plan. In interactive Reconciliation mode on committed graphs, stage live "
-        "preview diffs with stage_*, align ambiguities via ask_question, refine via "
-        "unstage_changes, and publish the diff summary via save_reconciliation."
+        "queue, or external), wire relation (Flow) edges directly to functional "
+        "subcomponents and leaf nodes as well as top-level containers, and remove stale "
+        "preview items via unstage_changes. In read-only Plan/Grill mode, stage_* tools are "
+        "disabled — use ask_question and save_plan. In interactive Reconciliation mode on "
+        "committed graphs, stage live preview diffs with stage_*, align ambiguities via "
+        "ask_question, refine via unstage_changes, and publish the diff summary via "
+        "save_reconciliation."
     ),
 )
 
@@ -351,7 +353,10 @@ async def stage_delete_node(
     description=(
         "Stage a directed hierarchy or relation edge between two nodes. "
         "Relation edges must follow Producer -> Consumer data/event flow "
-        "(source_id -> target_id); stage both directions for two-way links."
+        "(source_id -> target_id); stage both directions for genuinely two-way links. "
+        "Also wire relation edges directly to functional subcomponents and leaf nodes "
+        "(not only their parent containers) so every subcomponent shows what sends data "
+        "to or from it, without speculative cross-wiring onto unrelated nodes."
     )
 )
 async def stage_connect_nodes(

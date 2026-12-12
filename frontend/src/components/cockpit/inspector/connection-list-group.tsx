@@ -1,93 +1,136 @@
-/** Read-only directional incoming/outgoing edge list rendered inside the Node Inspector. */
+/** Directional connection group partitioned into collapsible Hierarchy and Flow subgroups. */
 
-import { ArrowLeft, ArrowRight } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
-import type { GraphEdge, GraphNode } from "@/types/cockpit";
+import { ChevronRight } from "lucide-react";
+import { ConnectionChainRow } from "@/components/cockpit/inspector/connection-chain-row";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import type {
+  ConnectionBulkExpandCommand,
+  ConnectionDirection,
+  ConnectionEdgeKind,
+  ConnectionGraphIndex,
+} from "@/lib/connection-chains";
+import type { GraphEdge } from "@/types/cockpit";
 
 interface ConnectionListGroupProps {
-  direction: "outgoing" | "incoming";
-  edges: GraphEdge[];
-  nodesById: Map<string, GraphNode>;
+  direction: ConnectionDirection;
+  selectedNodeId: string;
+  hierarchyEdges: GraphEdge[];
+  flowEdges: GraphEdge[];
+  index: ConnectionGraphIndex;
+  hierarchyOpen: boolean;
+  flowOpen: boolean;
+  onHierarchyOpenChange: (open: boolean) => void;
+  onFlowOpenChange: (open: boolean) => void;
+  bulkExpandCommand: ConnectionBulkExpandCommand | null;
   onSelectNode: (nodeId: string) => void;
 }
 
-/** Render a read-only directional group of connected edges with click-to-jump navigation. */
-export function ConnectionListGroup({
+/** Render one collapsible Hierarchy or Flow subgroup when it contains edges. */
+function ConnectionSubgroup({
+  title,
   direction,
+  kind,
+  selectedNodeId,
   edges,
-  nodesById,
+  index,
+  open,
+  onOpenChange,
+  bulkExpandCommand,
   onSelectNode,
-}: ConnectionListGroupProps) {
+}: {
+  title: string;
+  direction: ConnectionDirection;
+  kind: ConnectionEdgeKind;
+  selectedNodeId: string;
+  edges: GraphEdge[];
+  index: ConnectionGraphIndex;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  bulkExpandCommand: ConnectionBulkExpandCommand | null;
+  onSelectNode: (nodeId: string) => void;
+}) {
   if (edges.length === 0) return null;
 
   return (
-    <div className="space-y-1.5">
+    <Collapsible open={open} onOpenChange={onOpenChange} className="space-y-1">
+      <CollapsibleTrigger className="group/subgroup-trigger flex w-full cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground">
+        <ChevronRight className="size-3 shrink-0 transition-transform duration-150 group-aria-expanded/subgroup-trigger:rotate-90" />
+        <span>{title}</span>
+        <span className="tabular-nums text-muted-foreground/75">
+          ({edges.length})
+        </span>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="space-y-0.5 pl-1">
+        {edges.map((edge) => (
+          <ConnectionChainRow
+            key={edge.id}
+            direction={direction}
+            kind={kind}
+            selectedNodeId={selectedNodeId}
+            edge={edge}
+            index={index}
+            bulkExpandCommand={bulkExpandCommand}
+            onSelectNode={onSelectNode}
+          />
+        ))}
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+/** Render a directional group of Hierarchy and Flow subgroups for the selected node. */
+export function ConnectionListGroup({
+  direction,
+  selectedNodeId,
+  hierarchyEdges,
+  flowEdges,
+  index,
+  hierarchyOpen,
+  flowOpen,
+  onHierarchyOpenChange,
+  onFlowOpenChange,
+  bulkExpandCommand,
+  onSelectNode,
+}: ConnectionListGroupProps) {
+  const totalCount = hierarchyEdges.length + flowEdges.length;
+  if (totalCount === 0) return null;
+
+  return (
+    <div className="space-y-2">
       <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
         {direction === "outgoing"
-          ? `Outgoing (${edges.length})`
-          : `Incoming (${edges.length})`}
+          ? `Outgoing (${totalCount})`
+          : `Incoming (${totalCount})`}
       </div>
-      <div className="space-y-1.5">
-        {edges.map((edge) => {
-          const neighborId =
-            direction === "outgoing" ? edge.target : edge.source;
-          const neighbor = nodesById.get(neighborId);
-          const neighborName = neighbor?.name ?? neighborId;
-          const trimmedLabel = edge.label.trim();
-          const labelText =
-            trimmedLabel.length > 0
-              ? trimmedLabel
-              : edge.kind === "hierarchy"
-                ? "Hierarchy link"
-                : "Unlabeled flow";
-          const isHierarchy = edge.kind === "hierarchy";
-
-          return (
-            <div
-              key={edge.id}
-              className="dashkit-connection-row flex items-start justify-between gap-2 rounded-md border border-border/80 bg-muted/30 px-2.5 py-2"
-            >
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge
-                    variant={isHierarchy ? "secondary" : "outline"}
-                    className={cn(
-                      "h-4 px-1.5 text-[10px]",
-                      !isHierarchy &&
-                        "border-primary/40 bg-primary/10 text-primary",
-                    )}
-                  >
-                    {isHierarchy ? "Tree" : "Flow"}
-                  </Badge>
-                  <button
-                    type="button"
-                    onClick={() => onSelectNode(neighborId)}
-                    className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 text-left text-xs font-medium text-foreground transition-colors hover:text-primary hover:underline"
-                    title={`Jump to ${neighborName}`}
-                  >
-                    {direction === "outgoing" ? (
-                      <ArrowRight className="size-3 shrink-0 text-muted-foreground" />
-                    ) : (
-                      <ArrowLeft className="size-3 shrink-0 text-muted-foreground" />
-                    )}
-                    <span className="truncate">{neighborName}</span>
-                  </button>
-                </div>
-                <p
-                  className={cn(
-                    "text-[11px] leading-snug wrap-break-word",
-                    trimmedLabel.length > 0
-                      ? "text-foreground/85"
-                      : "italic text-muted-foreground",
-                  )}
-                >
-                  {labelText}
-                </p>
-              </div>
-            </div>
-          );
-        })}
+      <div className="space-y-2">
+        <ConnectionSubgroup
+          title="Hierarchy"
+          direction={direction}
+          kind="hierarchy"
+          selectedNodeId={selectedNodeId}
+          edges={hierarchyEdges}
+          index={index}
+          open={hierarchyOpen}
+          onOpenChange={onHierarchyOpenChange}
+          bulkExpandCommand={bulkExpandCommand}
+          onSelectNode={onSelectNode}
+        />
+        <ConnectionSubgroup
+          title="Flow"
+          direction={direction}
+          kind="relation"
+          selectedNodeId={selectedNodeId}
+          edges={flowEdges}
+          index={index}
+          open={flowOpen}
+          onOpenChange={onFlowOpenChange}
+          bulkExpandCommand={bulkExpandCommand}
+          onSelectNode={onSelectNode}
+        />
       </div>
     </div>
   );

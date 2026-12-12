@@ -5,8 +5,8 @@ import { Layers, MousePointerClick } from "lucide-react";
 import { GetStartedPromptButton } from "@/components/cockpit/canvas/canvas-empty-state";
 import { NodeInspectorEditor } from "@/components/cockpit/inspector/node-inspector-editor";
 import { useSelectedNode } from "@/hooks/use-selected-node";
+import { buildConnectionGraphIndex } from "@/lib/connection-chains";
 import { useCockpitStore } from "@/store/useCockpitStore";
-import type { GraphEdge, GraphNode } from "@/types/cockpit";
 
 /**
  * Node inspector panel for inspecting architecture specifications
@@ -22,42 +22,12 @@ export function NodeInspector() {
   const { preview, selectedNode } = useSelectedNode();
 
   const previewNodes = useMemo(() => preview?.nodes ?? [], [preview]);
+  const previewEdges = useMemo(() => preview?.edges ?? [], [preview]);
 
-  const activePreviewEdges = useMemo(
-    () =>
-      (preview?.edges ?? []).filter((edge) => edge.ghostState !== "deleted"),
-    [preview],
+  const connectionIndex = useMemo(
+    () => buildConnectionGraphIndex(previewNodes, previewEdges),
+    [previewNodes, previewEdges],
   );
-
-  const nodesById = useMemo(() => {
-    const map = new Map<string, GraphNode>();
-    for (const candidate of previewNodes) {
-      map.set(candidate.id, candidate);
-    }
-    return map;
-  }, [previewNodes]);
-
-  const { outgoingEdges, incomingEdges } = useMemo(() => {
-    if (!selectedNode) {
-      return {
-        outgoingEdges: [] as GraphEdge[],
-        incomingEdges: [] as GraphEdge[],
-      };
-    }
-    const sortByKindThenLabel = (left: GraphEdge, right: GraphEdge): number => {
-      if (left.kind !== right.kind) {
-        return left.kind === "relation" ? -1 : 1;
-      }
-      return left.label.localeCompare(right.label);
-    };
-    const outgoing = activePreviewEdges
-      .filter((edge) => edge.source === selectedNode.id)
-      .sort(sortByKindThenLabel);
-    const incoming = activePreviewEdges
-      .filter((edge) => edge.target === selectedNode.id)
-      .sort(sortByKindThenLabel);
-    return { outgoingEdges: outgoing, incomingEdges: incoming };
-  }, [activePreviewEdges, selectedNode]);
 
   if (!selectedNode) {
     if (activeProjectId !== null && previewNodes.length === 0) {
@@ -100,9 +70,7 @@ export function NodeInspector() {
     <NodeInspectorEditor
       key={selectedNode.id}
       node={selectedNode}
-      outgoingEdges={outgoingEdges}
-      incomingEdges={incomingEdges}
-      nodesById={nodesById}
+      connectionIndex={connectionIndex}
     />
   );
 }

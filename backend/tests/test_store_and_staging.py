@@ -1042,6 +1042,8 @@ async def test_prompt_envelope_adapts_to_empty_project_and_diagram_view(tmp_path
     assert "EMPTY" in empty_envelope
     assert "parent_id` omitted (`None`)" in empty_envelope
     assert "producer/sender -> consumer/receiver" in empty_envelope
+    assert "functional subcomponents and leaf nodes" in empty_envelope
+    assert "Keep relation edges sparse" not in empty_envelope
 
     project = await store.create_node(
         empty_project.id,
@@ -1064,6 +1066,8 @@ async def test_prompt_envelope_adapts_to_empty_project_and_diagram_view(tmp_path
     assert "container_type" in arch_envelope
     assert "telemetry-app" in arch_envelope
     assert "producer/sender -> consumer/receiver" in arch_envelope
+    assert "functional subcomponents and leaf nodes" in arch_envelope
+    assert "Keep relation edges sparse" not in arch_envelope
 
     graph_envelope = build_prompt_envelope(
         project,
@@ -1073,6 +1077,32 @@ async def test_prompt_envelope_adapts_to_empty_project_and_diagram_view(tmp_path
     )
     assert "Full Component Graph" in graph_envelope
     assert "producer/sender -> consumer/receiver" in graph_envelope
+    assert "functional subcomponents and leaf nodes" in graph_envelope
+
+    plan_envelope = build_prompt_envelope(
+        project,
+        root_node,
+        "Plan the telemetry dashboard",
+        turn_mode="plan",
+    )
+    assert "subcomponent-level" in plan_envelope
+    assert "functional subcomponents and leaf nodes" in plan_envelope
+
+    grill_envelope = build_prompt_envelope(
+        project,
+        root_node,
+        "Grill me on the telemetry dashboard",
+        turn_mode="grill",
+    )
+    assert "subcomponent-level" in grill_envelope
+
+    reconcile_envelope = build_prompt_envelope(
+        project,
+        root_node,
+        "Add a chart",
+        turn_mode="reconcile",
+    )
+    assert "functional subcomponents and leaf nodes" in reconcile_envelope
 
 
 async def test_flip_edge_swaps_direction_and_enforces_invariants(tmp_path: Path) -> None:

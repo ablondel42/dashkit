@@ -16,7 +16,7 @@ export function SidePanel() {
     >
       <div className="flex min-h-12.25 shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2">
         <h2 className="text-sm font-semibold text-foreground">
-          {activeTab === "inspector" ? "Nodes" : "Diff"}
+          {activeTab === "inspector" ? "Nodes" : "Changes"}
         </h2>
       </div>
 

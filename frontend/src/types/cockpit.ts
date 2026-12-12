@@ -227,7 +227,7 @@ export interface CockpitEdgeData extends Record<string, unknown> {
   edge: GraphEdge;
   ghostState: GhostDiffKind | null;
   route?: EdgeRouteData | null;
-  edgeStyle?: "orthogonal" | "bezier";
+  edgeStyle?: "orthogonal" | "bezier" | "arc";
   isSatellite?: boolean;
   highlighted?: boolean;
   subtleHighlighted?: boolean;

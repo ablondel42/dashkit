@@ -412,7 +412,11 @@ function AgentPanelBody({
       setRevertingEntryId(entry.id);
       try {
         const reverted = await revertPrompt(entry.id);
-        if (reverted && !hasComposerDraftRef.current) {
+        if (
+          reverted &&
+          entry.prompt.trim().length > 0 &&
+          !hasComposerDraftRef.current
+        ) {
           const { extracted, remainingText } = extractLeadingSlashCommands(
             entry.prompt,
             true,

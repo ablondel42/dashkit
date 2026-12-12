@@ -178,9 +178,6 @@ def build_prompt_envelope(
             '- Keep `kind="component"` (never `"container"` or `"system"`) and classify '
             "nodes with `container_type` (`frontend`, `service`, `database`, `queue`, "
             "`external`) when applicable.",
-            "- Keep relation edges sparse and high-signal (primary runtime flows only; avoid "
-            'redundant transitive links; 2-4 word labels like "HTTP API", "streams events", '
-            '"queries state").',
         ]
         context_lines = [
             f"Project: {project.name} (id={project.id})",
@@ -250,9 +247,6 @@ def build_prompt_envelope(
                     "subcomponents beneath them when requested.",
                     "- Always set `container_type` (`frontend`, `service`, `database`, `queue`, "
                     "`external`) on staged nodes when applicable.",
-                    "- Keep relation edges sparse and high-signal (primary runtime flows only; "
-                    'avoid redundant transitive links; 2-4 word labels like "HTTP API", '
-                    '"streams events", "queries state").',
                 ]
                 if view == "architecture"
                 else [
@@ -260,8 +254,6 @@ def build_prompt_envelope(
                     f"top-level nodes under `parent_id={target.id!r}` and decompose into "
                     "finer-grained subcomponents beneath them where helpful while setting "
                     "`container_type` (`frontend`, `service`, `database`, `queue`, `external`).",
-                    '- Keep relation edge labels concise and scannable (2-4 words, e.g. '
-                    '"HTTP API", "streams events", "queries state").',
                 ]
             )
             view_rules = [
@@ -287,8 +279,6 @@ def build_prompt_envelope(
                 f"- NEVER delete or replace the focused node {target.id!r} itself.",
                 "- Always set `container_type` (`frontend`, `service`, `database`, `queue`, "
                 "`external`) on staged nodes when applicable.",
-                '- Keep relation edge labels concise and scannable (2-4 words, e.g. '
-                '"HTTP API", "streams events", "queries state").',
                 f"- Always pass source_node_id={target.id!r} when calling staging tools.",
             ]
 
@@ -327,7 +317,8 @@ def build_prompt_envelope(
             "call `save_plan(title=..., markdown=...)` with the full Markdown architecture plan "
             "(root component, top-level components, nested subcomponents, `container_type` "
             "classifications among `frontend`/`service`/`database`/`queue`/`external`, and "
-            "directed relation flows). Keep your final chat reply to a concise 1-sentence note.",
+            "directed relation flows including subcomponent-level data flows). Keep your final "
+            "chat reply to a concise 1-sentence note.",
         ]
     elif turn_mode == "plan":
         mode_rules = [
@@ -340,7 +331,8 @@ def build_prompt_envelope(
             "- Draft or revise the architecture plan by calling `save_plan(title=..., "
             "markdown=...)` with the complete updated Markdown plan specifying the root "
             "component, top-level components, nested subcomponents, `container_type` values "
-            "(`frontend`, `service`, `database`, `queue`, `external`), and directed data flows.",
+            "(`frontend`, `service`, `database`, `queue`, `external`), and directed data flows "
+            "(including subcomponent-level flows).",
             "- When `save_plan` succeeds, Dashkit renders the Plan card with a Proceed button "
             "automatically — do NOT repeat the full Markdown plan in chat prose; summarize your "
             "update in 1 concise sentence.",
@@ -435,8 +427,8 @@ def build_prompt_envelope(
                 approved_plan.markdown,
                 "",
                 "The user approved this plan and clicked Proceed. Execute it now by staging "
-                "all planned components, nested subcomponents, and directed relation edges via "
-                "the `stage_*` MCP tools.",
+                "all planned components, nested subcomponents, and directed relation edges "
+                "(including subcomponent-level data flows) via the `stage_*` MCP tools.",
             ]
         )
 
@@ -449,6 +441,14 @@ def build_prompt_envelope(
             "- Keep component names concise and scannable (2-4 words max, e.g. 'API Gateway', "
             "'KPI Strip', 'Document Table', 'SignalR Hub') — place technologies, parentheticals, "
             "and details in `description` or `tags`, never in `name`.",
+            "- Wire directed `relation` (Flow) edges down to functional subcomponents and leaf "
+            "nodes too — never leave leaf subcomponents (such as individual charts, KPI cards, "
+            "tables, panels, or handlers) disconnected from runtime data flows while only "
+            "connecting their parent container. Connect each subcomponent directly to the "
+            "specific data store, service, API, parent dispatcher, or peer it actually reads "
+            'from or writes to using concise 2-4 word labels (e.g. "error breakdown series", '
+            '"live throughput points", "HTTP API"), and avoid speculative cross-wiring onto '
+            "unrelated components.",
             *mode_rules,
             "",
             *context_lines,
@@ -1027,11 +1027,12 @@ class SessionManager:
                         f"Question prompt entry '{answered_entry_id}' not found"
                     )
 
+            stored_prompt = "" if approved_plan is not None else cleaned_prompt
             entry = PromptEntry(
                 id=f"prm-{uuid4().hex[:10]}",
                 node_id=resolved_node_id,
                 session_scope=scope,
-                prompt=cleaned_prompt,
+                prompt=stored_prompt,
                 status="running",
                 can_revert=True,
                 mode=turn_mode,
@@ -1071,7 +1072,7 @@ class SessionManager:
                 answered_target.answered_by_entry_id = entry.id
                 mutated_prior_entry = True
 
-            if entry.node_id is not None:
+            if entry.node_id is not None and entry.prompt:
                 matched_committed = False
                 for committed_node in project.nodes:
                     if committed_node.id == entry.node_id:
