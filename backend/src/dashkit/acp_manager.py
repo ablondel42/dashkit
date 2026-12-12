@@ -26,7 +26,7 @@ from acp.schema import (
 from dashkit.acp_client import DashkitACPClient
 from dashkit.models import GraphNode, Project, PromptEntry, SessionContextUsage, ToolCallStatus
 from dashkit.staging import compute_projected_graph
-from dashkit.store import ROOT_NODE_ID, EntityNotFoundError, ProjectNotFoundError, ProjectStore
+from dashkit.store import EntityNotFoundError, ProjectNotFoundError, ProjectStore, find_root_node
 from dashkit.ws_hub import WebSocketHub
 
 logger = logging.getLogger("dashkit.acp_manager")
@@ -71,7 +71,7 @@ def _find_node_for_prompt(project: Project, node_id: str) -> tuple[GraphNode | N
 
 def build_prompt_envelope(
     project: Project,
-    node: GraphNode,
+    node: GraphNode | None,
     user_prompt: str,
     *,
     diagram_view: str = "architecture",
@@ -81,94 +81,162 @@ def build_prompt_envelope(
     view = "graph" if diagram_view == "graph" else "architecture"
     proj_nodes, proj_edges = compute_projected_graph(project)
     nodes_by_id = {n.id: n for n in proj_nodes}
+    root_node = find_root_node(proj_nodes)
 
-    children = [n for n in proj_nodes if n.parent_id == node.id]
-    incoming = [e for e in proj_edges if e.target == node.id]
-    outgoing = [e for e in proj_edges if e.source == node.id]
-
-    neighbor_lines: list[str] = []
-    if node.parent_id and node.parent_id in nodes_by_id:
-        parent = nodes_by_id[node.parent_id]
-        neighbor_lines.append(f"- Parent: {parent.id} ({parent.name})")
-    if children:
-        child_summary = ", ".join(
-            f"{c.id} ({c.name}{f' [{c.container_type}]' if c.container_type else ''})"
-            for c in children
-        )
-        neighbor_lines.append(f"- Children: {child_summary}")
-    if outgoing:
-        out_summary = ", ".join(
-            f"-> {e.target} [{e.kind}{': ' + e.label if e.label else ''}]" for e in outgoing
-        )
-        neighbor_lines.append(f"- Outgoing edges: {out_summary}")
-    if incoming:
-        in_summary = ", ".join(
-            f"<- {e.source} [{e.kind}{': ' + e.label if e.label else ''}]" for e in incoming
-        )
-        neighbor_lines.append(f"- Incoming edges: {in_summary}")
-    if not neighbor_lines:
-        neighbor_lines.append("- None")
-
-    tags_text = ", ".join(node.tags) if node.tags else "(none)"
-    is_root = node.id == ROOT_NODE_ID
     base_title = (
-        "Architecture / Container Diagram (C4 Container level)"
+        "Components Diagram (Top-level overview)"
         if view == "architecture"
         else "Full Component Graph"
     )
-    view_title = (
-        base_title if is_root else f"{base_title} (Focused Subtree: {node.id})"
-    )
-    if is_root:
-        view_rules = (
-            [
-                "- Focus on high-level deployable units and integrations: frontend apps "
-                "(web, mobile, or desktop), backend services/APIs/workers, databases/stores, "
-                "queues/brokers, and external third-party or managed systems.",
-                '- Keep the top-level architecture lean (~4-8 containers directly under "system") '
-                "unless the user explicitly asks to decompose an internal component.",
-                "- Always set `container_type` (`frontend`, `service`, `database`, `queue`, "
-                "`external`) on staged container nodes (`external` for managed/third-party systems "
-                "that belong outside the system boundary).",
-                "- Keep relation edges sparse and high-signal (primary runtime flows only; avoid "
-                'redundant transitive links; 2-4 word labels like "HTTP API", "streams events", '
-                '"queries state").',
-            ]
-            if view == "architecture"
-            else [
-                "- You may decompose into finer-grained sub-components where helpful while "
-                "setting `container_type` (`frontend`, `service`, `database`, `queue`, "
-                "`external`) on container nodes.",
-                '- Keep relation edge labels concise and scannable (2-4 words, e.g. '
-                '"HTTP API", "streams events", "queries state").',
-            ]
-        )
+
+    if node is None and not proj_nodes:
+        view_title = f"{base_title} (Empty Project — Initial Architecture)"
+        view_rules = [
+            "- The graph is currently EMPTY (no nodes exist yet).",
+            "- First call `stage_create_node` with `parent_id` omitted (`None`) to stage ONE "
+            "root component representing the primary application, product, or system requested "
+            "by the user (set `container_type` when applicable, e.g. `frontend`, `service`, "
+            "etc.).",
+            "- Next, attach top-level components, containers, services, APIs, or external "
+            "systems beneath that root by passing `parent_id=<root nodeId>`, and decompose "
+            "into nested subcomponents beneath them as requested.",
+            '- Keep `kind="component"` (never `"container"` or `"system"`) and classify '
+            "nodes with `container_type` (`frontend`, `service`, `database`, `queue`, "
+            "`external`) when applicable.",
+            "- Keep relation edges sparse and high-signal (primary runtime flows only; avoid "
+            'redundant transitive links; 2-4 word labels like "HTTP API", "streams events", '
+            '"queries state").',
+        ]
+        context_lines = [
+            f"Project: {project.name} (id={project.id})",
+            "Current Graph: (empty — no nodes yet)",
+        ]
     else:
+        target = node or root_node
+        assert target is not None
+        is_root = target.parent_id is None or target.id == (
+            root_node.id if root_node is not None else None
+        )
+        view_title = (
+            base_title if is_root else f"{base_title} (Focused Subtree: {target.id})"
+        )
+
+        children = [n for n in proj_nodes if n.parent_id == target.id]
+        incoming = [e for e in proj_edges if e.target == target.id]
+        outgoing = [e for e in proj_edges if e.source == target.id]
+
+        neighbor_lines: list[str] = []
+        if target.parent_id and target.parent_id in nodes_by_id:
+            parent = nodes_by_id[target.parent_id]
+            neighbor_lines.append(f"- Parent: {parent.id} ({parent.name})")
+        if children:
+            child_summary = ", ".join(
+                f"{c.id} ({c.name}{f' [{c.container_type}]' if c.container_type else ''})"
+                for c in children
+            )
+            neighbor_lines.append(f"- Children: {child_summary}")
+        if outgoing:
+            out_summary = ", ".join(
+                f"-> {e.target} [{e.kind}{': ' + e.label if e.label else ''}]"
+                for e in outgoing
+            )
+            neighbor_lines.append(f"- Outgoing edges: {out_summary}")
+        if incoming:
+            in_summary = ", ".join(
+                f"<- {e.source} [{e.kind}{': ' + e.label if e.label else ''}]"
+                for e in incoming
+            )
+            neighbor_lines.append(f"- Incoming edges: {in_summary}")
+        if not neighbor_lines:
+            neighbor_lines.append("- None")
+
+        tags_text = ", ".join(target.tags) if target.tags else "(none)"
         proposed_rule = (
             [
-                f"- This node {node.id!r} is currently a PROPOSED (staged, awaiting acceptance) "
+                f"- This node {target.id!r} is currently a PROPOSED (staged, awaiting acceptance) "
                 "node. To modify its name, description, tags, container_type, or parent before "
-                f"acceptance, call stage_update_node(node_id={node.id!r}, ...). To add "
-                f"sub-components beneath it, call stage_create_node(parent_id={node.id!r}, ...)."
+                f"acceptance, call stage_update_node(node_id={target.id!r}, ...). To add "
+                f"sub-components beneath it, call stage_create_node(parent_id={target.id!r}, ...)."
             ]
-            if is_proposed
+            if node is not None and is_proposed
             else []
         )
-        view_rules = [
-            *proposed_rule,
-            f"- You are decomposing or refining the focused node {node.id!r} ({node.name}), "
-            "NOT redesigning the top-level system.",
-            "- Attach every new sub-component or module you create beneath this node by "
-            f"setting `parent_id={node.id!r}` (or beneath another newly staged descendant of "
-            f"{node.id!r}).",
-            '- Do NOT create extra top-level sibling nodes under "system" unless the user '
-            "explicitly asks to restructure the top-level system.",
-            f"- NEVER delete or replace the focused node {node.id!r} itself.",
-            "- Always set `container_type` (`frontend`, `service`, `database`, `queue`, "
-            "`external`) on staged nodes when applicable.",
-            '- Keep relation edge labels concise and scannable (2-4 words, e.g. '
-            '"HTTP API", "streams events", "queries state").',
+        if is_root:
+            top_rules = (
+                [
+                    "- Focus on high-level components and integrations: frontend apps "
+                    "(web, mobile, or desktop), backend services/APIs/workers, databases/stores, "
+                    "queues/brokers, and external third-party or managed systems.",
+                    f"- A single root component {target.id!r} ({target.name}) already exists; "
+                    "do NOT stage another parentless root node unless explicitly asked to "
+                    "replace it.",
+                    f"- Attach top-level containers, services, APIs, or external nodes directly "
+                    f"under {target.id!r} (`parent_id={target.id!r}`) and decompose nested "
+                    "subcomponents beneath them when requested.",
+                    "- Always set `container_type` (`frontend`, `service`, `database`, `queue`, "
+                    "`external`) on staged nodes when applicable.",
+                    "- Keep relation edges sparse and high-signal (primary runtime flows only; "
+                    'avoid redundant transitive links; 2-4 word labels like "HTTP API", '
+                    '"streams events", "queries state").',
+                ]
+                if view == "architecture"
+                else [
+                    f"- Root component {target.id!r} ({target.name}) already exists; attach new "
+                    f"top-level nodes under `parent_id={target.id!r}` and decompose into "
+                    "finer-grained subcomponents beneath them where helpful while setting "
+                    "`container_type` (`frontend`, `service`, `database`, `queue`, `external`).",
+                    '- Keep relation edge labels concise and scannable (2-4 words, e.g. '
+                    '"HTTP API", "streams events", "queries state").',
+                ]
+            )
+            view_rules = [
+                *proposed_rule,
+                *top_rules,
+                *(
+                    [f"- Always pass source_node_id={node.id!r} when calling staging tools."]
+                    if node is not None
+                    else []
+                ),
+            ]
+        else:
+            root_ref = root_node.id if root_node is not None else "root"
+            view_rules = [
+                *proposed_rule,
+                f"- You are decomposing or refining the focused node {target.id!r} "
+                f"({target.name}), NOT redesigning the top-level graph.",
+                "- Attach every new sub-component or module you create beneath this node by "
+                f"setting `parent_id={target.id!r}` (or beneath another newly staged descendant of "
+                f"{target.id!r}).",
+                f"- Do NOT create extra top-level sibling nodes under {root_ref!r} unless the user "
+                "explicitly asks to restructure the top-level graph.",
+                f"- NEVER delete or replace the focused node {target.id!r} itself.",
+                "- Always set `container_type` (`frontend`, `service`, `database`, `queue`, "
+                "`external`) on staged nodes when applicable.",
+                '- Keep relation edge labels concise and scannable (2-4 words, e.g. '
+                '"HTTP API", "streams events", "queries state").',
+                f"- Always pass source_node_id={target.id!r} when calling staging tools.",
+            ]
+
+        node_header = "Focused Node:" if node is not None else "Root Node:"
+        context_lines = [
+            f"Project: {project.name} (id={project.id})",
+            node_header,
+            f"- id: {target.id}",
+            f"- kind: {target.kind}",
+            f"- containerType: {target.container_type or '(auto)'}",
+            f"- name: {target.name}",
+            f"- parentId: {target.parent_id}",
+            f"- tags: {tags_text}",
+            f"- description: {target.description or '(none)'}",
+            *(
+                ["- status: proposed (staged, awaiting acceptance)"]
+                if node is not None and is_proposed
+                else []
+            ),
+            "Direct Neighbors:",
+            *neighbor_lines,
         ]
+
     return "\n".join(
         [
             "You are assisting inside Dashkit, a visual system architecture cockpit.",
@@ -181,26 +249,14 @@ def build_prompt_envelope(
             "`stage_disconnect_nodes`) to inspect and propose changes.",
             '- When calling `stage_create_node`, omit `kind` or pass `kind="component"` '
             '(never `"container"` or `"system"`); use `container_type` (`frontend`, `service`, '
-            "`database`, `queue`, `external`) to classify containers.",
+            "`database`, `queue`, `external`) to classify nodes.",
             "- Direct every relation edge along primary data/event flow "
             "(producer/sender -> consumer/receiver, e.g. Gateway -> Dashboard for "
             "pushed telemetry). For genuinely two-way links, stage both directed "
             "relation edges with distinct labels.",
             *view_rules,
-            f"- Always pass source_node_id={node.id!r} when calling staging tools.",
             "",
-            f"Project: {project.name} (id={project.id})",
-            "Focused Node:",
-            f"- id: {node.id}",
-            f"- kind: {node.kind}",
-            f"- containerType: {node.container_type or '(auto)'}",
-            f"- name: {node.name}",
-            f"- parentId: {node.parent_id}",
-            f"- tags: {tags_text}",
-            f"- description: {node.description or '(none)'}",
-            *(["- status: proposed (staged, awaiting acceptance)"] if is_proposed else []),
-            "Direct Neighbors:",
-            *neighbor_lines,
+            *context_lines,
             "",
             "User Request:",
             user_prompt.strip(),
@@ -237,6 +293,7 @@ class _ManagedSession:
     session_id: str | None = None
     stderr_task: asyncio.Task[None] | None = None
     active_node_id: str | None = None
+    active_entry_id: str | None = None
 
 
 class SessionManager:
@@ -279,7 +336,8 @@ class SessionManager:
         if project_id in self._active_source_nodes:
             return True
         return any(
-            pid == project_id and session.active_node_id is not None
+            pid == project_id
+            and (session.active_entry_id is not None or session.active_node_id is not None)
             for (pid, _scope), session in self._sessions.items()
         )
 
@@ -364,6 +422,7 @@ class SessionManager:
         session.session_id = None
         session.stderr_task = None
         session.active_node_id = None
+        session.active_entry_id = None
 
         if conn is not None:
             with suppress(Exception):
@@ -462,7 +521,7 @@ class SessionManager:
             project = self.store.load_unlocked(project_id)
             if save_checkpoint:
                 self.store.save_prompt_checkpoint_unlocked(project, entry.id)
-            if sync_node_prompt:
+            if sync_node_prompt and entry.node_id is not None:
                 matched_committed = False
                 for node in project.nodes:
                     if node.id == entry.node_id:
@@ -488,7 +547,7 @@ class SessionManager:
     async def run_prompt_turn(
         self,
         project_id: str,
-        node_id: str,
+        node_id: str | None,
         prompt_text: str,
         *,
         isolated_session: bool | None = None,
@@ -500,16 +559,23 @@ class SessionManager:
             raise ValueError("Prompt text cannot be empty")
 
         project = await self.store.get_project(project_id)
-        node, _ = _find_node_for_prompt(project, node_id)
-        if node is None:
-            raise EntityNotFoundError(f"Node '{node_id}' not found in project '{project_id}'")
-
-        use_isolated = node.isolated_session if isolated_session is None else bool(isolated_session)
-        scope = f"node:{node.id}" if use_isolated else "project"
+        if node_id is not None:
+            node, _ = _find_node_for_prompt(project, node_id)
+            if node is None:
+                raise EntityNotFoundError(f"Node '{node_id}' not found in project '{project_id}'")
+            use_isolated = (
+                node.isolated_session if isolated_session is None else bool(isolated_session)
+            )
+            scope = f"node:{node.id}" if use_isolated else "project"
+            resolved_node_id: str | None = node.id
+        else:
+            node = None
+            scope = "project"
+            resolved_node_id = None
 
         entry = PromptEntry(
             id=f"prm-{uuid4().hex[:10]}",
-            node_id=node.id,
+            node_id=resolved_node_id,
             session_scope=scope,
             prompt=cleaned_prompt,
             status="running",
@@ -545,8 +611,14 @@ class SessionManager:
                     assert session.session_id is not None
 
                     fresh_project = await self.store.get_project(project_id)
-                    found_fresh, is_proposed = _find_node_for_prompt(fresh_project, node_id)
-                    fresh_node = found_fresh or node
+                    if resolved_node_id is not None:
+                        found_fresh, is_proposed = _find_node_for_prompt(
+                            fresh_project, resolved_node_id
+                        )
+                        fresh_node: GraphNode | None = found_fresh or node
+                    else:
+                        fresh_node = None
+                        is_proposed = False
                     envelope = build_prompt_envelope(
                         fresh_project,
                         fresh_node,
@@ -555,9 +627,13 @@ class SessionManager:
                         is_proposed=is_proposed,
                     )
 
-                    session.active_node_id = node_id
+                    session.active_entry_id = entry.id
+                    session.active_node_id = resolved_node_id
                     if scope == "project":
-                        self._active_source_nodes[project_id] = node_id
+                        if resolved_node_id is not None:
+                            self._active_source_nodes[project_id] = resolved_node_id
+                        else:
+                            self._active_source_nodes.pop(project_id, None)
                     session.client.begin_turn(entry)
 
                     response = await session.conn.prompt(
@@ -627,8 +703,13 @@ class SessionManager:
                 finally:
                     if session.client is not None:
                         session.client.end_turn()
+                    session.active_entry_id = None
                     session.active_node_id = None
-                    if scope == "project" and self._active_source_nodes.get(project_id) == node_id:
+                    if (
+                        scope == "project"
+                        and resolved_node_id is not None
+                        and self._active_source_nodes.get(project_id) == resolved_node_id
+                    ):
                         self._active_source_nodes.pop(project_id, None)
 
                     with suppress(ProjectNotFoundError, Exception):
@@ -665,25 +746,30 @@ class SessionManager:
 
     async def handle_prompt_send(self, project_id: str, message: dict[str, Any]) -> None:
         """Validate a WebSocket prompt.send command and launch the turn asynchronously."""
-        node_id = message.get("nodeId")
+        raw_node_id = message.get("nodeId")
+        if raw_node_id is None:
+            resolved_node_id: str | None = None
+        elif isinstance(raw_node_id, str):
+            resolved_node_id = raw_node_id.strip() or None
+        else:
+            await self.ws_hub.broadcast(
+                project_id,
+                {"type": "agent.error", "error": "prompt.send nodeId must be a string or null"},
+            )
+            return
+
         prompt_text = message.get("prompt")
         raw_isolated = message.get("isolatedSession")
         isolated = raw_isolated if isinstance(raw_isolated, bool) else None
         raw_view = message.get("diagramView")
         diagram_view = "graph" if raw_view == "graph" else "architecture"
 
-        if not isinstance(node_id, str) or not node_id.strip():
-            await self.ws_hub.broadcast(
-                project_id,
-                {"type": "agent.error", "error": "prompt.send requires a valid nodeId"},
-            )
-            return
         if not isinstance(prompt_text, str) or not prompt_text.strip():
             await self.ws_hub.broadcast(
                 project_id,
                 {
                     "type": "agent.error",
-                    "nodeId": node_id,
+                    "nodeId": resolved_node_id,
                     "error": "prompt.send requires non-empty prompt text",
                 },
             )
@@ -694,7 +780,7 @@ class SessionManager:
             try:
                 await self.run_prompt_turn(
                     project_id,
-                    node_id.strip(),
+                    resolved_node_id,
                     prompt_text,
                     isolated_session=isolated,
                     diagram_view=diagram_view,
@@ -704,7 +790,7 @@ class SessionManager:
                     project_id,
                     {
                         "type": "agent.error",
-                        "nodeId": node_id.strip(),
+                        "nodeId": resolved_node_id,
                         "error": str(exc),
                     },
                 )
@@ -715,15 +801,15 @@ class SessionManager:
 
     async def handle_prompt_cancel(self, project_id: str, message: dict[str, Any]) -> None:
         """Send an ACP cancel notification to matching active session(s) for a project."""
-        node_id = message.get("nodeId")
+        raw_node_id = message.get("nodeId")
+        nid = raw_node_id.strip() if isinstance(raw_node_id, str) and raw_node_id.strip() else None
         raw_isolated = message.get("isolatedSession")
 
         targets: list[_ManagedSession] = []
         for (pid, scope), session in list(self._sessions.items()):
             if pid != project_id or session.conn is None or session.session_id is None:
                 continue
-            if isinstance(node_id, str) and node_id.strip():
-                nid = node_id.strip()
+            if nid is not None:
                 if raw_isolated is True and scope != f"node:{nid}":
                     continue
                 if raw_isolated is False and scope != "project":
@@ -731,6 +817,8 @@ class SessionManager:
                 if scope == f"node:{nid}" or session.active_node_id == nid:
                     targets.append(session)
             else:
+                if raw_isolated is False and scope != "project":
+                    continue
                 targets.append(session)
 
         for session in targets:

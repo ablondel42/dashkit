@@ -52,9 +52,10 @@ export function projectArchitectureGraph(
   focusNodeId?: string | null,
 ): ArchitectureProjection {
   const systemNode =
-    preview.nodes.find((node) => node.id === "system" || node.kind === "system") ??
+    preview.nodes.find((node) => !node.parentId) ??
+    preview.nodes.find((node) => node.kind === "system" || node.id === "system") ??
     null;
-  const systemId = systemNode?.id ?? "system";
+  const systemId = systemNode?.id ?? "";
 
   const nodeById = new Map<string, PreviewNode>();
   for (const node of preview.nodes) {

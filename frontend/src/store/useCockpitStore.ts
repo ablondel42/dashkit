@@ -2,10 +2,12 @@
 
 import { create } from "zustand";
 import { CockpitSocket } from "@/lib/api";
+import { buildPreviewGraph } from "@/lib/layout/preview";
 import { createGraphActions } from "@/store/actions/graph-actions";
 import { createProjectActions } from "@/store/actions/project-actions";
 import { createPromptActions } from "@/store/actions/prompt-actions";
 import { createStagingActions } from "@/store/actions/staging-actions";
+import { findRootNode } from "@/store/helpers";
 import { createWsEventDispatcher } from "@/store/ws-handler";
 import type { CockpitState, StoreSocketBridge } from "@/types/store";
 
@@ -118,9 +120,26 @@ export const useCockpitStore = create<CockpitState>((set, get) => {
     setDiagramView: (view) =>
       set({ diagramView: view, canvasFocusNodeId: null }),
     setArchitectureFocusNodeId: (nodeId) =>
-      set({
-        architectureFocusNodeId: nodeId && nodeId !== "system" ? nodeId : null,
-        canvasFocusNodeId: null,
+      set((state) => {
+        if (!nodeId) {
+          return { architectureFocusNodeId: null, canvasFocusNodeId: null };
+        }
+        const project = state.activeProject;
+        if (project) {
+          const preview = buildPreviewGraph(
+            project.nodes,
+            project.edges,
+            project.stagedChanges,
+          );
+          const root = findRootNode(preview.nodes);
+          if (root && root.id === nodeId) {
+            return { architectureFocusNodeId: null, canvasFocusNodeId: null };
+          }
+        }
+        return {
+          architectureFocusNodeId: nodeId,
+          canvasFocusNodeId: null,
+        };
       }),
     setLayoutDirection: (direction) => set({ layoutDirection: direction }),
     setEdgeFilter: (mode) => set({ edgeFilter: mode }),

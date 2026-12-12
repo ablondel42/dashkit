@@ -91,7 +91,6 @@ export function NodeInspectorEditor({
     return () => window.clearTimeout(timer);
   }, [justSaved]);
 
-  const isRootNode = node.id === "system";
   const nameValue = draft.name ?? node.name;
   const descriptionValue = draft.description ?? node.description;
   const tagsValue = draft.tags ?? node.tags;
@@ -194,7 +193,7 @@ export function NodeInspectorEditor({
   };
 
   const handleDelete = async (): Promise<void> => {
-    if (isRootNode || isDeleting || isRunning) return;
+    if (isDeleting || isRunning) return;
     setIsDeleting(true);
     try {
       await deleteNode(node.id);
@@ -366,25 +365,21 @@ export function NodeInspectorEditor({
 
             <span
               title={
-                isRootNode
-                  ? 'The root "system" node cannot be deleted'
-                  : isRunning
-                    ? "Cannot delete a node while an agent prompt is running"
-                    : "Delete this node (requires confirmation)"
+                isRunning
+                  ? "Cannot delete a node while an agent prompt is running"
+                  : "Delete this node (requires confirmation)"
               }
             >
               <Button
                 type="button"
                 variant="destructive"
                 size="sm"
-                disabled={isRootNode || isDeleting || isRunning}
+                disabled={isDeleting || isRunning}
                 onClick={() => setConfirmDeleteOpen(true)}
                 aria-label={
-                  isRootNode
-                    ? "Root system node cannot be deleted"
-                    : isRunning
-                      ? "Cannot delete while prompt is running"
-                      : "Delete node"
+                  isRunning
+                    ? "Cannot delete while prompt is running"
+                    : "Delete node"
                 }
               >
                 {isDeleting ? (

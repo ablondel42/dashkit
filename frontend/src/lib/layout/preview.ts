@@ -109,7 +109,7 @@ function compareCreatedAt(left: string, right: string): number {
 
 /** Classify a preview node into root (0), legacy un-timestamped (1), or timestamped (2). */
 function getNodeSortGroup(node: PreviewNode): number {
-  if (node.id === "system" || node.kind === "system") return 0;
+  if (!node.parentId || node.kind === "system") return 0;
   return node.createdAt ? 2 : 1;
 }
 
@@ -140,7 +140,7 @@ export function buildPreviewGraph(
 ): PreviewGraph {
   const nodeMap = new Map<string, PreviewNode>();
   for (const node of nodes) {
-    nodeMap.set(node.id, { ...node, ghostState: null });
+    nodeMap.set(node.id, { ...node, ghostState: null, stagedChangeId: null });
   }
 
   const edgeMap = new Map<string, PreviewEdge>();
@@ -154,14 +154,24 @@ export function buildPreviewGraph(
     switch (change.op) {
       case "create_node": {
         const created = buildProposedNode(change);
-        nodeMap.set(created.id, { ...created, ghostState: "proposed" });
+        nodeMap.set(created.id, {
+          ...created,
+          ghostState: "proposed",
+          stagedChangeId: change.id,
+        });
         break;
       }
       case "update_node": {
         const existing = nodeMap.get(change.targetId);
         if (!existing) break;
         const patched = applyNodePatch(existing, change.payload);
-        nodeMap.set(existing.id, patched);
+        nodeMap.set(existing.id, {
+          ...patched,
+          stagedChangeId:
+            existing.ghostState === "proposed"
+              ? existing.stagedChangeId
+              : change.id,
+        });
 
         if ("parentId" in change.payload || "parent_id" in change.payload) {
           for (const [edgeId, edge] of edgeMap) {
@@ -197,10 +207,13 @@ export function buildPreviewGraph(
         break;
       }
       case "delete_node": {
-        if (change.targetId === "system") break;
         const existing = nodeMap.get(change.targetId);
         if (existing) {
-          nodeMap.set(existing.id, { ...existing, ghostState: "deleted" });
+          nodeMap.set(existing.id, {
+            ...existing,
+            ghostState: "deleted",
+            stagedChangeId: change.id,
+          });
         }
         break;
       }
@@ -256,13 +269,38 @@ export function buildPreviewGraph(
     }
   }
 
+  let prunedProposed = true;
+  while (prunedProposed) {
+    prunedProposed = false;
+    for (const [nodeId, node] of nodeMap) {
+      if (
+        node.ghostState === "proposed" &&
+        typeof node.parentId === "string" &&
+        node.parentId.length > 0 &&
+        !nodeMap.has(node.parentId)
+      ) {
+        nodeMap.delete(nodeId);
+        prunedProposed = true;
+      }
+    }
+  }
+  for (const [edgeId, edge] of edgeMap) {
+    if (!nodeMap.has(edge.source) || !nodeMap.has(edge.target)) {
+      edgeMap.delete(edgeId);
+    }
+  }
+
   let deletedPropagationChanged = true;
   while (deletedPropagationChanged) {
     deletedPropagationChanged = false;
     for (const [nodeId, node] of nodeMap) {
-      if (nodeId === "system" || node.ghostState === "deleted") continue;
+      if (node.ghostState === "deleted") continue;
       if (node.parentId && nodeMap.get(node.parentId)?.ghostState === "deleted") {
-        nodeMap.set(nodeId, { ...node, ghostState: "deleted" });
+        nodeMap.set(nodeId, {
+          ...node,
+          ghostState: "deleted",
+          stagedChangeId: null,
+        });
         deletedPropagationChanged = true;
       }
     }
@@ -270,12 +308,15 @@ export function buildPreviewGraph(
       if (
         edge.kind === "hierarchy" &&
         edge.ghostState !== "deleted" &&
-        edge.target !== "system" &&
         nodeMap.get(edge.source)?.ghostState === "deleted"
       ) {
         const targetNode = nodeMap.get(edge.target);
         if (targetNode && targetNode.ghostState !== "deleted") {
-          nodeMap.set(edge.target, { ...targetNode, ghostState: "deleted" });
+          nodeMap.set(edge.target, {
+            ...targetNode,
+            ghostState: "deleted",
+            stagedChangeId: null,
+          });
           deletedPropagationChanged = true;
         }
       }

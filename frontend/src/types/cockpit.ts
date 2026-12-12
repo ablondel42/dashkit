@@ -84,7 +84,7 @@ export interface SessionContextUsage {
 
 export interface PromptEntry {
   id: string;
-  nodeId: string;
+  nodeId: string | null;
   sessionScope: string;
   prompt: string;
   response: string;
@@ -142,6 +142,7 @@ export interface CockpitNodeData extends Record<string, unknown> {
   hasChildren?: boolean;
   isRunning: boolean;
   ghostState: GhostDiffKind | null;
+  stagedChangeId?: string | null;
   layoutDirection: LayoutDirection;
   highlighted?: boolean;
   selectionHighlighted?: boolean;
@@ -248,7 +249,7 @@ export interface WsStagingUpdatedEvent {
 
 export interface WsAgentTurnStartedEvent {
   type: "agent.turn_started";
-  nodeId: string;
+  nodeId: string | null;
   entryId: string;
   sessionScope?: string;
   prompt?: string;
@@ -258,35 +259,35 @@ export interface WsAgentTurnStartedEvent {
 
 export interface WsAgentChunkEvent {
   type: "agent.chunk";
-  nodeId: string;
+  nodeId: string | null;
   entryId: string;
   text: string;
 }
 
 export interface WsAgentThoughtEvent {
   type: "agent.thought";
-  nodeId: string;
+  nodeId: string | null;
   entryId: string;
   text: string;
 }
 
 export interface WsAgentToolCallEvent {
   type: "agent.tool_call";
-  nodeId: string;
+  nodeId: string | null;
   entryId: string;
   toolCall: ToolCallRecord;
 }
 
 export interface WsAgentUsageEvent {
   type: "agent.usage";
-  nodeId: string;
+  nodeId: string | null;
   entryId: string;
   usage: SessionContextUsage;
 }
 
 export interface WsAgentTurnFinishedEvent {
   type: "agent.turn_finished";
-  nodeId: string;
+  nodeId: string | null;
   entryId: string;
   status: Exclude<PromptStatus, "running">;
   error?: string | null;
@@ -322,7 +323,7 @@ export type WsServerEvent =
 
 export interface WsPromptSendCommand {
   type: "prompt.send";
-  nodeId: string;
+  nodeId: string | null;
   prompt: string;
   isolatedSession?: boolean;
   diagramView?: DiagramViewId;
@@ -330,7 +331,7 @@ export interface WsPromptSendCommand {
 
 export interface WsPromptCancelCommand {
   type: "prompt.cancel";
-  nodeId?: string;
+  nodeId?: string | null;
   isolatedSession?: boolean;
 }
 

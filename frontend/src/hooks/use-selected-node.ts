@@ -12,8 +12,6 @@ import type {
 } from "@/types/cockpit";
 import type { PreviewGraph, PreviewNode } from "@/types/layout";
 
-const EMPTY_PROMPT_HISTORY: PromptEntry[] = [];
-
 interface SelectedNodeState {
   projectNodes: GraphNode[] | undefined;
   projectEdges: GraphEdge[] | undefined;
@@ -81,18 +79,6 @@ export function useSelectedNode(): SelectedNodeState {
     isProposed,
     isRunning,
   };
-}
-
-/** Subscribe strictly to prompt history entries belonging to one selected node ID. */
-export function useSelectedNodeHistory(nodeId: string | null): PromptEntry[] {
-  const promptHistory = useCockpitStore(
-    (state) => state.activeProject?.promptHistory,
-  );
-
-  return useMemo(() => {
-    if (!promptHistory || !nodeId) return EMPTY_PROMPT_HISTORY;
-    return promptHistory.filter((entry) => entry.nodeId === nodeId);
-  }, [promptHistory, nodeId]);
 }
 
 /** Resolve latest live context usage for an ACP scope respecting clear/revert cutoffs. */

@@ -122,7 +122,7 @@ class PromptEntry(CamelModel):
     """History entry capturing a user prompt and streamed agent turn outcome."""
 
     id: str
-    node_id: str
+    node_id: str | None = None
     session_scope: str
     prompt: str
     response: str = ""

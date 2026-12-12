@@ -55,7 +55,7 @@ export function collectNodeFocusNeighborhood(
 
   const isCenteredArchRoot =
     diagramView === "architecture" &&
-    (focusTargetNode.data.node.kind === "system" ||
+    (!focusTargetNode.data.node.parentId ||
       Boolean(focusTargetNode.data.isFocusedSubtreeRoot));
 
   if (isCenteredArchRoot) {

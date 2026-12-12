@@ -23,10 +23,20 @@ from dashkit.models import (
     utc_now_iso,
 )
 
-ROOT_NODE_ID = "system"
-DEFAULT_PROJECT_NAME = "Untitled System"
+DEFAULT_PROJECT_NAME = "Untitled Project"
 _PROJECT_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
+
+
+def find_root_node(nodes: Iterable[GraphNode]) -> GraphNode | None:
+    """Return the single parentless root node of a graph, or None when empty."""
+    fallback: GraphNode | None = None
+    for node in nodes:
+        if node.parent_id is None:
+            return node
+        if fallback is None and (node.kind == "system" or node.id == "system"):
+            fallback = node
+    return fallback
 
 
 class ProjectNotFoundError(KeyError):
@@ -46,7 +56,7 @@ def make_node_id(name: str, existing_ids: Iterable[str]) -> str:
     """Generate a readable, collision-free node identifier from a display name."""
     taken = set(existing_ids)
     slug = _SLUG_RE.sub("-", name.lower()).strip("-")[:32] or "node"
-    if slug != ROOT_NODE_ID and slug not in taken:
+    if slug not in taken:
         return slug
     index = 2
     while f"{slug}-{index}" in taken:
@@ -97,8 +107,6 @@ def collect_subtree_node_ids(
     root_id: str,
 ) -> set[str]:
     """Collect root_id and all descendant node IDs connected via parent_id or hierarchy edges."""
-    if root_id == ROOT_NODE_ID:
-        return set()
     node_list = list(nodes)
     hierarchy_edges = [e for e in edges if e.kind == "hierarchy"]
     subtree: set[str] = {root_id}
@@ -106,19 +114,11 @@ def collect_subtree_node_ids(
     while changed:
         changed = False
         for node in node_list:
-            if (
-                node.id != ROOT_NODE_ID
-                and node.parent_id in subtree
-                and node.id not in subtree
-            ):
+            if node.parent_id in subtree and node.id not in subtree:
                 subtree.add(node.id)
                 changed = True
         for edge in hierarchy_edges:
-            if (
-                edge.target != ROOT_NODE_ID
-                and edge.source in subtree
-                and edge.target not in subtree
-            ):
+            if edge.source in subtree and edge.target not in subtree:
                 subtree.add(edge.target)
                 changed = True
     return subtree
@@ -352,23 +352,15 @@ class ProjectStore:
         name: str | None = None,
         repo_path: str | None = None,
     ) -> Project:
-        """Create and persist a new project initialized with its root system node."""
+        """Create and persist a new empty project."""
         resolved_name = (name or "").strip() or DEFAULT_PROJECT_NAME
         project_id = f"proj-{uuid4().hex[:12]}"
         now = utc_now_iso()
-        root_node = GraphNode(
-            id=ROOT_NODE_ID,
-            kind="system",
-            name=resolved_name,
-            parent_id=None,
-            created_by="user",
-            created_at=now,
-        )
         project = Project(
             id=project_id,
             name=resolved_name,
             repo_path=repo_path,
-            nodes=[root_node],
+            nodes=[],
             edges=[],
             staged_changes=[],
             prompt_history=[],
@@ -400,7 +392,7 @@ class ProjectStore:
         return self._read_unlocked(project_id)
 
     async def update_project(self, project_id: str, req: UpdateProjectRequest) -> Project:
-        """Patch project metadata and keep root system node name synchronized."""
+        """Patch project metadata without synchronizing node names."""
         async with self.get_lock(project_id):
             project = self._read_unlocked(project_id)
             if "name" in req.model_fields_set and req.name is not None:
@@ -408,10 +400,6 @@ class ProjectStore:
                 if not cleaned:
                     raise ValueError("Project name cannot be empty")
                 project.name = cleaned
-                for node in project.nodes:
-                    if node.id == ROOT_NODE_ID:
-                        node.name = cleaned
-                        break
             if "repo_path" in req.model_fields_set:
                 project.repo_path = req.repo_path
             return self.save_unlocked(project)
@@ -443,14 +431,21 @@ class ProjectStore:
                 raise ValueError("Node ID cannot be empty")
             if node_id in nodes_by_id:
                 raise ValueError(f"Node '{node_id}' already exists")
-            if node_id == ROOT_NODE_ID:
-                raise ValueError("Cannot create a duplicate root 'system' node")
 
             if req.parent_id is not None:
                 if req.parent_id not in nodes_by_id:
                     raise ValueError(f"Parent node '{req.parent_id}' does not exist")
                 if req.parent_id == node_id:
                     raise ValueError("A node cannot be its own parent")
+            else:
+                existing_root = find_root_node(project.nodes)
+                if existing_root is not None:
+                    raise ValueError(
+                        f"Project already has a root node '{existing_root.id}'; "
+                        "specify parentId to attach a child node"
+                    )
+                if project.name == DEFAULT_PROJECT_NAME:
+                    project.name = cleaned_name
 
             new_node = GraphNode(
                 id=node_id,
@@ -504,13 +499,9 @@ class ProjectStore:
 
             fields = req.model_fields_set
             if "kind" in fields and req.kind is not None:
-                if node_id == ROOT_NODE_ID and req.kind != "system":
-                    raise ValueError("Root 'system' node must retain kind 'system'")
                 node.kind = req.kind
 
             if "container_type" in fields:
-                if node_id == ROOT_NODE_ID and req.container_type is not None:
-                    raise ValueError("Root 'system' node cannot have a containerType")
                 node.container_type = req.container_type
 
             if "name" in fields and req.name is not None:
@@ -518,8 +509,6 @@ class ProjectStore:
                 if not cleaned:
                     raise ValueError("Node name cannot be empty")
                 node.name = cleaned
-                if node_id == ROOT_NODE_ID:
-                    project.name = cleaned
 
             if "description" in fields and req.description is not None:
                 node.description = req.description
@@ -534,9 +523,16 @@ class ProjectStore:
 
             if "parent_id" in fields:
                 new_parent = req.parent_id
-                if node_id == ROOT_NODE_ID and new_parent is not None:
-                    raise ValueError("Root 'system' node cannot have a parent")
-                if new_parent is not None:
+                if new_parent is None:
+                    other_root = next(
+                        (n for n in project.nodes if n.id != node_id and n.parent_id is None),
+                        None,
+                    )
+                    if other_root is not None:
+                        raise ValueError(
+                            f"Project already has a root node '{other_root.id}'"
+                        )
+                else:
                     if new_parent not in nodes_by_id:
                         raise ValueError(f"Parent node '{new_parent}' does not exist")
                     if would_create_parent_cycle(nodes_by_id, node_id, new_parent):
@@ -590,10 +586,7 @@ class ProjectStore:
             raise EntityNotFoundError(f"Node '{node_id}' not found")
 
     async def delete_node(self, project_id: str, node_id: str) -> Project:
-        """Delete a non-root node and its entire subtree without reparenting children."""
-        if node_id == ROOT_NODE_ID:
-            raise ValueError("Cannot delete the root 'system' node")
-
+        """Delete a node and its entire subtree without reparenting children."""
         async with self.get_lock(project_id):
             project = self._read_unlocked(project_id)
             target_node = next((n for n in project.nodes if n.id == node_id), None)
@@ -627,8 +620,6 @@ class ProjectStore:
                 raise ValueError(f"Target node '{req.target}' does not exist")
             if req.source == req.target:
                 raise ValueError("Self-loop edges are not allowed")
-            if req.kind == "hierarchy" and req.target == ROOT_NODE_ID:
-                raise ValueError("Root 'system' node cannot have a hierarchy parent edge")
 
             if has_edge_duplicate(project.edges, req.source, req.target, req.kind):
                 return project

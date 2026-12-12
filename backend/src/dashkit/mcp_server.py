@@ -22,8 +22,8 @@ _CreatedNodeKind = Annotated[
     Literal["component"],
     Field(
         description=(
-            "Node kind. Always 'component' (only the root project node has kind 'system'; "
-            "use container_type for C4 categories)."
+            "Node kind. Always 'component' (use container_type for C4 categories: "
+            "frontend, service, database, queue, or external)."
         ),
         json_schema_extra={"enum": ["component"]},
     ),
@@ -138,10 +138,11 @@ server = _ReportingMCPServer(
     instructions=(
         "Graph architecture tools for Dashkit. Read the current projected graph with "
         "get_graph and propose all structural changes via the stage_* tools. All newly "
-        "staged nodes always have kind='component' (only the root 'system' node has "
-        "kind='system'). When creating or updating containers for Architecture / Container "
-        "diagrams, classify them with container_type: frontend, service, database, queue, or "
-        "external."
+        "staged nodes always have kind='component'. When the graph is empty, first stage "
+        "one single root component by omitting parent_id, then attach child components, "
+        "services, APIs, or external nodes beneath it via parent_id. Classify nodes "
+        "with container_type (frontend, service, database, queue, or external) when "
+        "applicable for Components and Full Graph views."
     ),
 )
 
@@ -200,11 +201,11 @@ async def get_graph() -> str:
 
 @server.tool(
     description=(
-        "Stage creation of a new component node (and parent hierarchy link). Always use "
-        "kind='component' (default 'component'; never 'container'), and classify C4 "
-        "containers via optional container_type (frontend, service, database, queue, or "
-        "external). "
-        "Omitted parent_id defaults to the currently focused source node (or 'system')."
+        "Stage creation of a new component node (and optional parent hierarchy link). Always "
+        "use kind='component', and classify nodes via optional container_type (frontend, "
+        "service, database, queue, or external). On an empty graph, omit parent_id to create "
+        "the root component; once a root exists, omit parent_id to attach under the focused "
+        "node (or root) or pass an explicit parent_id."
     )
 )
 async def stage_create_node(
@@ -229,7 +230,8 @@ async def stage_create_node(
         "createdBy": "agent",
     }
     if parent_id is not None:
-        payload["parentId"] = parent_id
+        cleaned_parent = parent_id.strip()
+        payload["parentId"] = cleaned_parent if cleaned_parent else None
     elif resolved_source is not None:
         payload["parentId"] = resolved_source
     if container_type is not None:
@@ -289,7 +291,7 @@ async def stage_update_node(
     return json.dumps({"staged": data.get("staged", [])}, indent=2)
 
 
-@server.tool(description="Stage removal of a non-root node and its incident edges.")
+@server.tool(description="Stage removal of a node, its descendants, and incident edges.")
 async def stage_delete_node(
     node_id: str,
     summary: str = "",

@@ -205,8 +205,8 @@ export function ProjectSelector() {
           <DialogHeader>
             <DialogTitle>Create Architecture Project</DialogTitle>
             <DialogDescription>
-              Starts with a centered root System node ready for manual editing
-              or agent architecture exploration.
+              Starts with an empty canvas ready to prompt the agent or add
+              components manually.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleCreateSubmit} className="grid gap-4">
@@ -215,13 +215,13 @@ export function ProjectSelector() {
                 htmlFor="new-project-name"
                 className="text-xs font-medium text-foreground"
               >
-                System Name
+                Project Name
               </label>
               <Input
                 id="new-project-name"
                 value={projectName}
                 onChange={(event) => setProjectName(event.target.value)}
-                placeholder="Untitled System"
+                placeholder="Untitled Project"
                 autoFocus
               />
             </div>

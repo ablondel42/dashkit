@@ -143,12 +143,14 @@ async def test_acp_client_permission_policy_and_strict_refusals() -> None:
 async def test_e2e_prompt_stages_graph_via_mcp_streams_ws_and_applies_cleanly(
     tmp_path: Path,
 ) -> None:
-    """Verify full WS prompt -> ACP -> stdio MCP -> staging broadcast -> REST apply loop."""
+    """Verify empty-project WS prompt (nodeId=None) -> ACP -> MCP -> staging -> REST apply loop."""
     async with (
         _running_server(tmp_path) as (_app, base_url, ws_base_url),
         httpx.AsyncClient(base_url=base_url, timeout=10.0) as http,
     ):
-        created = (await http.post("/api/projects", json={"name": "E2E System"})).json()
+        created = (await http.post("/api/projects", json={})).json()
+        assert created["name"] == "Untitled Project"
+        assert created["nodes"] == []
         project_id = created["id"]
 
         async with websockets.connect(f"{ws_base_url}/ws/projects/{project_id}") as ws:
@@ -160,12 +162,12 @@ async def test_e2e_prompt_stages_graph_via_mcp_streams_ws_and_applies_cleanly(
                 json.dumps(
                     {
                         "type": "prompt.send",
-                        "nodeId": "system",
-                        "prompt": "Propose an API gateway and auth service",
+                        "nodeId": None,
+                        "prompt": "Propose a React dashboard with API gateway and auth service",
                     }
                 )
             )
-            events = await _collect_until_turn_finished(ws, target_node_id="system")
+            events = await _collect_until_turn_finished(ws, target_node_id=None)
 
         event_types = [e["type"] for e in events]
         assert "agent.turn_started" in event_types
@@ -177,27 +179,33 @@ async def test_e2e_prompt_stages_graph_via_mcp_streams_ws_and_applies_cleanly(
 
         finished = events[-1]
         assert finished["status"] == "completed"
+        assert finished["entry"]["nodeId"] is None
         assert finished["entry"]["sessionScope"] == "project"
         assert "api-gateway" in finished["entry"]["response"]
 
         last_staging = [e for e in events if e["type"] == "staging.updated"][-1]
         staged_changes = last_staging["stagedChanges"]
-        # 2 nodes + 2 auto-staged hierarchy edges + 1 relation edge = 5 staged changes.
-        assert len(staged_changes) == 5
-        assert all(c["sourceNodeId"] == "system" for c in staged_changes)
+        # 1 root node + 2 children + 2 auto-staged hierarchy edges + 1 relation edge = 6 changes.
+        assert len(staged_changes) == 6
+        assert all(c["sourceNodeId"] is None for c in staged_changes)
 
-        # Apply staged changes via REST and verify committed graph + persisted promptHistory.
+        # Apply staged changes via REST: commits root + children & adopts default project name.
         applied = (
             await http.post(
                 f"/api/projects/{project_id}/staging/apply",
                 json={"mode": "all_non_rejected"},
             )
         ).json()
-        assert len(applied["appliedIds"]) == 5
+        assert len(applied["appliedIds"]) == 6
         assert applied["skippedIds"] == []
+        assert applied["project"]["name"] == "React Dashboard"
         node_ids = {n["id"] for n in applied["project"]["nodes"]}
-        assert node_ids == {"system", "api-gateway", "auth-service"}
+        assert node_ids == {"react-dashboard", "api-gateway", "auth-service"}
         nodes_by_id = {n["id"]: n for n in applied["project"]["nodes"]}
+        assert nodes_by_id["react-dashboard"]["parentId"] is None
+        assert nodes_by_id["react-dashboard"]["kind"] == "component"
+        assert nodes_by_id["react-dashboard"]["createdBy"] == "agent"
+        assert nodes_by_id["react-dashboard"]["containerType"] == "frontend"
         assert nodes_by_id["api-gateway"]["containerType"] == "service"
         assert nodes_by_id["auth-service"]["containerType"] == "service"
         assert any(
@@ -210,13 +218,13 @@ async def test_e2e_prompt_stages_graph_via_mcp_streams_ws_and_applies_cleanly(
         assert len(applied["project"]["promptHistory"]) == 1
         assert applied["project"]["promptHistory"][0]["status"] == "completed"
 
-        # Verify target node prompt was synced to REST state and persisted to disk.
-        reloaded = (await http.get(f"/api/projects/{project_id}")).json()
-        reloaded_system = next(n for n in reloaded["nodes"] if n["id"] == "system")
-        assert reloaded_system["prompt"] == "Propose an API gateway and auth service"
+        # Verify persisted promptHistory on disk.
         disk_project = json.loads((tmp_path / "projects" / f"{project_id}.json").read_text())
-        disk_system = next(n for n in disk_project["nodes"] if n["id"] == "system")
-        assert disk_system["prompt"] == "Propose an API gateway and auth service"
+        assert disk_project["name"] == "React Dashboard"
+        assert (
+            disk_project["promptHistory"][0]["prompt"]
+            == "Propose a React dashboard with API gateway and auth service"
+        )
 
         # Isolated empty workspace directory must have been created under data_dir/workspaces.
         workspace_dir = tmp_path / "workspaces" / project_id
@@ -240,12 +248,12 @@ async def test_e2e_strict_graph_only_denies_shell_tool_while_allowing_mcp(
                 json.dumps(
                     {
                         "type": "prompt.send",
-                        "nodeId": "system",
+                        "nodeId": None,
                         "prompt": "try_shell then map architecture",
                     }
                 )
             )
-            events = await _collect_until_turn_finished(ws, target_node_id="system")
+            events = await _collect_until_turn_finished(ws, target_node_id=None)
 
         denied_events = [
             e
@@ -262,7 +270,7 @@ async def test_e2e_strict_graph_only_denies_shell_tool_while_allowing_mcp(
 
         # Graph staging via MCP still succeeded despite shell denial.
         project = (await http.get(f"/api/projects/{project_id}")).json()
-        assert len(project["stagedChanges"]) == 5
+        assert len(project["stagedChanges"]) == 6
 
 
 async def test_e2e_shared_vs_isolated_sessions_and_dynamic_source_node_tracking(
@@ -276,14 +284,18 @@ async def test_e2e_shared_vs_isolated_sessions_and_dynamic_source_node_tracking(
         project_id = (await http.post("/api/projects", json={"name": "Scopes"})).json()["id"]
         await http.post(
             f"/api/projects/{project_id}/nodes",
-            json={"id": "web", "name": "Web App", "parentId": "system", "isolatedSession": False},
+            json={"id": "app-root", "name": "App Root", "containerType": "frontend"},
+        )
+        await http.post(
+            f"/api/projects/{project_id}/nodes",
+            json={"id": "web", "name": "Web App", "parentId": "app-root", "isolatedSession": False},
         )
         await http.post(
             f"/api/projects/{project_id}/nodes",
             json={
                 "id": "payments",
                 "name": "Payments",
-                "parentId": "system",
+                "parentId": "app-root",
                 "isolatedSession": True,
             },
         )
@@ -291,11 +303,11 @@ async def test_e2e_shared_vs_isolated_sessions_and_dynamic_source_node_tracking(
         async with websockets.connect(f"{ws_base_url}/ws/projects/{project_id}") as ws:
             await asyncio.wait_for(ws.recv(), timeout=5.0)  # project.snapshot
 
-            # Turn 1: system node (shared 'project' session).
+            # Turn 1: root node (shared 'project' session).
             await ws.send(
-                json.dumps({"type": "prompt.send", "nodeId": "system", "prompt": "Turn 1"})
+                json.dumps({"type": "prompt.send", "nodeId": "app-root", "prompt": "Turn 1"})
             )
-            turn1 = await _collect_until_turn_finished(ws, target_node_id="system")
+            turn1 = await _collect_until_turn_finished(ws, target_node_id="app-root")
             m1 = _SESSION_RE.search(turn1[-1]["entry"]["response"])
             assert m1 is not None
             shared_session_id, t1_num = m1.group(1), int(m1.group(2))
@@ -327,9 +339,9 @@ async def test_e2e_shared_vs_isolated_sessions_and_dynamic_source_node_tracking(
         # Verify sourceNodeId on staged changes reflects all three prompted nodes accurately!
         project = (await http.get(f"/api/projects/{project_id}")).json()
         sources = {c["sourceNodeId"] for c in project["stagedChanges"]}
-        assert sources == {"system", "web", "payments"}
+        assert sources == {"app-root", "web", "payments"}
         prompts_by_id = {n["id"]: n["prompt"] for n in project["nodes"]}
-        assert prompts_by_id["system"] == "Turn 1"
+        assert prompts_by_id["app-root"] == "Turn 1"
         assert prompts_by_id["web"] == "Turn 2"
         assert prompts_by_id["payments"] == "Turn 3"
 
@@ -337,7 +349,7 @@ async def test_e2e_shared_vs_isolated_sessions_and_dynamic_source_node_tracking(
 async def test_e2e_prompt_cancel_and_shutdown_reaps_all_child_processes(
     tmp_path: Path,
 ) -> None:
-    """Verify prompt.cancel cancels in-flight turn and lifespan shutdown leaves zero orphans."""
+    """Verify prompt.cancel cancels in-flight turn (with nodeId=None) and shutdown reaps PIDs."""
     spawned_pids: list[int] = []
 
     async with (
@@ -352,7 +364,7 @@ async def test_e2e_prompt_cancel_and_shutdown_reaps_all_child_processes(
                 json.dumps(
                     {
                         "type": "prompt.send",
-                        "nodeId": "system",
+                        "nodeId": None,
                         "prompt": "slow_cancel test",
                     }
                 )
@@ -364,14 +376,16 @@ async def test_e2e_prompt_cancel_and_shutdown_reaps_all_child_processes(
                 if evt.get("type") == "agent.thought":
                     saw_thought = True
 
+            assert app.state.acp_manager.has_running_turn(project_id) is True
+
             for session in app.state.acp_manager._sessions.values():
                 if session.process is not None and session.process.pid is not None:
                     spawned_pids.append(session.process.pid)
             assert len(spawned_pids) == 1
             assert _pid_is_alive(spawned_pids[0]) is True
 
-            await ws.send(json.dumps({"type": "prompt.cancel", "nodeId": "system"}))
-            tail_events = await _collect_until_turn_finished(ws, target_node_id="system")
+            await ws.send(json.dumps({"type": "prompt.cancel", "nodeId": None}))
+            tail_events = await _collect_until_turn_finished(ws, target_node_id=None)
             assert tail_events[-1]["status"] == "cancelled"
 
     # After server context exits (lifespan shutdown), every spawned ACP PID must be reaped.
@@ -390,11 +404,15 @@ async def test_e2e_non_root_prompt_nests_created_node_via_mcp_default_parent(
         project_id = (await http.post("/api/projects", json={"name": "NestingTest"})).json()["id"]
         await http.post(
             f"/api/projects/{project_id}/nodes",
+            json={"id": "app-root", "name": "App Root", "containerType": "frontend"},
+        )
+        await http.post(
+            f"/api/projects/{project_id}/nodes",
             json={
                 "id": "dashboard",
                 "name": "Operations Dashboard",
                 "containerType": "frontend",
-                "parentId": "system",
+                "parentId": "app-root",
             },
         )
 
@@ -429,14 +447,12 @@ async def test_e2e_non_root_prompt_nests_created_node_via_mcp_default_parent(
 
 
 async def test_e2e_prompt_on_proposed_node_then_single_accept(tmp_path: Path) -> None:
-    """Verify prompting a proposed node refines its spec and single-change Accept commits it."""
+    """Verify empty bootstrap -> refine proposed child -> single accept commits root + child."""
     async with (
         _running_server(tmp_path) as (_app, base_url, ws_base_url),
         httpx.AsyncClient(base_url=base_url, timeout=10.0) as http,
     ):
-        project_id = (await http.post("/api/projects", json={"name": "ProposedPromptE2E"})).json()[
-            "id"
-        ]
+        project_id = (await http.post("/api/projects", json={})).json()["id"]
 
         async with websockets.connect(f"{ws_base_url}/ws/projects/{project_id}") as ws:
             await asyncio.wait_for(ws.recv(), timeout=5.0)  # project.snapshot
@@ -444,12 +460,12 @@ async def test_e2e_prompt_on_proposed_node_then_single_accept(tmp_path: Path) ->
                 json.dumps(
                     {
                         "type": "prompt.send",
-                        "nodeId": "system",
+                        "nodeId": None,
                         "prompt": "Generate initial architecture",
                     }
                 )
             )
-            root_events = await _collect_until_turn_finished(ws, target_node_id="system")
+            root_events = await _collect_until_turn_finished(ws, target_node_id=None)
             assert root_events[-1]["status"] == "completed"
 
             await ws.send(
@@ -481,7 +497,11 @@ async def test_e2e_prompt_on_proposed_node_then_single_accept(tmp_path: Path) ->
         )
         assert accept_resp.status_code == 200
         accepted_project = accept_resp.json()["project"]
-        assert {n["id"] for n in accepted_project["nodes"]} == {"system", "api-gateway"}
+        assert accepted_project["name"] == "React Dashboard"
+        assert {n["id"] for n in accepted_project["nodes"]} == {
+            "react-dashboard",
+            "api-gateway",
+        }
         committed_api = next(n for n in accepted_project["nodes"] if n["id"] == "api-gateway")
         assert committed_api["description"] == "Refined API gateway before acceptance"
         assert committed_api["tags"] == ["gateway", "refined"]
@@ -836,11 +856,15 @@ async def test_e2e_stdio_mcp_subprocess_reports_outputs_with_null_acp_raw_output
         httpx.AsyncClient(base_url=base_url, timeout=10.0) as http,
     ):
         project_id = (await http.post("/api/projects", json={"name": "StdioToolIO"})).json()["id"]
+        await http.post(
+            f"/api/projects/{project_id}/nodes",
+            json={"id": "app-root", "name": "App Root", "containerType": "frontend"},
+        )
 
         client = DashkitACPClient(project_id=project_id, ws_hub=app.state.ws_hub)
         entry = PromptEntry(
             id="prm-stdio",
-            node_id="system",
+            node_id="app-root",
             session_scope="project",
             prompt="test stdio mcp",
         )
@@ -924,7 +948,7 @@ async def test_e2e_stdio_mcp_subprocess_reports_outputs_with_null_acp_raw_output
         assert by_id["tc-stdio-graph"].name == "mcp_dashkit_get_graph"
         graph_out = json.loads(by_id["tc-stdio-graph"].output or "{}")
         assert graph_out["projectId"] == project_id
-        assert any(node["id"] == "system" for node in graph_out["nodes"])
+        assert any(node["id"] == "app-root" for node in graph_out["nodes"])
 
         assert by_id["tc-stdio-create"].status == "completed"
         assert by_id["tc-stdio-create"].name == "mcp_dashkit_stage_create_node"
@@ -936,27 +960,27 @@ async def test_e2e_stdio_mcp_subprocess_reports_outputs_with_null_acp_raw_output
 async def test_e2e_prompt_revert_restores_staged_and_accepted_changes_and_resets_session(
     tmp_path: Path,
 ) -> None:
-    """Verify reverting a prompt restores committed/staged state, broadcasts WS, and resets ACP."""
+    """Verify reverting a prompt restores empty project + default name and resets ACP."""
     async with (
         _running_server(tmp_path) as (_app, base_url, ws_base_url),
         httpx.AsyncClient(base_url=base_url, timeout=10.0) as http,
     ):
-        project_id = (await http.post("/api/projects", json={"name": "RevertE2E"})).json()["id"]
+        project_id = (await http.post("/api/projects", json={})).json()["id"]
 
         async with websockets.connect(f"{ws_base_url}/ws/projects/{project_id}") as ws:
             await asyncio.wait_for(ws.recv(), timeout=5.0)  # project.snapshot
 
-            # Turn 1: stages api-gateway + auth-service; then apply into committed graph.
+            # Turn 1 (nodeId=None on empty project): stages root + children; apply commits them.
             await ws.send(
                 json.dumps(
                     {
                         "type": "prompt.send",
-                        "nodeId": "system",
+                        "nodeId": None,
                         "prompt": "Initial architecture turn",
                     }
                 )
             )
-            turn1_events = await _collect_until_turn_finished(ws, target_node_id="system")
+            turn1_events = await _collect_until_turn_finished(ws, target_node_id=None)
             turn1_entry = turn1_events[-1]["entry"]
             assert turn1_entry["canRevert"] is True
             turn1_id = turn1_entry["id"]
@@ -972,43 +996,47 @@ async def test_e2e_prompt_revert_restores_staged_and_accepted_changes_and_resets
             assert apply_resp.status_code == 200
             applied_ws = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
             assert applied_ws["type"] == "project.updated"
+            assert applied_ws["project"]["name"] == "React Dashboard"
             assert {n["id"] for n in applied_ws["project"]["nodes"]} == {
-                "system",
+                "react-dashboard",
                 "api-gateway",
                 "auth-service",
             }
 
-            # Turn 2: reuses same ACP session (turn=2) and stages additional changes.
+            # Turn 2: reuses same ACP session (turn=2) on committed root and stages extra changes.
             await ws.send(
                 json.dumps(
                     {
                         "type": "prompt.send",
-                        "nodeId": "system",
+                        "nodeId": "react-dashboard",
                         "prompt": "Second architecture turn",
                     }
                 )
             )
-            turn2_events = await _collect_until_turn_finished(ws, target_node_id="system")
+            turn2_events = await _collect_until_turn_finished(
+                ws, target_node_id="react-dashboard"
+            )
             m2 = _SESSION_RE.search(turn2_events[-1]["entry"]["response"])
             assert m2 is not None
             assert m2.group(1) == first_session_id
             assert int(m2.group(2)) == 2
 
-            # Revert before Turn 1: rolls back committed & staged changes + broadcasts.
+            # Revert before Turn 1: restores empty nodes and default "Untitled Project" name.
             revert_resp = await http.post(
                 f"/api/projects/{project_id}/prompts/{turn1_id}/revert"
             )
             assert revert_resp.status_code == 200
             reverted_project = revert_resp.json()
-            assert [n["id"] for n in reverted_project["nodes"]] == ["system"]
-            assert reverted_project["nodes"][0]["prompt"] == ""
+            assert reverted_project["name"] == "Untitled Project"
+            assert reverted_project["nodes"] == []
             assert reverted_project["edges"] == []
             assert reverted_project["stagedChanges"] == []
             assert reverted_project["promptHistory"] == []
 
             ws_updated = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
             assert ws_updated["type"] == "project.updated"
-            assert [n["id"] for n in ws_updated["project"]["nodes"]] == ["system"]
+            assert ws_updated["project"]["name"] == "Untitled Project"
+            assert ws_updated["project"]["nodes"] == []
             assert ws_updated["project"]["stagedChanges"] == []
             assert ws_updated["project"]["promptHistory"] == []
 
@@ -1017,12 +1045,12 @@ async def test_e2e_prompt_revert_restores_staged_and_accepted_changes_and_resets
                 json.dumps(
                     {
                         "type": "prompt.send",
-                        "nodeId": "system",
+                        "nodeId": None,
                         "prompt": "Fresh post-revert turn",
                     }
                 )
             )
-            after_events = await _collect_until_turn_finished(ws, target_node_id="system")
+            after_events = await _collect_until_turn_finished(ws, target_node_id=None)
             m_after = _SESSION_RE.search(after_events[-1]["entry"]["response"])
             assert m_after is not None
             assert m_after.group(1) != first_session_id
@@ -1038,6 +1066,10 @@ async def test_e2e_context_usage_streaming_and_clear_node_context_isolated_sessi
         httpx.AsyncClient(base_url=base_url, timeout=10.0) as http,
     ):
         project_id = (await http.post("/api/projects", json={"name": "UsageAndClear"})).json()["id"]
+        await http.post(
+            f"/api/projects/{project_id}/nodes",
+            json={"id": "app-root", "name": "App Root", "containerType": "frontend"},
+        )
 
         async with websockets.connect(f"{ws_base_url}/ws/projects/{project_id}") as ws:
             await asyncio.wait_for(ws.recv(), timeout=5.0)  # project.snapshot
@@ -1047,12 +1079,12 @@ async def test_e2e_context_usage_streaming_and_clear_node_context_isolated_sessi
                 json.dumps(
                     {
                         "type": "prompt.send",
-                        "nodeId": "system",
+                        "nodeId": "app-root",
                         "prompt": "First shared turn",
                     }
                 )
             )
-            turn1 = await _collect_until_turn_finished(ws, target_node_id="system")
+            turn1 = await _collect_until_turn_finished(ws, target_node_id="app-root")
             usage_events_1 = [e for e in turn1 if e["type"] == "agent.usage"]
             assert len(usage_events_1) >= 1
             latest_usage_1 = usage_events_1[-1]["usage"]
@@ -1079,25 +1111,25 @@ async def test_e2e_context_usage_streaming_and_clear_node_context_isolated_sessi
             assert persisted["promptHistory"][0]["contextUsage"]["thoughtTokens"] == 1_500
 
             # Clear context -> sets isolatedSession=True and prepares a fresh isolated session.
-            reset_one = await http.post(f"/api/projects/{project_id}/nodes/system/session/reset")
+            reset_one = await http.post(f"/api/projects/{project_id}/nodes/app-root/session/reset")
             assert reset_one.status_code == 200
             reset_proj = reset_one.json()
-            assert next(n for n in reset_proj["nodes"] if n["id"] == "system")["isolatedSession"]
+            assert next(n for n in reset_proj["nodes"] if n["id"] == "app-root")["isolatedSession"]
             ws_upd = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
             assert ws_upd["type"] == "project.updated"
 
-            # Turn 2: fresh isolated node:system session (turn=1, 6.0%).
+            # Turn 2: fresh isolated node:app-root session (turn=1, 6.0%).
             await ws.send(
                 json.dumps(
                     {
                         "type": "prompt.send",
-                        "nodeId": "system",
+                        "nodeId": "app-root",
                         "prompt": "Second isolated turn",
                     }
                 )
             )
-            turn2 = await _collect_until_turn_finished(ws, target_node_id="system")
-            assert turn2[-1]["entry"]["sessionScope"] == "node:system"
+            turn2 = await _collect_until_turn_finished(ws, target_node_id="app-root")
+            assert turn2[-1]["entry"]["sessionScope"] == "node:app-root"
             assert turn2[-1]["entry"]["contextUsage"]["percent"] == 6.0
             assert turn2[-1]["entry"]["contextUsage"]["inputTokens"] == 8_500
             assert turn2[-1]["entry"]["contextUsage"]["outputTokens"] == 2_000
@@ -1113,12 +1145,12 @@ async def test_e2e_context_usage_streaming_and_clear_node_context_isolated_sessi
                 json.dumps(
                     {
                         "type": "prompt.send",
-                        "nodeId": "system",
+                        "nodeId": "app-root",
                         "prompt": "Third follow-up turn",
                     }
                 )
             )
-            turn3 = await _collect_until_turn_finished(ws, target_node_id="system")
+            turn3 = await _collect_until_turn_finished(ws, target_node_id="app-root")
             assert turn3[-1]["entry"]["contextUsage"]["percent"] == 12.0
             assert turn3[-1]["entry"]["contextUsage"]["inputTokens"] == 17_000
             assert turn3[-1]["entry"]["contextUsage"]["outputTokens"] == 4_000
@@ -1129,7 +1161,7 @@ async def test_e2e_context_usage_streaming_and_clear_node_context_isolated_sessi
             assert int(m3.group(2)) == 2
 
             # Clear context again -> closes isolated session and starts another clean session.
-            reset_two = await http.post(f"/api/projects/{project_id}/nodes/system/session/reset")
+            reset_two = await http.post(f"/api/projects/{project_id}/nodes/app-root/session/reset")
             assert reset_two.status_code == 200
             ws_upd_2 = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
             assert ws_upd_2["type"] == "project.updated"
@@ -1139,13 +1171,13 @@ async def test_e2e_context_usage_streaming_and_clear_node_context_isolated_sessi
                 json.dumps(
                     {
                         "type": "prompt.send",
-                        "nodeId": "system",
+                        "nodeId": "app-root",
                         "prompt": "Fourth fresh isolated turn",
                     }
                 )
             )
-            turn4 = await _collect_until_turn_finished(ws, target_node_id="system")
-            assert turn4[-1]["entry"]["sessionScope"] == "node:system"
+            turn4 = await _collect_until_turn_finished(ws, target_node_id="app-root")
+            assert turn4[-1]["entry"]["sessionScope"] == "node:app-root"
             assert turn4[-1]["entry"]["contextUsage"]["percent"] == 6.0
             assert turn4[-1]["entry"]["contextUsage"]["inputTokens"] == 8_500
             assert turn4[-1]["entry"]["contextUsage"]["outputTokens"] == 2_000

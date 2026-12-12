@@ -177,7 +177,7 @@ export function computeArchitectureViewportBounds(
     const data = node.data as Partial<CockpitNodeData> | undefined;
     const isRootCard =
       !isSatellite &&
-      (data?.node?.kind === "system" || Boolean(data?.isFocusedSubtreeRoot));
+      (!data?.node?.parentId || Boolean(data?.isFocusedSubtreeRoot));
     const fallbackWidth = isSatellite
       ? MINI_SATELLITE_SIZE
       : isRootCard

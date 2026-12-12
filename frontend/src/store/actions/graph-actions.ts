@@ -10,7 +10,7 @@ import {
 import {
   buildGraphMutationPatch,
   ensureRootExpanded,
-  isRootSystemNode,
+  isRootNode,
   preserveSelectionAfterMutation,
   resolveArchitectureFocusNodeId,
   toErrorMessage,
@@ -110,7 +110,7 @@ export function createGraphActions(
 
       const nextCollapsed = !target.collapsed;
 
-      if (isRootSystemNode(target)) {
+      if (isRootNode(target)) {
         return;
       }
 

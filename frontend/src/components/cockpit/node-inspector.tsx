@@ -1,13 +1,15 @@
 /** Left-panel inspector container projecting selected node spec and connections. */
 
 import { useMemo } from "react";
-import { MousePointerClick } from "lucide-react";
+import { Layers, MousePointerClick } from "lucide-react";
+import { AddRootComponentAction } from "@/components/cockpit/canvas/canvas-empty-state";
 import { NodeInspectorEditor } from "@/components/cockpit/inspector/node-inspector-editor";
 import { useSelectedNode } from "@/hooks/use-selected-node";
 import {
   collectSubtreeNodeIds,
   countDependentStagedChanges,
 } from "@/lib/inspector";
+import { useCockpitStore } from "@/store/useCockpitStore";
 import type { GraphEdge, GraphNode } from "@/types/cockpit";
 
 /**
@@ -15,6 +17,10 @@ import type { GraphEdge, GraphNode } from "@/types/cockpit";
  * and inspecting connections for the selected canvas node.
  */
 export function NodeInspector() {
+  const activeProjectId = useCockpitStore(
+    (state) => state.activeProject?.id ?? null,
+  );
+  const addChildNode = useCockpitStore((state) => state.addChildNode);
   const {
     projectNodes,
     projectEdges,
@@ -135,6 +141,28 @@ export function NodeInspector() {
   }, [projectEdges, stagedChanges, selectedNode, subtreeNodeIds, isProposed]);
 
   if (!selectedNode) {
+    if (activeProjectId !== null && previewNodes.length === 0) {
+      return (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+          <div className="flex size-10 items-center justify-center rounded-full border border-border bg-muted/50 text-muted-foreground">
+            <Layers className="size-5" />
+          </div>
+          <div className="space-y-1">
+            <p className="text-sm font-medium text-foreground">
+              No components yet
+            </p>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Prompt the agent to generate your architecture, or add a root
+              component manually.
+            </p>
+          </div>
+          <AddRootComponentAction
+            onCreateRoot={(name) => addChildNode(null, { name })}
+            inputClassName="flex w-full max-w-64 items-center gap-1.5"
+          />
+        </div>
+      );
+    }
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
         <div className="flex size-10 items-center justify-center rounded-full border border-border bg-muted/50 text-muted-foreground">

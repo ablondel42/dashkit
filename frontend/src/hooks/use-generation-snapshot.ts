@@ -29,7 +29,7 @@ export function useGenerationSnapshot({
   pendingFinalGenerationWaveRef: RefObject<boolean>;
 } {
   const isGenerating = Object.values(runningNodeIds).some(Boolean);
-  const stagedScope = `${activeProjectId ?? ""}:${diagramView}:${architectureFocusNodeId ?? "system"}`;
+  const stagedScope = `${activeProjectId ?? ""}:${diagramView}:${architectureFocusNodeId ?? "__root__"}`;
 
   const [generationSnapshot, setGenerationSnapshot] = useState<{
     scope: string;

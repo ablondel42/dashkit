@@ -140,8 +140,7 @@ export function computeDependencyWarnings(
       }
     } else if (
       change.op === "delete_node" &&
-      change.status !== "rejected" &&
-      change.targetId !== "system"
+      change.status !== "rejected"
     ) {
       activeDeleteIds.add(change.targetId);
     }
@@ -153,7 +152,6 @@ export function computeDependencyWarnings(
       deleteChanged = false;
       for (const node of committedNodes) {
         if (
-          node.id !== "system" &&
           node.parentId &&
           activeDeleteIds.has(node.parentId) &&
           !activeDeleteIds.has(node.id)
@@ -171,7 +169,6 @@ export function computeDependencyWarnings(
         );
         const parentId = readTrimmedString(parentField.value);
         if (
-          change.targetId !== "system" &&
           parentId &&
           activeDeleteIds.has(parentId) &&
           !activeDeleteIds.has(change.targetId)
@@ -246,11 +243,6 @@ export function computeDependencyWarnings(
           );
         }
       }
-    } else if (change.op === "delete_node" && change.targetId === "system") {
-      warnings.set(
-        change.id,
-        'Will be skipped on apply: root "system" node cannot be deleted.',
-      );
     }
   }
 

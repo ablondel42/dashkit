@@ -21,7 +21,7 @@ function addChildLink(
   parentId: string,
   childId: string,
 ): void {
-  if (!parentId || !childId || childId === "system") return;
+  if (!parentId || !childId) return;
   let children = childrenByParent.get(parentId);
   if (!children) {
     children = new Set<string>();
@@ -35,7 +35,6 @@ function collectSubtreeFromAdjacency(
   childrenByParent: Map<string, Set<string>>,
   rootId: string,
 ): Set<string> {
-  if (rootId === "system") return new Set<string>();
   const subtree = new Set<string>([rootId]);
   const queue: string[] = [rootId];
   while (queue.length > 0) {
@@ -43,7 +42,7 @@ function collectSubtreeFromAdjacency(
     const children = childrenByParent.get(current);
     if (!children) continue;
     for (const childId of children) {
-      if (childId !== "system" && !subtree.has(childId)) {
+      if (!subtree.has(childId)) {
         subtree.add(childId);
         queue.push(childId);
       }
@@ -59,7 +58,6 @@ function buildSubtreeIds(
   stagedChanges: StagedChange[],
   rootId: string,
 ): Set<string> {
-  if (rootId === "system") return new Set<string>();
   const childrenByParent = new Map<string, Set<string>>();
 
   for (const node of nodes) {
@@ -131,7 +129,7 @@ export function computeLinkedDeleteEdgeStatusUpdates(
   const acceptedDeletedIds = new Set<string>();
 
   for (const change of project.stagedChanges) {
-    if (change.op !== "delete_node" || change.targetId === "system") continue;
+    if (change.op !== "delete_node") continue;
     const simulatedStatus =
       change.id === targetChangeId ? nextStatus : change.status;
     if (simulatedStatus === "rejected") continue;

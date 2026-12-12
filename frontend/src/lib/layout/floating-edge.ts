@@ -32,7 +32,7 @@ function getInternalNodeDimensions(node: InternalNode): {
   }
   const data = node.data as Partial<CockpitNodeData> | undefined;
   const isRootCard =
-    data?.node?.kind === "system" || Boolean(data?.isFocusedSubtreeRoot);
+    !data?.node?.parentId || Boolean(data?.isFocusedSubtreeRoot);
   const fallbackWidth = isRootCard ? ROOT_NODE_WIDTH : DEFAULT_NODE_WIDTH;
   const fallbackHeight = isRootCard ? ROOT_NODE_HEIGHT : DEFAULT_NODE_HEIGHT;
   return {

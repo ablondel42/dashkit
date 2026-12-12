@@ -280,14 +280,20 @@ class MockACPAgent(Agent):
                 "get_graph",
                 {},
             )
-            existing_ids = {n["id"] for n in graph.get("nodes", [])}
+            graph_nodes = graph.get("nodes", [])
+            existing_ids = {n["id"] for n in graph_nodes}
+            existing_root = next(
+                (n["id"] for n in graph_nodes if not n.get("parentId")),
+                None,
+            )
 
             if "refine_proposed" in text:
-                focused_id = "system"
+                focused_id = existing_root
                 for line in text.splitlines():
                     if line.startswith("- id: "):
                         focused_id = line[len("- id: ") :].strip()
                         break
+                assert focused_id is not None
                 await self._call_tracked_mcp_tool(
                     session_id,
                     mcp_session,
@@ -331,6 +337,26 @@ class MockACPAgent(Agent):
                 )
             else:
                 prefix = f"t{session.turn_count}-{session_id[-4:]}"
+                if existing_root is None:
+                    created_root = await self._call_tracked_mcp_tool(
+                        session_id,
+                        mcp_session,
+                        f"tc-create-root-{session.turn_count}",
+                        "stage_create_node",
+                        {
+                            "node_id": "react-dashboard",
+                            "name": "React Dashboard",
+                            "container_type": "frontend",
+                            "description": "Primary operations dashboard",
+                            "tags": ["react", "dashboard"],
+                            "summary": "Stage root React Dashboard component",
+                        },
+                    )
+                    parent_id = created_root["nodeId"]
+                    existing_ids.add(parent_id)
+                else:
+                    parent_id = existing_root
+
                 api_id = "api-gateway" if "api-gateway" not in existing_ids else f"api-{prefix}"
                 auth_id = "auth-service" if "auth-service" not in existing_ids else f"auth-{prefix}"
 
@@ -345,7 +371,7 @@ class MockACPAgent(Agent):
                         "container_type": "service",
                         "description": "Edge HTTP router",
                         "tags": ["gateway", "http"],
-                        "parent_id": "system",
+                        "parent_id": parent_id,
                         "summary": "Stage API Gateway component",
                     },
                 )
@@ -360,7 +386,7 @@ class MockACPAgent(Agent):
                         "container_type": "service",
                         "description": "JWT authentication provider",
                         "tags": ["auth", "security"],
-                        "parent_id": "system",
+                        "parent_id": parent_id,
                         "summary": "Stage Auth Service component",
                     },
                 )

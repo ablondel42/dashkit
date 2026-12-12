@@ -262,7 +262,7 @@ export function useCanvasLayout({
       }) => {
         if (gen !== layoutGenRef.current) return;
 
-        if (archEntranceCommit) {
+        if (archEntranceCommit && positioned.length > 0) {
           pendingArchEntranceCommitRef.current = archEntranceCommit;
           if (
             archEntranceTrackerRef.current?.scopeKey ===
@@ -279,6 +279,7 @@ export function useCanvasLayout({
         } else {
           pendingArchEntranceCommitRef.current = null;
           archEntranceTrackerRef.current = null;
+          lastArchBoundsKeyRef.current = null;
           setReadyScopeKey(null);
         }
 

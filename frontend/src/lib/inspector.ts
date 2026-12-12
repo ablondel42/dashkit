@@ -529,14 +529,12 @@ export function collectSubtreeNodeIds(
   edges: GraphEdge[],
   rootId: string,
 ): Set<string> {
-  if (rootId === "system") return new Set();
   const subtree = new Set<string>([rootId]);
   let changed = true;
   while (changed) {
     changed = false;
     for (const node of nodes) {
       if (
-        node.id !== "system" &&
         node.parentId &&
         subtree.has(node.parentId) &&
         !subtree.has(node.id)
@@ -548,7 +546,6 @@ export function collectSubtreeNodeIds(
     for (const edge of edges) {
       if (
         edge.kind === "hierarchy" &&
-        edge.target !== "system" &&
         subtree.has(edge.source) &&
         !subtree.has(edge.target)
       ) {

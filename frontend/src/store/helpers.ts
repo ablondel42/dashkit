@@ -1,5 +1,6 @@
 /** Pure helpers for project summaries, selection focus preservation, root expansion, and prompt history. */
 
+import { buildPreviewGraph } from "@/lib/layout/preview";
 import type {
   GraphNode,
   Project,
@@ -8,6 +9,31 @@ import type {
   ToolCallRecord,
 } from "@/types/cockpit";
 import type { CockpitState } from "@/types/store";
+
+export const PROJECT_PROMPT_KEY = "__project__";
+
+/** Map a prompt target node ID (or null for project-level prompts) to a store running key. */
+export function toRunningKey(nodeId: string | null): string {
+  return nodeId ?? PROJECT_PROMPT_KEY;
+}
+
+/** Return true for the single parentless root component (including legacy "system" roots). */
+export function isRootNode(
+  node: Pick<GraphNode, "id" | "kind" | "parentId">,
+): boolean {
+  return !node.parentId || node.kind === "system" || node.id === "system";
+}
+
+/** Return the single root node in a collection, or null when empty. */
+export function findRootNode<
+  T extends Pick<GraphNode, "id" | "kind" | "parentId">,
+>(nodes: readonly T[]): T | null {
+  return (
+    nodes.find((node) => !node.parentId) ??
+    nodes.find((node) => node.kind === "system" || node.id === "system") ??
+    null
+  );
+}
 
 /** Normalize an unknown thrown value into a displayable error message. */
 export function toErrorMessage(error: unknown): string {
@@ -69,21 +95,17 @@ export function resolveSelectedNodeId(
   ) {
     return currentSelectedId;
   }
-  const systemNode = project.nodes.find((node) => node.id === "system");
-  return systemNode?.id ?? project.nodes[0]?.id ?? null;
+  return findRootNode(project.nodes)?.id ?? project.nodes[0]?.id ?? null;
 }
 
-/** Check whether a node ID exists either committed or as an active staged create_node. */
+/** Check whether a node ID exists either committed or as a reachable staged create_node. */
 function hasPreviewNode(project: Project, nodeId: string): boolean {
-  if (project.nodes.some((node) => node.id === nodeId)) {
-    return true;
-  }
-  return project.stagedChanges.some(
-    (change) =>
-      change.status !== "rejected" &&
-      change.op === "create_node" &&
-      (change.targetId === nodeId || change.payload.id === nodeId),
+  const preview = buildPreviewGraph(
+    project.nodes,
+    project.edges,
+    project.stagedChanges,
   );
+  return preview.nodes.some((node) => node.id === nodeId);
 }
 
 /** Preserve currentSelectedId across mutations only while the node remains visible; never fall back to root. */
@@ -116,25 +138,31 @@ export function preserveCanvasFocus(
   return null;
 }
 
-/** Keep focused Architecture subtree ID if valid in preview, otherwise return to system root. */
+/** Keep focused Architecture subtree ID if valid in preview, otherwise return to root view. */
 export function resolveArchitectureFocusNodeId(
   project: Project,
   currentFocusId: string | null,
 ): string | null {
-  if (!currentFocusId || currentFocusId === "system") {
+  if (!currentFocusId) {
     return null;
   }
-  return hasPreviewNode(project, currentFocusId) ? currentFocusId : null;
+  const preview = buildPreviewGraph(
+    project.nodes,
+    project.edges,
+    project.stagedChanges,
+  );
+  const root = findRootNode(preview.nodes);
+  if (root && currentFocusId === root.id) {
+    return null;
+  }
+  return preview.nodes.some((node) => node.id === currentFocusId)
+    ? currentFocusId
+    : null;
 }
 
-/** Return true for the root system node of a Dashkit project. */
-export function isRootSystemNode(node: GraphNode): boolean {
-  return node.id === "system" || node.kind === "system";
-}
-
-/** Ensure the root system node stays expanded in canvas projections. */
+/** Ensure the root component stays expanded in canvas projections. */
 export function ensureRootExpanded(project: Project): Project {
-  const root = project.nodes.find(isRootSystemNode);
+  const root = findRootNode(project.nodes);
   if (!root || !root.collapsed) {
     return project;
   }
@@ -204,7 +232,7 @@ export function deriveRunningNodeIds(
   const running: Record<string, boolean> = {};
   for (const entry of promptHistory) {
     if (entry.status === "running") {
-      running[entry.nodeId] = true;
+      running[toRunningKey(entry.nodeId)] = true;
     }
   }
   return running;
@@ -214,7 +242,7 @@ export function deriveRunningNodeIds(
 export function upsertPromptEntry(
   history: PromptEntry[],
   entryId: string,
-  nodeId: string,
+  nodeId: string | null,
   updater: (existing: PromptEntry) => PromptEntry,
   fallback?: Partial<PromptEntry>,
 ): PromptEntry[] {
@@ -223,7 +251,8 @@ export function upsertPromptEntry(
     const base: PromptEntry = {
       id: entryId,
       nodeId,
-      sessionScope: fallback?.sessionScope ?? nodeId,
+      sessionScope:
+        fallback?.sessionScope ?? (nodeId ? `node:${nodeId}` : "project"),
       prompt: fallback?.prompt ?? "",
       response: fallback?.response ?? "",
       thoughts: fallback?.thoughts ?? "",
@@ -249,32 +278,35 @@ export function upsertToolCall(
   return toolCalls.map((item, idx) => (idx === index ? toolCall : item));
 }
 
-/** Return runningNodeIds unchanged when nodeId is already marked running. */
+/** Return runningNodeIds unchanged when target key is already marked running. */
 export function ensureRunningNode(
   runningNodeIds: Record<string, boolean>,
-  nodeId: string,
+  nodeId: string | null,
 ): Record<string, boolean> {
-  if (runningNodeIds[nodeId]) return runningNodeIds;
-  return { ...runningNodeIds, [nodeId]: true };
+  const key = toRunningKey(nodeId);
+  if (runningNodeIds[key]) return runningNodeIds;
+  return { ...runningNodeIds, [key]: true };
 }
 
-/** Return a copy of runningNodeIds without nodeId when present. */
+/** Return a copy of runningNodeIds without target key when present. */
 export function removeRunningNode(
   runningNodeIds: Record<string, boolean>,
-  nodeId: string,
+  nodeId: string | null,
 ): Record<string, boolean> {
-  if (!(nodeId in runningNodeIds)) return runningNodeIds;
+  const key = toRunningKey(nodeId);
+  if (!(key in runningNodeIds)) return runningNodeIds;
   const next = { ...runningNodeIds };
-  delete next[nodeId];
+  delete next[key];
   return next;
 }
 
 /** Sync the latest prompt text onto either a committed node or an active proposed create_node. */
 export function syncNodePromptOnProject(
   project: Project,
-  nodeId: string,
+  nodeId: string | null,
   prompt: string,
 ): Project {
+  if (!nodeId) return project;
   const existingNode = project.nodes.find((node) => node.id === nodeId);
   if (existingNode) {
     if (existingNode.prompt === prompt) return project;

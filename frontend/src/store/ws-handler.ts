@@ -27,7 +27,7 @@ const STREAM_FLUSH_INTERVAL_MS = 50;
 
 interface BufferedStreamDelta {
   entryId: string;
-  nodeId: string;
+  nodeId: string | null;
   response: string;
   thoughts: string;
   toolCalls: ToolCallRecord[];
@@ -124,7 +124,7 @@ export function createWsEventDispatcher(set: CockpitSet): {
       { type: "agent.chunk" | "agent.thought" | "agent.tool_call" }
     >,
   ): void => {
-    const key = `${event.entryId}\0${event.nodeId}`;
+    const key = `${event.entryId}\0${event.nodeId ?? ""}`;
     let delta = pendingDeltas.get(key);
     if (!delta) {
       delta = {
@@ -262,7 +262,9 @@ export function applyWsServerEvent(
         const startedEntry: PromptEntry = event.entry ?? {
           id: event.entryId,
           nodeId: event.nodeId,
-          sessionScope: event.sessionScope ?? event.nodeId,
+          sessionScope:
+            event.sessionScope ??
+            (event.nodeId ? `node:${event.nodeId}` : "project"),
           prompt: event.prompt ?? "",
           response: "",
           thoughts: "",
@@ -459,9 +461,10 @@ export function applyWsServerEvent(
           };
         }
 
-        const nextRunning = event.nodeId
-          ? removeRunningNode(state.runningNodeIds, event.nodeId)
-          : {};
+        const nextRunning =
+          event.nodeId !== undefined
+            ? removeRunningNode(state.runningNodeIds, event.nodeId)
+            : {};
 
         return {
           error: message,

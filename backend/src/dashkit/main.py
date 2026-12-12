@@ -37,7 +37,7 @@ from dashkit.staging import (
     set_change_status,
     stage_change,
 )
-from dashkit.store import ROOT_NODE_ID, EntityNotFoundError, ProjectNotFoundError, ProjectStore
+from dashkit.store import EntityNotFoundError, ProjectNotFoundError, ProjectStore, find_root_node
 from dashkit.ws_hub import WebSocketHub
 
 _CORS_ORIGINS = [
@@ -141,7 +141,7 @@ def create_app(
 
     @application.post("/api/projects", response_model=Project)
     async def create_project(req: CreateProjectRequest | None = None) -> Project:
-        """Create a new project initialized with its root system node."""
+        """Create a new empty project."""
         payload = req or CreateProjectRequest()
         return await store.create_project(name=payload.name, repo_path=payload.repo_path)
 
@@ -472,17 +472,30 @@ def create_app(
                     effective_req = effective_req.model_copy(
                         update={"source_node_id": active_source}
                     )
-        if (
-            effective_req.op == "create_node"
-            and "parentId" not in effective_req.payload
-            and "parent_id" not in effective_req.payload
-        ):
-            next_payload = dict(effective_req.payload)
-            next_payload["parentId"] = effective_req.source_node_id or ROOT_NODE_ID
-            effective_req = effective_req.model_copy(update={"payload": next_payload})
         try:
             async with store.get_lock(project_id):
                 project = store.load_unlocked(project_id)
+                if effective_req.op == "create_node":
+                    next_payload = dict(effective_req.payload)
+                    if "parentId" in next_payload or "parent_id" in next_payload:
+                        for key in ("parentId", "parent_id"):
+                            raw_parent = next_payload.get(key)
+                            if isinstance(raw_parent, str) and not raw_parent.strip():
+                                next_payload[key] = None
+                    else:
+                        proj_nodes, _ = compute_projected_graph(project)
+                        proj_ids = {n.id for n in proj_nodes}
+                        existing_root = find_root_node(proj_nodes)
+                        if (
+                            effective_req.source_node_id
+                            and effective_req.source_node_id in proj_ids
+                        ):
+                            next_payload["parentId"] = effective_req.source_node_id
+                        elif existing_root is not None:
+                            next_payload["parentId"] = existing_root.id
+                        else:
+                            next_payload["parentId"] = None
+                    effective_req = effective_req.model_copy(update={"payload": next_payload})
                 staged = stage_change(project, effective_req)
                 if staged:
                     project = store.save_unlocked(project)

@@ -17,9 +17,10 @@ from dashkit.models import (
     utc_now_iso,
 )
 from dashkit.store import (
-    ROOT_NODE_ID,
+    DEFAULT_PROJECT_NAME,
     EntityNotFoundError,
     collect_subtree_node_ids,
+    find_root_node,
     has_edge_duplicate,
     make_edge_id,
     make_node_id,
@@ -33,12 +34,13 @@ def _new_change_id() -> str:
 
 
 def _apply_node_create(
+    project_name_ref: list[str],
     nodes: list[GraphNode],
     nodes_by_id: dict[str, GraphNode],
     change: StagedChange,
 ) -> bool:
     """Apply a single create_node staged change to mutable graph state."""
-    if change.target_id == ROOT_NODE_ID or change.target_id in nodes_by_id:
+    if change.target_id in nodes_by_id:
         return False
     raw = dict(change.payload)
     raw["id"] = change.target_id
@@ -55,15 +57,19 @@ def _apply_node_create(
     if not node.name.strip():
         return False
     node.name = node.name.strip()
-    if node.parent_id is not None and node.parent_id not in nodes_by_id:
+    if node.parent_id is None:
+        if find_root_node(nodes) is not None:
+            return False
+    elif node.parent_id not in nodes_by_id:
         return False
     nodes.append(node)
     nodes_by_id[node.id] = node
+    if node.parent_id is None and project_name_ref[0] == DEFAULT_PROJECT_NAME:
+        project_name_ref[0] = node.name
     return True
 
 
 def _apply_node_update(
-    project_name_ref: list[str],
     nodes_by_id: dict[str, GraphNode],
     edges: list[GraphEdge],
     change: StagedChange,
@@ -79,13 +85,9 @@ def _apply_node_update(
 
     fields = patch.model_fields_set
     if "kind" in fields and patch.kind is not None:
-        if node.id == ROOT_NODE_ID and patch.kind != "system":
-            return False
         node.kind = patch.kind
 
     if "container_type" in fields:
-        if node.id == ROOT_NODE_ID and patch.container_type is not None:
-            return False
         node.container_type = patch.container_type
 
     if "name" in fields and patch.name is not None:
@@ -93,8 +95,6 @@ def _apply_node_update(
         if not cleaned:
             return False
         node.name = cleaned
-        if node.id == ROOT_NODE_ID:
-            project_name_ref[0] = cleaned
 
     if "description" in fields and patch.description is not None:
         node.description = patch.description
@@ -109,9 +109,18 @@ def _apply_node_update(
 
     if "parent_id" in fields:
         new_parent = patch.parent_id
-        if node.id == ROOT_NODE_ID and new_parent is not None:
-            return False
-        if new_parent is not None:
+        if new_parent is None:
+            other_root = next(
+                (
+                    candidate
+                    for candidate in nodes_by_id.values()
+                    if candidate.id != node.id and candidate.parent_id is None
+                ),
+                None,
+            )
+            if other_root is not None:
+                return False
+        else:
             if new_parent not in nodes_by_id:
                 return False
             if would_create_parent_cycle(nodes_by_id, node.id, new_parent):
@@ -135,7 +144,7 @@ def _apply_node_delete(
     change: StagedChange,
 ) -> bool:
     """Apply a delete_node staged change, cascade-deleting its subtree without reparenting."""
-    if change.target_id == ROOT_NODE_ID or change.target_id not in nodes_by_id:
+    if change.target_id not in nodes_by_id:
         return False
 
     subtree_ids = collect_subtree_node_ids(nodes, edges, change.target_id)
@@ -169,8 +178,6 @@ def _apply_edge_create(
     if edge.source not in nodes_by_id or edge.target not in nodes_by_id:
         return False
     if edge.source == edge.target:
-        return False
-    if edge.kind == "hierarchy" and edge.target == ROOT_NODE_ID:
         return False
     if has_edge_duplicate(edges, edge.source, edge.target, edge.kind):
         return False
@@ -220,9 +227,9 @@ def _replay_changes(
 
     for change in changes:
         if change.op == "create_node":
-            ok = _apply_node_create(nodes, nodes_by_id, change)
+            ok = _apply_node_create(project_name_ref, nodes, nodes_by_id, change)
         elif change.op == "update_node":
-            ok = _apply_node_update(project_name_ref, nodes_by_id, edges, change)
+            ok = _apply_node_update(nodes_by_id, edges, change)
         elif change.op == "delete_node":
             ok = _apply_node_delete(nodes, nodes_by_id, edges, removed_edge_ids, change)
         elif change.op == "create_edge":
@@ -277,12 +284,8 @@ def _stage_create_node(
     )
     if not node_id:
         raise ValueError("Node ID cannot be empty")
-    if node_id == ROOT_NODE_ID:
-        raise ValueError("Cannot stage a duplicate root 'system' node")
     if parsed.kind != "component":
-        raise ValueError(
-            "Staged nodes must have kind 'component'; only the root 'system' node has kind 'system'"
-        )
+        raise ValueError("Staged nodes must have kind 'component'")
     if node_id in proj_nodes_by_id:
         raise ValueError(f"Node '{node_id}' already exists in projected graph")
 
@@ -291,6 +294,14 @@ def _stage_create_node(
             raise ValueError(f"Parent node '{parsed.parent_id}' does not exist in projected graph")
         if parsed.parent_id == node_id:
             raise ValueError("A node cannot be its own parent")
+    else:
+        existing_root = find_root_node(proj_nodes)
+        if existing_root is not None:
+            raise ValueError(
+                f"Project already has a root node '{existing_root.id}'; "
+                f"pass parent_id='{existing_root.id}' (or another existing node ID) "
+                "to attach child components"
+            )
 
     now = utc_now_iso()
     node = GraphNode(
@@ -365,20 +376,17 @@ def _stage_update_node(
     if not fields:
         raise ValueError("update_node payload must contain at least one editable field")
 
-    if "kind" in fields and target_id == ROOT_NODE_ID and patch.kind != "system":
-        raise ValueError("Root 'system' node must retain kind 'system'")
-    if (
-        "container_type" in fields
-        and target_id == ROOT_NODE_ID
-        and patch.container_type is not None
-    ):
-        raise ValueError("Root 'system' node cannot have a containerType")
     if "name" in fields and (patch.name is None or not patch.name.strip()):
         raise ValueError("Node name cannot be empty")
     if "parent_id" in fields:
-        if target_id == ROOT_NODE_ID and patch.parent_id is not None:
-            raise ValueError("Root 'system' node cannot have a parent")
-        if patch.parent_id is not None:
+        if patch.parent_id is None:
+            other_root = next(
+                (n for n in proj_nodes if n.id != target_id and n.parent_id is None),
+                None,
+            )
+            if other_root is not None:
+                raise ValueError(f"Project already has a root node '{other_root.id}'")
+        else:
             if patch.parent_id not in proj_nodes_by_id:
                 raise ValueError(
                     f"Parent node '{patch.parent_id}' does not exist in projected graph"
@@ -411,8 +419,6 @@ def _stage_delete_node(
     target_id = req.target_id or req.payload.get("id")
     if not isinstance(target_id, str) or not target_id.strip():
         raise ValueError("delete_node requires targetId")
-    if target_id == ROOT_NODE_ID:
-        raise ValueError("Cannot delete the root 'system' node")
     if req.source_node_id and target_id == req.source_node_id:
         raise ValueError(
             f"Cannot stage deletion of the prompted node '{target_id}' from its own prompt turn"
@@ -481,11 +487,10 @@ def _stage_create_edge(
         raise ValueError(f"Target node '{parsed.target}' does not exist in projected graph")
     if parsed.source == parsed.target:
         raise ValueError("Self-loop edges are not allowed")
-    if parsed.kind == "hierarchy":
-        if parsed.target == ROOT_NODE_ID:
-            raise ValueError("Root 'system' node cannot have a hierarchy parent edge")
-        if would_create_parent_cycle(proj_nodes_by_id, parsed.target, parsed.source):
-            raise ValueError("Hierarchy edge would introduce a cycle")
+    if parsed.kind == "hierarchy" and would_create_parent_cycle(
+        proj_nodes_by_id, parsed.target, parsed.source
+    ):
+        raise ValueError("Hierarchy edge would introduce a cycle")
 
     if has_edge_duplicate(proj_edges, parsed.source, parsed.target, parsed.kind):
         return []

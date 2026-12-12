@@ -58,7 +58,7 @@ function MiniSatelliteNodeInner({ data }: NodeProps<MiniSatelliteFlowNode>) {
           className={cn(
             "flex size-8 cursor-default select-none items-center justify-center rounded-full border border-border bg-card shadow-xs transition-all",
             ghostState === "proposed" &&
-              "border-emerald-500/85 shadow-xs dark:border-emerald-500/85",
+              "border-dashed border-emerald-500/85 shadow-xs dark:border-emerald-500/85",
             ghostState === "modified" &&
               "border-dashed border-amber-500/85",
             ghostState === "deleted" &&

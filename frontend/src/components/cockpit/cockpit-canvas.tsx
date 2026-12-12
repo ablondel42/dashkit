@@ -9,7 +9,10 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { CanvasControls } from "@/components/cockpit/canvas/canvas-controls";
-import { CanvasEmptyState } from "@/components/cockpit/canvas/canvas-empty-state";
+import {
+  CanvasEmptyState,
+  EmptyProjectCanvasOverlay,
+} from "@/components/cockpit/canvas/canvas-empty-state";
 import { DiagramViewSelector } from "@/components/cockpit/diagram-view-selector";
 import { ProjectSelector } from "@/components/cockpit/project-selector";
 import { RoutedEdge } from "@/components/edges/routed-edge";
@@ -61,6 +64,7 @@ function CockpitCanvasInner() {
   const runningNodeIds = useCockpitStore((state) => state.runningNodeIds);
 
   const createProject = useCockpitStore((state) => state.createProject);
+  const addChildNode = useCockpitStore((state) => state.addChildNode);
   const setSelectedNodeId = useCockpitStore((state) => state.setSelectedNodeId);
   const setArchitectureFocusNodeId = useCockpitStore(
     (state) => state.setArchitectureFocusNodeId,
@@ -76,7 +80,7 @@ function CockpitCanvasInner() {
   const canvasScopeKey = activeProjectId
     ? `${activeProjectId}:${diagramView}:${
         diagramView === "architecture"
-          ? (architectureFocusNodeId ?? "system")
+          ? (architectureFocusNodeId ?? "__root__")
           : "all"
       }`
     : "";
@@ -197,6 +201,11 @@ function CockpitCanvasInner() {
     });
   }, [layoutState, activeProjectId, focusState, isArchEntranceReady]);
 
+  const isProjectEmpty =
+    activeProjectId !== null &&
+    layoutState.projectId === activeProjectId &&
+    displayNodes.length === 0;
+
   return (
     <div className="relative h-full w-full bg-background">
       <div
@@ -217,43 +226,50 @@ function CockpitCanvasInner() {
       {activeProjectId === null ? (
         <CanvasEmptyState
           loading={loading}
-          onCreateProject={() => void createProject({ name: "Untitled System" })}
+          onCreateProject={() => void createProject({ name: "Untitled Project" })}
         />
       ) : (
-        <ReactFlow
-          nodes={displayNodes}
-          edges={displayEdges}
-          nodeTypes={nodeTypes}
-          edgeTypes={edgeTypes}
-          zIndexMode="manual"
-          colorMode={theme}
-          onNodesChange={handleNodesChange}
-          onEdgesChange={handleEdgesChange}
-          onNodeClick={handleNodeClick}
-          onNodeDoubleClick={handleNodeDoubleClick}
-          onNodeMouseEnter={handleNodeMouseEnter}
-          onNodeMouseLeave={handleNodeMouseLeave}
-          onSelectionChange={handleSelectionChange}
-          onPaneClick={handlePaneClick}
-          minZoom={0.25}
-          zoomOnDoubleClick={false}
-          nodesDraggable={false}
-          nodesConnectable={false}
-          edgesFocusable={false}
-          edgesReconnectable={false}
-          deleteKeyCode={null}
-          fitView={diagramView !== "architecture"}
-          fitViewOptions={CANVAS_FIT_VIEW_OPTIONS}
-          proOptions={{ hideAttribution: true }}
-        >
-          <Background
-            variant={BackgroundVariant.Dots}
-            gap={20}
-            size={1}
-            color="var(--border)"
-          />
-          <CanvasControls onFitView={handleFitView} />
-        </ReactFlow>
+        <>
+          <ReactFlow
+            nodes={displayNodes}
+            edges={displayEdges}
+            nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            zIndexMode="manual"
+            colorMode={theme}
+            onNodesChange={handleNodesChange}
+            onEdgesChange={handleEdgesChange}
+            onNodeClick={handleNodeClick}
+            onNodeDoubleClick={handleNodeDoubleClick}
+            onNodeMouseEnter={handleNodeMouseEnter}
+            onNodeMouseLeave={handleNodeMouseLeave}
+            onSelectionChange={handleSelectionChange}
+            onPaneClick={handlePaneClick}
+            minZoom={0.25}
+            zoomOnDoubleClick={false}
+            nodesDraggable={false}
+            nodesConnectable={false}
+            edgesFocusable={false}
+            edgesReconnectable={false}
+            deleteKeyCode={null}
+            fitView={diagramView !== "architecture"}
+            fitViewOptions={CANVAS_FIT_VIEW_OPTIONS}
+            proOptions={{ hideAttribution: true }}
+          >
+            <Background
+              variant={BackgroundVariant.Dots}
+              gap={20}
+              size={1}
+              color="var(--border)"
+            />
+            <CanvasControls onFitView={handleFitView} />
+          </ReactFlow>
+          {isProjectEmpty && (
+            <EmptyProjectCanvasOverlay
+              onCreateRoot={(name) => addChildNode(null, { name })}
+            />
+          )}
+        </>
       )}
     </div>
   );

@@ -7,12 +7,16 @@ import { cn } from "@/lib/utils";
 interface SingleLineTagsProps {
   tags: string[];
   isExpandedWidth?: boolean;
+  hasEndActions?: boolean;
+  className?: string;
 }
 
 /** Render a single non-wrapping line of tag pills with automatic overflow measurement. */
 export function SingleLineTags({
   tags,
   isExpandedWidth = false,
+  hasEndActions = false,
+  className,
 }: SingleLineTagsProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLDivElement>(null);
@@ -66,6 +70,15 @@ export function SingleLineTags({
 
     measure();
 
+    const container = containerRef.current;
+    const resizeObserver =
+      container && typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => measure())
+        : null;
+    if (container && resizeObserver) {
+      resizeObserver.observe(container);
+    }
+
     let cancelled = false;
     void document.fonts?.ready.then(() => {
       if (!cancelled) {
@@ -75,8 +88,9 @@ export function SingleLineTags({
 
     return () => {
       cancelled = true;
+      resizeObserver?.disconnect();
     };
-  }, [tags, isExpandedWidth]);
+  }, [tags, isExpandedWidth, hasEndActions]);
 
   if (tags.length === 0) return null;
 
@@ -86,7 +100,10 @@ export function SingleLineTags({
   const singleTruncatedTag = shownTags.length === 1 && hiddenTags.length > 0;
 
   return (
-    <div ref={containerRef} className="relative h-4 shrink-0 overflow-hidden">
+    <div
+      ref={containerRef}
+      className={cn("relative h-4 shrink-0 overflow-hidden", className)}
+    >
       <div
         ref={measureRef}
         aria-hidden="true"

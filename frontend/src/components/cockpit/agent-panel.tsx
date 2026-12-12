@@ -1,6 +1,6 @@
 /** Right-hand collapsible Agent chat panel built on shadcn AI Elements Chat primitives. */
 
-import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { ScrollArea as ScrollAreaPrimitive } from "@base-ui/react/scroll-area";
 import {
@@ -41,7 +41,6 @@ import {
 import {
   useScopeContextUsage,
   useSelectedNode,
-  useSelectedNodeHistory,
 } from "@/hooks/use-selected-node";
 import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
@@ -53,7 +52,8 @@ import type {
 
 interface AgentMessageListProps {
   history: PromptEntry[];
-  nodeName: string;
+  projectName: string;
+  nodeNamesById: Map<string, string>;
   isRunning: boolean;
   revertingEntryId: string | null;
   onUndoPrompt: (entry: PromptEntry) => Promise<void>;
@@ -62,7 +62,8 @@ interface AgentMessageListProps {
 /** Memoized chat thread viewport isolated from composer input state updates. */
 const AgentMessageList = memo(function AgentMessageList({
   history,
-  nodeName,
+  projectName,
+  nodeNamesById,
   isRunning,
   revertingEntryId,
   onUndoPrompt,
@@ -107,16 +108,21 @@ const AgentMessageList = memo(function AgentMessageList({
                 <MessageScrollerContent className="justify-end gap-5 px-4 py-4" />
               }
             >
-              {history.map((entry) => (
-                <AgentTurnMessages
-                  key={entry.id}
-                  entry={entry}
-                  nodeName={nodeName}
-                  isUndoDisabled={isRunning || revertingEntryId !== null}
-                  isReverting={revertingEntryId === entry.id}
-                  onUndoPrompt={onUndoPrompt}
-                />
-              ))}
+              {history.map((entry) => {
+                const entryTitle =
+                  (entry.nodeId ? nodeNamesById.get(entry.nodeId) : null) ??
+                  projectName;
+                return (
+                  <AgentTurnMessages
+                    key={entry.id}
+                    entry={entry}
+                    nodeName={entryTitle}
+                    isUndoDisabled={isRunning || revertingEntryId !== null}
+                    isReverting={revertingEntryId === entry.id}
+                    onUndoPrompt={onUndoPrompt}
+                  />
+                );
+              })}
             </ScrollAreaPrimitive.Content>
           </ScrollAreaPrimitive.Viewport>
           <HoverScrollBottomBlur />
@@ -129,15 +135,19 @@ const AgentMessageList = memo(function AgentMessageList({
 });
 
 interface AgentPanelBodyProps {
-  node: GraphNode;
+  projectName: string;
+  selectedNode: GraphNode | null;
+  nodeNamesById: Map<string, string>;
   history: PromptEntry[];
   isRunning: boolean;
   wsStatus: WsConnectionStatus;
 }
 
-/** Render the active node's chat thread and bottom InputGroup composer. */
+/** Render the active project's unified chat thread and target-aware InputGroup composer. */
 function AgentPanelBody({
-  node,
+  projectName,
+  selectedNode,
+  nodeNamesById,
   history,
   isRunning,
   wsStatus,
@@ -147,9 +157,7 @@ function AgentPanelBody({
   const cancelPrompt = useCockpitStore((state) => state.cancelPrompt);
   const revertPrompt = useCockpitStore((state) => state.revertPrompt);
 
-  const [promptText, setPromptText] = useState(() =>
-    history.length === 0 ? node.prompt : "",
-  );
+  const [promptText, setPromptText] = useState("");
   const [revertingEntryId, setRevertingEntryId] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -158,14 +166,24 @@ function AgentPanelBody({
     textareaRef.current?.dispatchEvent(new Event("scroll"));
   }, [promptText]);
 
+  const targetName = selectedNode?.name ?? projectName;
   const canSendPrompt =
     wsStatus === "connected" && promptText.trim().length > 0 && !isRunning;
-  const activeScope = node.isolatedSession ? `node:${node.id}` : "project";
+  const activeScope = selectedNode?.isolatedSession
+    ? `node:${selectedNode.id}`
+    : "project";
   const activeUsage = useScopeContextUsage(activeScope);
+  const activeRunningEntry = history.findLast(
+    (entry) => entry.status === "running",
+  );
 
   const handleSendPrompt = (): void => {
     if (!canSendPrompt) return;
-    const sent = sendPrompt(node.id, promptText.trim(), node.isolatedSession);
+    const sent = sendPrompt(
+      selectedNode?.id ?? null,
+      promptText.trim(),
+      selectedNode?.isolatedSession,
+    );
     if (sent) {
       setPromptText("");
     }
@@ -213,7 +231,8 @@ function AgentPanelBody({
       <div className="min-h-0 flex-1 overflow-hidden">
         <AgentMessageList
           history={history}
-          nodeName={node.name}
+          projectName={projectName}
+          nodeNamesById={nodeNamesById}
           isRunning={isRunning}
           revertingEntryId={revertingEntryId}
           onUndoPrompt={handleUndoPrompt}
@@ -260,8 +279,8 @@ function AgentPanelBody({
                     value={promptText}
                     onChange={(event) => setPromptText(event.target.value)}
                     onKeyDown={handlePromptKeyDown}
-                    placeholder={`Message ${node.name}…`}
-                    aria-label={`Message ${node.name}`}
+                    placeholder={`Message ${targetName}…`}
+                    aria-label={`Message ${targetName}`}
                     className="no-scrollbar min-h-14 max-h-[calc(10lh+1rem+1px)] w-full pr-3 text-xs leading-relaxed"
                     disabled={isRunning}
                   />
@@ -282,7 +301,14 @@ function AgentPanelBody({
                   size="icon-sm"
                   aria-label="Cancel agent run"
                   title="Cancel"
-                  onClick={() => cancelPrompt(node.id, node.isolatedSession)}
+                  onClick={() =>
+                    cancelPrompt(
+                      activeRunningEntry
+                        ? activeRunningEntry.nodeId
+                        : (selectedNode?.id ?? null),
+                      selectedNode?.isolatedSession,
+                    )
+                  }
                   className="ml-auto size-6.5 rounded-md"
                 >
                   <Square className="size-3 fill-current" />
@@ -308,13 +334,25 @@ function AgentPanelBody({
   );
 }
 
-/** Right-hand chat-style Agent panel for prompting the selected node and viewing turn activity. */
+/** Right-hand chat-style Agent panel for project/node prompting and live turn activity. */
 export function AgentPanel() {
   const wsStatus = useCockpitStore((state) => state.wsStatus);
-  const { selectedNode, isRunning: isNodeRunning } = useSelectedNode();
-  const nodeHistory = useSelectedNodeHistory(selectedNode?.id ?? null);
+  const activeProject = useCockpitStore((state) => state.activeProject);
+  const runningNodeIds = useCockpitStore((state) => state.runningNodeIds);
+  const { preview, selectedNode } = useSelectedNode();
+
+  const nodeNamesById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const node of preview?.nodes ?? []) {
+      map.set(node.id, node.name);
+    }
+    return map;
+  }, [preview]);
+
+  const history = activeProject?.promptHistory ?? [];
   const isRunning =
-    isNodeRunning || nodeHistory.some((entry) => entry.status === "running");
+    Object.values(runningNodeIds).some(Boolean) ||
+    history.some((entry) => entry.status === "running");
 
   return (
     <aside
@@ -355,24 +393,26 @@ export function AgentPanel() {
         </span>
       </div>
 
-      {!selectedNode ? (
+      {!activeProject ? (
         <Empty className="h-full">
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <Sparkles />
             </EmptyMedia>
-            <EmptyTitle>No node selected</EmptyTitle>
+            <EmptyTitle>No project open</EmptyTitle>
             <EmptyDescription>
-              Select a node on the canvas to prompt the agent and inspect live
+              Create or open a project to prompt the agent and inspect live
               activity.
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (
         <AgentPanelBody
-          key={selectedNode.id}
-          node={selectedNode}
-          history={nodeHistory}
+          key={activeProject.id}
+          projectName={activeProject.name}
+          selectedNode={selectedNode}
+          nodeNamesById={nodeNamesById}
+          history={history}
           isRunning={isRunning}
           wsStatus={wsStatus}
         />

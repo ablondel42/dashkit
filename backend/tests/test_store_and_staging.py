@@ -32,7 +32,13 @@ from dashkit.staging import (
     set_change_status,
     stage_change,
 )
-from dashkit.store import ROOT_NODE_ID, EntityNotFoundError, ProjectNotFoundError, ProjectStore
+from dashkit.store import (
+    DEFAULT_PROJECT_NAME,
+    EntityNotFoundError,
+    ProjectNotFoundError,
+    ProjectStore,
+    find_root_node,
+)
 from dashkit.ws_hub import WebSocketHub
 
 
@@ -102,54 +108,87 @@ def test_models_serialize_camel_case_and_accept_both_casings() -> None:
 
 
 async def test_store_persistence_across_reload_and_root_invariants(tmp_path: Path) -> None:
-    """Verify atomic JSON persistence, root node initialization, sync, and reload fidelity."""
+    """Verify empty init, single-root invariants, default name adoption, and root deletion."""
     store = ProjectStore(data_dir=tmp_path)
     created = await store.create_project(name=None, repo_path="/tmp/sample-repo")
 
-    assert created.name == "Untitled System"
+    assert created.name == DEFAULT_PROJECT_NAME == "Untitled Project"
     assert created.repo_path == "/tmp/sample-repo"
-    assert len(created.nodes) == 1
-    root = created.nodes[0]
-    assert root.id == ROOT_NODE_ID
-    assert root.kind == "system"
-    assert root.name == "Untitled System"
-    assert root.parent_id is None
-    assert root.created_by == "user"
+    assert created.nodes == []
+    assert created.edges == []
 
     # No temporary files should remain after atomic writes.
     leftover_tmps = list((tmp_path / "projects").glob("*.tmp"))
     assert leftover_tmps == []
 
-    # Updating root node name syncs project.name.
+    # Creating the first parentless root node on an untitled project auto-adopts its name.
+    with_root = await store.create_node(
+        created.id,
+        CreateNodeRequest(
+            id="payments-platform",
+            name="Payments Platform",
+            container_type="service",
+            description="Core ledger",
+            parent_id=None,
+        ),
+    )
+    assert with_root.name == "Payments Platform"
+    assert len(with_root.nodes) == 1
+    assert with_root.nodes[0].id == "payments-platform"
+    assert with_root.nodes[0].kind == "component"
+    assert with_root.nodes[0].parent_id is None
+
+    # Single-root invariant: creating a second parentless root node is rejected.
+    with pytest.raises(ValueError, match="already has a root node"):
+        await store.create_node(
+            created.id,
+            CreateNodeRequest(id="second-root", name="Second Root", parent_id=None),
+        )
+
+    # Updating root node name keeps project.name independent afterward.
     updated = await store.update_node(
         created.id,
-        ROOT_NODE_ID,
-        UpdateNodeRequest(name="Payments Platform", description="Core ledger"),
+        "payments-platform",
+        UpdateNodeRequest(name="Core Ledger", description="Updated core ledger"),
     )
     assert updated.name == "Payments Platform"
-    assert updated.nodes[0].name == "Payments Platform"
+    assert updated.nodes[0].name == "Core Ledger"
 
-    # Updating project.name syncs root node name back.
-    renamed = await store.update_project(created.id, UpdateProjectRequest(name="Ledger System"))
-    assert renamed.name == "Ledger System"
-    assert renamed.nodes[0].name == "Ledger System"
-
-    # Deleting root node is forbidden.
-    with pytest.raises(ValueError, match="root 'system'"):
-        await store.delete_node(created.id, ROOT_NODE_ID)
+    # Updating project.name does NOT overwrite the root node name.
+    renamed = await store.update_project(created.id, UpdateProjectRequest(name="Ledger Project"))
+    assert renamed.name == "Ledger Project"
+    assert renamed.nodes[0].name == "Core Ledger"
 
     # Fresh ProjectStore instance reloads exact persisted state from disk.
     reloaded_store = ProjectStore(data_dir=tmp_path)
     reloaded = await reloaded_store.get_project(created.id)
     assert reloaded.id == created.id
-    assert reloaded.name == "Ledger System"
+    assert reloaded.name == "Ledger Project"
     assert reloaded.repo_path == "/tmp/sample-repo"
-    assert reloaded.nodes[0].description == "Core ledger"
+    assert reloaded.nodes[0].description == "Updated core ledger"
 
     summaries = await reloaded_store.list_projects()
     assert len(summaries) == 1
     assert summaries[0].id == created.id
     assert summaries[0].node_count == 1
+
+    # Deleting the root node cascades its children and returns the project to empty.
+    await store.create_node(
+        created.id,
+        CreateNodeRequest(id="worker", name="Worker", parent_id="payments-platform"),
+    )
+    emptied = await store.delete_node(created.id, "payments-platform")
+    assert emptied.nodes == []
+    assert emptied.edges == []
+
+    # Custom-named project does NOT overwrite its name when the first root node commits.
+    custom = await store.create_project(name="Custom Workspace Name")
+    custom_with_root = await store.create_node(
+        custom.id,
+        CreateNodeRequest(id="dashboard", name="Analytics Dashboard", parent_id=None),
+    )
+    assert custom_with_root.name == "Custom Workspace Name"
+    assert find_root_node(custom_with_root.nodes) is not None
 
 
 async def test_store_delete_node_cascades_subtree_and_preserves_siblings(
@@ -158,10 +197,14 @@ async def test_store_delete_node_cascades_subtree_and_preserves_siblings(
     """Verify deleting a node cascade-deletes its subtree without touching siblings or root."""
     store = ProjectStore(data_dir=tmp_path)
     project = await store.create_project(name="Shop")
+    await store.create_node(
+        project.id,
+        CreateNodeRequest(id="shop-root", name="Shop Root", parent_id=None),
+    )
 
     await store.create_node(
         project.id,
-        CreateNodeRequest(id="backend", name="Backend", parent_id="system"),
+        CreateNodeRequest(id="backend", name="Backend", parent_id="shop-root"),
     )
     await store.create_node(
         project.id,
@@ -173,7 +216,7 @@ async def test_store_delete_node_cascades_subtree_and_preserves_siblings(
     )
     await store.create_node(
         project.id,
-        CreateNodeRequest(id="web", name="Web", parent_id="system"),
+        CreateNodeRequest(id="web", name="Web", parent_id="shop-root"),
     )
     await store.create_edge(
         project.id,
@@ -205,12 +248,12 @@ async def test_store_delete_node_cascades_subtree_and_preserves_siblings(
 
     after_delete = await store.delete_node(project.id, "backend")
     node_map = {n.id: n for n in after_delete.nodes}
-    assert set(node_map.keys()) == {"system", "web"}
-    assert node_map["web"].parent_id == "system"
+    assert set(node_map.keys()) == {"shop-root", "web"}
+    assert node_map["web"].parent_id == "shop-root"
 
-    # Every edge touching backend, orders, or sub-orders is removed; only system->web remains.
+    # Every edge touching backend, orders, or sub-orders is removed; only shop-root->web remains.
     assert [(e.source, e.target, e.kind) for e in after_delete.edges] == [
-        ("system", "web", "hierarchy")
+        ("shop-root", "web", "hierarchy")
     ]
 
     # Staged child under deleted descendant 'orders' is pruned; staged child under 'web' survives.
@@ -230,12 +273,16 @@ async def test_store_concurrent_mutations_preserve_all_updates(tmp_path: Path) -
     """Verify per-project asyncio locking prevents lost updates under concurrent writes."""
     store = ProjectStore(data_dir=tmp_path)
     project = await store.create_project(name="Concurrent")
+    await store.create_node(
+        project.id,
+        CreateNodeRequest(id="root-svc", name="Root Service", parent_id=None),
+    )
 
     await asyncio.gather(
         *(
             store.create_node(
                 project.id,
-                CreateNodeRequest(id=f"svc-{idx}", name=f"Service {idx}", parent_id="system"),
+                CreateNodeRequest(id=f"svc-{idx}", name=f"Service {idx}", parent_id="root-svc"),
             )
             for idx in range(12)
         )
@@ -256,18 +303,40 @@ async def test_store_rejects_path_traversal_and_missing_projects(tmp_path: Path)
 
 
 async def test_staging_projected_graph_and_multi_step_mcp_flow(tmp_path: Path) -> None:
-    """Verify multi-call staging references newly staged nodes and deduplicates edges."""
+    """Verify multi-call staging from empty project creates root, attaches children, and guards."""
     store = ProjectStore(data_dir=tmp_path)
     project = await store.create_project(name="Cloud")
 
-    # Stage first node under root -> auto-stages hierarchy edge.
+    # Stage root component first -> single parentless node without hierarchy edge.
+    root_changes = stage_change(
+        project,
+        StageChangeRequest(
+            op="create_node",
+            target_id="cloud-app",
+            payload={"name": "Cloud App", "containerType": "frontend"},
+        ),
+    )
+    assert len(root_changes) == 1
+    assert root_changes[0].op == "create_node"
+
+    # Staging a second parentless root node is forbidden while a root exists.
+    with pytest.raises(ValueError, match="already has a root node"):
+        stage_change(
+            project,
+            StageChangeRequest(
+                op="create_node",
+                payload={"name": "Duplicate Root"},
+            ),
+        )
+
+    # Stage child node under staged root -> auto-stages hierarchy edge.
     api_changes = stage_change(
         project,
         StageChangeRequest(
             op="create_node",
             target_id="api",
-            payload={"name": "API Gateway", "parentId": "system", "tags": ["edge"]},
-            source_node_id="system",
+            payload={"name": "API Gateway", "parentId": "cloud-app", "tags": ["edge"]},
+            source_node_id="cloud-app",
         ),
     )
     assert len(api_changes) == 2
@@ -275,7 +344,7 @@ async def test_staging_projected_graph_and_multi_step_mcp_flow(tmp_path: Path) -
     assert api_changes[1].op == "create_edge"
     assert api_changes[1].payload["kind"] == "hierarchy"
 
-    # Stage second node parented to the NOT-YET-COMMITTED 'api' node.
+    # Stage second child parented to the NOT-YET-COMMITTED 'api' node.
     auth_changes = stage_change(
         project,
         StageChangeRequest(
@@ -330,17 +399,13 @@ async def test_staging_projected_graph_and_multi_step_mcp_flow(tmp_path: Path) -
     assert upd_changes[0].before["name"] == "Auth Service"
     assert upd_changes[0].before["description"] == ""
 
-    # Deleting root via staging is forbidden.
-    with pytest.raises(ValueError, match="root 'system'"):
-        stage_change(project, StageChangeRequest(op="delete_node", target_id="system"))
-
     # Staging a new node with kind='system' is forbidden.
     with pytest.raises(ValueError, match="kind 'component'"):
         stage_change(
             project,
             StageChangeRequest(
                 op="create_node",
-                payload={"name": "Second Root", "kind": "system", "parentId": "system"},
+                payload={"name": "Second Root", "kind": "system", "parentId": "cloud-app"},
             ),
         )
 
@@ -349,24 +414,30 @@ async def test_staging_projected_graph_and_multi_step_mcp_flow(tmp_path: Path) -
         stage_change(project, StageChangeRequest(op="delete_edge", target_id="missing-edge"))
 
     # Committed graph is still untouched, while projected graph has all 3 nodes and 3 edges.
-    assert len(project.nodes) == 1
+    assert len(project.nodes) == 0
     assert len(project.edges) == 0
     proj_nodes, proj_edges = compute_projected_graph(project)
-    assert {n.id for n in proj_nodes} == {"system", "api", "auth"}
+    assert {n.id for n in proj_nodes} == {"cloud-app", "api", "auth"}
     assert len(proj_edges) == 3
 
 
-async def test_staging_partial_accept_skips_orphan_edges_and_protects_root(tmp_path: Path) -> None:
-    """Verify partial acceptance skips orphan edges, protects root, and honors apply modes."""
+async def test_staging_partial_accept_skips_orphan_edges_and_allows_root_delete(
+    tmp_path: Path,
+) -> None:
+    """Verify partial apply skips orphan edges, forged kind='system', and allows root delete."""
     store = ProjectStore(data_dir=tmp_path)
     project = await store.create_project(name="Partial")
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(id="root-app", name="Root App", parent_id=None),
+    )
 
     api_changes = stage_change(
         project,
         StageChangeRequest(
             op="create_node",
             target_id="api",
-            payload={"name": "API", "parentId": "system"},
+            payload={"name": "API", "parentId": "root-app"},
         ),
     )
     auth_changes = stage_change(
@@ -387,15 +458,19 @@ async def test_staging_partial_accept_skips_orphan_edges_and_protects_root(tmp_p
 
     # Reject the 'auth' node creation while leaving its hierarchy and relation edges pending.
     set_change_status(project, auth_changes[0].id, "rejected")
-    # Inject forged delete_node('system') and kind='system' create_node to guard apply.
-    forged_root_del = StagedChange(id="chg-forged-root", op="delete_node", target_id="system")
     forged_second_root = StagedChange(
         id="chg-forged-system",
         op="create_node",
         target_id="second-root",
-        payload={"name": "Forged System", "kind": "system", "parentId": "system"},
+        payload={"name": "Forged System", "kind": "system", "parentId": "root-app"},
     )
-    project.staged_changes.extend([forged_root_del, forged_second_root])
+    forged_dup_root = StagedChange(
+        id="chg-forged-dup-root",
+        op="create_node",
+        target_id="dup-root",
+        payload={"name": "Dup Root", "kind": "component", "parentId": None},
+    )
+    project.staged_changes.extend([forged_second_root, forged_dup_root])
 
     updated, applied_ids, skipped_ids = apply_staged_changes(project, mode="all_non_rejected")
 
@@ -403,50 +478,73 @@ async def test_staging_partial_accept_skips_orphan_edges_and_protects_root(tmp_p
     assert api_changes[1].id in applied_ids
     assert auth_changes[1].id in skipped_ids
     assert rel_changes[0].id in skipped_ids
-    assert forged_root_del.id in skipped_ids
     assert forged_second_root.id in skipped_ids
+    assert forged_dup_root.id in skipped_ids
 
     committed_node_ids = {n.id for n in updated.nodes}
-    assert committed_node_ids == {"system", "api"}
+    assert committed_node_ids == {"root-app", "api"}
     assert len(updated.edges) == 1
-    assert updated.edges[0].source == "system"
+    assert updated.edges[0].source == "root-app"
     assert updated.edges[0].target == "api"
     assert updated.staged_changes == []
+
+    # Deleting the root via staging cascades to empty.
+    del_root = stage_change(updated, StageChangeRequest(op="delete_node", target_id="root-app"))
+    assert len(del_root) == 2
+    emptied, applied_del, skipped_del = apply_staged_changes(updated, mode="all_non_rejected")
+    assert len(applied_del) == 2
+    assert skipped_del == []
+    assert emptied.nodes == []
+    assert emptied.edges == []
 
 
 async def test_staging_accepted_only_mode_and_discard(tmp_path: Path) -> None:
     """Verify accepted_only leaves pending changes queued and discard clears everything."""
     store = ProjectStore(data_dir=tmp_path)
     project = await store.create_project(name="Modes")
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(id="root-app", name="Root App", parent_id=None),
+    )
 
     first = stage_change(
         project,
-        StageChangeRequest(op="create_node", target_id="one", payload={"name": "One"}),
+        StageChangeRequest(
+            op="create_node", target_id="one", payload={"name": "One", "parentId": "root-app"}
+        ),
     )
     second = stage_change(
         project,
-        StageChangeRequest(op="create_node", target_id="two", payload={"name": "Two"}),
+        StageChangeRequest(
+            op="create_node", target_id="two", payload={"name": "Two", "parentId": "root-app"}
+        ),
     )
     third = stage_change(
         project,
-        StageChangeRequest(op="create_node", target_id="three", payload={"name": "Three"}),
+        StageChangeRequest(
+            op="create_node",
+            target_id="three",
+            payload={"name": "Three", "parentId": "root-app"},
+        ),
     )
 
     set_change_status(project, first[0].id, "accepted")
+    set_change_status(project, first[1].id, "accepted")
     set_change_status(project, third[0].id, "rejected")
+    set_change_status(project, third[1].id, "rejected")
     with pytest.raises(EntityNotFoundError):
         set_change_status(project, "chg-nonexistent", "accepted")
 
     applied_proj, applied_ids, skipped_ids = apply_staged_changes(project, mode="accepted_only")
-    assert applied_ids == [first[0].id]
+    assert applied_ids == [first[0].id, first[1].id]
     assert skipped_ids == []
-    assert {n.id for n in applied_proj.nodes} == {"system", "one"}
-    # Pending change 'two' stays queued while accepted 'one' and rejected 'three' were cleared.
-    assert [c.id for c in applied_proj.staged_changes] == [second[0].id]
+    assert {n.id for n in applied_proj.nodes} == {"root-app", "one"}
+    # Pending changes for 'two' stay queued while accepted 'one' and rejected 'three' were cleared.
+    assert [c.id for c in applied_proj.staged_changes] == [second[0].id, second[1].id]
 
     discarded = discard_staged_changes(applied_proj)
     assert discarded.staged_changes == []
-    assert {n.id for n in discarded.nodes} == {"system", "one"}
+    assert {n.id for n in discarded.nodes} == {"root-app", "one"}
 
 
 async def test_staging_delete_node_stages_incident_edges_and_applies_cleanly(
@@ -457,11 +555,15 @@ async def test_staging_delete_node_stages_incident_edges_and_applies_cleanly(
     project = await store.create_project(name="DeleteFlow")
     project = await store.create_node(
         project.id,
-        CreateNodeRequest(id="worker", name="Worker", parent_id="system"),
+        CreateNodeRequest(id="root-app", name="Root App", parent_id=None),
     )
     project = await store.create_node(
         project.id,
-        CreateNodeRequest(id="queue", name="Queue", parent_id="system"),
+        CreateNodeRequest(id="worker", name="Worker", parent_id="root-app"),
+    )
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(id="queue", name="Queue", parent_id="root-app"),
     )
     project = await store.create_edge(
         project.id,
@@ -477,7 +579,7 @@ async def test_staging_delete_node_stages_incident_edges_and_applies_cleanly(
     committed, applied_ids, skipped_ids = apply_staged_changes(project, mode="all_non_rejected")
     assert len(applied_ids) == 3
     assert skipped_ids == []
-    assert {n.id for n in committed.nodes} == {"system", "queue"}
+    assert {n.id for n in committed.nodes} == {"root-app", "queue"}
     assert all(e.source != "worker" and e.target != "worker" for e in committed.edges)
 
 
@@ -493,7 +595,7 @@ def test_api_rest_internal_auth_and_websocket_live_broadcasts(tmp_path: Path) ->
         assert health.json() == {"status": "healthy"}
         assert health.headers.get("access-control-allow-origin") == "http://localhost:5173"
 
-        # Create & list project.
+        # Create empty project & verify nodes list starts empty.
         created = client.post(
             "/api/projects",
             json={"name": "Demo Cockpit", "repoPath": "/tmp/demo"},
@@ -502,7 +604,7 @@ def test_api_rest_internal_auth_and_websocket_live_broadcasts(tmp_path: Path) ->
         proj_json = created.json()
         project_id = proj_json["id"]
         assert proj_json["repoPath"] == "/tmp/demo"
-        assert proj_json["nodes"][0]["id"] == "system"
+        assert proj_json["nodes"] == []
         assert "stagedChanges" in proj_json
         assert "promptHistory" in proj_json
 
@@ -510,9 +612,13 @@ def test_api_rest_internal_auth_and_websocket_live_broadcasts(tmp_path: Path) ->
         assert listing.status_code == 200
         assert len(listing.json()["projects"]) == 1
 
-        # Deleting root returns HTTP 400.
-        del_root = client.delete(f"/api/projects/{project_id}/nodes/system")
-        assert del_root.status_code == 400
+        # Create root component via REST.
+        root_resp = client.post(
+            f"/api/projects/{project_id}/nodes",
+            json={"id": "demo-root", "name": "Demo Root", "containerType": "frontend"},
+        )
+        assert root_resp.status_code == 200
+        assert len(root_resp.json()["nodes"]) == 1
 
         # Internal endpoints reject missing or wrong X-Dashkit-Token with HTTP 401.
         assert client.get(f"/internal/projects/{project_id}/graph").status_code == 401
@@ -540,13 +646,13 @@ def test_api_rest_internal_auth_and_websocket_live_broadcasts(tmp_path: Path) ->
             ws.send_json({"type": "ping"})
             assert ws.receive_json() == {"type": "pong"}
 
-            ws.send_json({"type": "prompt.send", "nodeId": "system", "prompt": "Map repo"})
+            ws.send_json({"type": "prompt.send", "nodeId": None, "prompt": "Map repo"})
             err = ws.receive_json()
             assert err["type"] == "agent.error"
-            assert err["nodeId"] == "system"
+            assert err["nodeId"] is None
             assert "ACP manager not attached" in err["error"]
 
-            ws.send_json({"type": "prompt.cancel", "nodeId": "system"})
+            ws.send_json({"type": "prompt.cancel", "nodeId": None})
             cancel_err = ws.receive_json()
             assert cancel_err["type"] == "agent.error"
             assert "ACP manager not attached" in cancel_err["error"]
@@ -558,8 +664,8 @@ def test_api_rest_internal_auth_and_websocket_live_broadcasts(tmp_path: Path) ->
                 json={
                     "op": "create_node",
                     "targetId": "billing",
-                    "payload": {"name": "Billing", "parentId": "system"},
-                    "sourceNodeId": "system",
+                    "payload": {"name": "Billing", "parentId": "demo-root"},
+                    "sourceNodeId": "demo-root",
                 },
             )
             assert stage_resp.status_code == 200
@@ -578,7 +684,7 @@ def test_api_rest_internal_auth_and_websocket_live_broadcasts(tmp_path: Path) ->
             )
             assert graph_resp.status_code == 200
             graph_json = graph_resp.json()
-            assert {n["id"] for n in graph_json["nodes"]} == {"system", "billing"}
+            assert {n["id"] for n in graph_json["nodes"]} == {"demo-root", "billing"}
             assert len(graph_json["edges"]) == 1
 
             # Update staged change status via REST -> broadcasts staging.updated.
@@ -601,16 +707,21 @@ def test_api_rest_internal_auth_and_websocket_live_broadcasts(tmp_path: Path) ->
             apply_json = apply_resp.json()
             assert len(apply_json["appliedIds"]) == 2
             assert apply_json["skippedIds"] == []
-            assert {n["id"] for n in apply_json["project"]["nodes"]} == {"system", "billing"}
+            assert {n["id"] for n in apply_json["project"]["nodes"]} == {"demo-root", "billing"}
 
             ws_updated = ws.receive_json()
             assert ws_updated["type"] == "project.updated"
-            assert {n["id"] for n in ws_updated["project"]["nodes"]} == {"system", "billing"}
+            assert {n["id"] for n in ws_updated["project"]["nodes"]} == {"demo-root", "billing"}
 
-        # Node & edge REST endpoints + project delete.
+        # Node & edge REST endpoints + root deletion back to empty + project delete.
         add_edge_resp = client.post(
             f"/api/projects/{project_id}/edges",
-            json={"source": "billing", "target": "system", "label": "metrics", "kind": "relation"},
+            json={
+                "source": "billing",
+                "target": "demo-root",
+                "label": "metrics",
+                "kind": "relation",
+            },
         )
         assert add_edge_resp.status_code == 200
         rel_edge = next(
@@ -630,6 +741,12 @@ def test_api_rest_internal_auth_and_websocket_live_broadcasts(tmp_path: Path) ->
         discarded_resp = client.post(f"/api/projects/{project_id}/staging/discard")
         assert discarded_resp.status_code == 200
         assert discarded_resp.json()["stagedChanges"] == []
+
+        # Deleting the root node via REST empties the project graph cleanly.
+        del_root = client.delete(f"/api/projects/{project_id}/nodes/demo-root")
+        assert del_root.status_code == 200
+        assert del_root.json()["nodes"] == []
+        assert del_root.json()["edges"] == []
 
         # Nonexistent project WebSocket closes cleanly with 4404.
         with (
@@ -685,13 +802,17 @@ async def test_staging_chronological_reparenting_preserves_new_parent(tmp_path: 
     """Verify staged reparenting after create_node is not overwritten by earlier hierarchy edge."""
     store = ProjectStore(data_dir=tmp_path)
     project = await store.create_project(name="Reparent")
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(id="root-app", name="Root App", parent_id=None),
+    )
 
     stage_change(
         project,
         StageChangeRequest(
             op="create_node",
             target_id="api",
-            payload={"name": "API", "parentId": "system"},
+            payload={"name": "API", "parentId": "root-app"},
         ),
     )
     stage_change(
@@ -699,7 +820,7 @@ async def test_staging_chronological_reparenting_preserves_new_parent(tmp_path: 
         StageChangeRequest(
             op="create_node",
             target_id="group",
-            payload={"name": "Group", "parentId": "system"},
+            payload={"name": "Group", "parentId": "root-app"},
         ),
     )
     stage_change(
@@ -718,7 +839,7 @@ async def test_staging_chronological_reparenting_preserves_new_parent(tmp_path: 
         e.source == "group" and e.target == "api" and e.kind == "hierarchy" for e in proj_edges
     )
     assert not any(
-        e.source == "system" and e.target == "api" and e.kind == "hierarchy" for e in proj_edges
+        e.source == "root-app" and e.target == "api" and e.kind == "hierarchy" for e in proj_edges
     )
 
     committed, applied_ids, skipped_ids = apply_staged_changes(project, mode="all_non_rejected")
@@ -731,7 +852,7 @@ async def test_staging_chronological_reparenting_preserves_new_parent(tmp_path: 
         for e in committed.edges
     )
     assert not any(
-        e.source == "system" and e.target == "api" and e.kind == "hierarchy"
+        e.source == "root-app" and e.target == "api" and e.kind == "hierarchy"
         for e in committed.edges
     )
 
@@ -742,11 +863,15 @@ async def test_deleting_hierarchy_edge_clears_target_parent_id(tmp_path: Path) -
     project = await store.create_project(name="HierarchyDelete")
     project = await store.create_node(
         project.id,
-        CreateNodeRequest(id="svc-a", name="Service A", parent_id="system"),
+        CreateNodeRequest(id="root-app", name="Root App", parent_id=None),
     )
     project = await store.create_node(
         project.id,
-        CreateNodeRequest(id="svc-b", name="Service B", parent_id="system"),
+        CreateNodeRequest(id="svc-a", name="Service A", parent_id="root-app"),
+    )
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(id="svc-b", name="Service B", parent_id="root-app"),
     )
 
     # Direct store delete_edge on hierarchy edge clears svc-a.parent_id.
@@ -771,10 +896,14 @@ async def test_staged_update_node_preserves_existing_prompt(tmp_path: Path) -> N
     """Verify staged update_node without a prompt field preserves the node's saved prompt."""
     store = ProjectStore(data_dir=tmp_path)
     project = await store.create_project(name="PreservePrompt")
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(id="telemetry", name="Telemetry", parent_id=None),
+    )
     saved_prompt = "Design a resilient event-driven telemetry pipeline."
     project = await store.update_node(
         project.id,
-        ROOT_NODE_ID,
+        "telemetry",
         UpdateNodeRequest(prompt=saved_prompt),
     )
 
@@ -782,7 +911,7 @@ async def test_staged_update_node_preserves_existing_prompt(tmp_path: Path) -> N
         project,
         StageChangeRequest(
             op="update_node",
-            target_id=ROOT_NODE_ID,
+            target_id="telemetry",
             payload={
                 "name": "Telemetry Pipeline",
                 "description": "Monitors ingestion health",
@@ -792,22 +921,22 @@ async def test_staged_update_node_preserves_existing_prompt(tmp_path: Path) -> N
     )
 
     proj_nodes, _ = compute_projected_graph(project)
-    proj_system = next(n for n in proj_nodes if n.id == ROOT_NODE_ID)
-    assert proj_system.prompt == saved_prompt
-    assert proj_system.name == "Telemetry Pipeline"
+    proj_root = next(n for n in proj_nodes if n.id == "telemetry")
+    assert proj_root.prompt == saved_prompt
+    assert proj_root.name == "Telemetry Pipeline"
 
     committed, applied_ids, skipped_ids = apply_staged_changes(project)
     assert len(applied_ids) == 1
     assert skipped_ids == []
-    committed_system = next(n for n in committed.nodes if n.id == ROOT_NODE_ID)
-    assert committed_system.prompt == saved_prompt
-    assert committed_system.name == "Telemetry Pipeline"
+    committed_root = next(n for n in committed.nodes if n.id == "telemetry")
+    assert committed_root.prompt == saved_prompt
+    assert committed_root.name == "Telemetry Pipeline"
 
 
-async def test_container_type_serialization_backward_compat_and_root_guard(
+async def test_container_type_serialization_backward_compat_and_root_container_type(
     tmp_path: Path,
 ) -> None:
-    """Verify backward-compatible containerType serialization, staging, clearing, and root guard."""
+    """Verify backward-compatible containerType serialization, staging, clearing, and root role."""
     legacy_node = GraphNode.model_validate(
         {"id": "legacy-api", "kind": "component", "name": "Legacy API", "parentId": "system"}
     )
@@ -815,6 +944,16 @@ async def test_container_type_serialization_backward_compat_and_root_guard(
 
     store = ProjectStore(data_dir=tmp_path)
     project = await store.create_project(name="ContainerRoles")
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(
+            id="dashboard-root",
+            name="Dashboard",
+            container_type="frontend",
+            parent_id=None,
+        ),
+    )
+    assert next(n for n in project.nodes if n.id == "dashboard-root").container_type == "frontend"
 
     project = await store.create_node(
         project.id,
@@ -822,7 +961,7 @@ async def test_container_type_serialization_backward_compat_and_root_guard(
             id="orders-db",
             name="Orders DB",
             container_type="database",
-            parent_id="system",
+            parent_id="dashboard-root",
         ),
     )
     reloaded = await store.get_project(project.id)
@@ -844,29 +983,24 @@ async def test_container_type_serialization_backward_compat_and_root_guard(
     )
     assert next(n for n in project.nodes if n.id == "orders-db").container_type is None
 
-    with pytest.raises(ValueError, match="containerType"):
-        await store.update_node(
-            project.id,
-            ROOT_NODE_ID,
-            UpdateNodeRequest(container_type="service"),
-        )
-
-    with pytest.raises(ValueError, match="containerType"):
-        stage_change(
-            project,
-            StageChangeRequest(
-                op="update_node",
-                target_id=ROOT_NODE_ID,
-                payload={"containerType": "service"},
-            ),
-        )
-
+    stage_change(
+        project,
+        StageChangeRequest(
+            op="update_node",
+            target_id="dashboard-root",
+            payload={"containerType": "service"},
+        ),
+    )
     stage_change(
         project,
         StageChangeRequest(
             op="create_node",
             target_id="event-bus",
-            payload={"name": "Event Bus", "containerType": "queue", "parentId": "system"},
+            payload={
+                "name": "Event Bus",
+                "containerType": "queue",
+                "parentId": "dashboard-root",
+            },
         ),
     )
     stage_change(
@@ -879,36 +1013,59 @@ async def test_container_type_serialization_backward_compat_and_root_guard(
     )
 
     proj_nodes, _ = compute_projected_graph(project)
+    assert next(n for n in proj_nodes if n.id == "dashboard-root").container_type == "service"
     assert next(n for n in proj_nodes if n.id == "event-bus").container_type == "queue"
     assert next(n for n in proj_nodes if n.id == "orders-db").container_type == "database"
 
     committed, applied_ids, skipped_ids = apply_staged_changes(project)
-    assert len(applied_ids) == 3
+    assert len(applied_ids) == 4
     assert skipped_ids == []
+    assert next(n for n in committed.nodes if n.id == "dashboard-root").container_type == "service"
     assert next(n for n in committed.nodes if n.id == "event-bus").container_type == "queue"
     assert next(n for n in committed.nodes if n.id == "orders-db").container_type == "database"
 
 
-async def test_prompt_envelope_adapts_to_diagram_view(tmp_path: Path) -> None:
-    """Verify ACP prompt envelope adapts instructions to Architecture vs Full Graph views."""
+async def test_prompt_envelope_adapts_to_empty_project_and_diagram_view(tmp_path: Path) -> None:
+    """Verify ACP prompt envelope adapts to empty projects, root scope, and Full Graph views."""
     store = ProjectStore(data_dir=tmp_path)
-    project = await store.create_project(name="EnvelopeViewTest")
-    system_node = next(n for n in project.nodes if n.id == ROOT_NODE_ID)
+    empty_project = await store.create_project(name="Untitled Project")
+
+    empty_envelope = build_prompt_envelope(
+        empty_project,
+        None,
+        "Build a React dashboard on Azure",
+        diagram_view="architecture",
+    )
+    assert "Empty Project" in empty_envelope
+    assert "EMPTY" in empty_envelope
+    assert "parent_id` omitted (`None`)" in empty_envelope
+    assert "producer/sender -> consumer/receiver" in empty_envelope
+
+    project = await store.create_node(
+        empty_project.id,
+        CreateNodeRequest(
+            id="telemetry-app",
+            name="Telemetry App",
+            container_type="frontend",
+            parent_id=None,
+        ),
+    )
+    root_node = next(n for n in project.nodes if n.id == "telemetry-app")
 
     arch_envelope = build_prompt_envelope(
         project,
-        system_node,
+        root_node,
         "Design a realtime telemetry backend",
         diagram_view="architecture",
     )
-    assert "Architecture / Container Diagram" in arch_envelope
+    assert "Components Diagram" in arch_envelope
     assert "container_type" in arch_envelope
-    assert "4-8 containers" in arch_envelope
+    assert "telemetry-app" in arch_envelope
     assert "producer/sender -> consumer/receiver" in arch_envelope
 
     graph_envelope = build_prompt_envelope(
         project,
-        system_node,
+        root_node,
         "Break down sub-modules",
         diagram_view="graph",
     )
@@ -922,15 +1079,19 @@ async def test_flip_edge_swaps_direction_and_enforces_invariants(tmp_path: Path)
     project = await store.create_project(name="FlipEdge")
     project = await store.create_node(
         project.id,
-        CreateNodeRequest(id="gateway", name="Gateway", parent_id="system"),
+        CreateNodeRequest(id="root-app", name="Root App", parent_id=None),
     )
     project = await store.create_node(
         project.id,
-        CreateNodeRequest(id="dashboard", name="Dashboard", parent_id="system"),
+        CreateNodeRequest(id="gateway", name="Gateway", parent_id="root-app"),
     )
     project = await store.create_node(
         project.id,
-        CreateNodeRequest(id="db", name="Database", parent_id="system"),
+        CreateNodeRequest(id="dashboard", name="Dashboard", parent_id="root-app"),
+    )
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(id="db", name="Database", parent_id="root-app"),
     )
     project = await store.create_edge(
         project.id,
@@ -1028,10 +1189,19 @@ async def test_prompt_envelope_non_root_scopes_subtree_and_protects_self(
     project = await store.create_node(
         project.id,
         CreateNodeRequest(
+            id="app-root",
+            name="Operations Suite",
+            container_type="frontend",
+            parent_id=None,
+        ),
+    )
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(
             id="dashboard",
             name="Operations Dashboard",
             container_type="frontend",
-            parent_id="system",
+            parent_id="app-root",
         ),
     )
     dash_node = next(n for n in project.nodes if n.id == "dashboard")
@@ -1045,7 +1215,7 @@ async def test_prompt_envelope_non_root_scopes_subtree_and_protects_self(
     assert "Focused Subtree: dashboard" in envelope
     assert "parent_id='dashboard'" in envelope
     assert "NEVER delete or replace the focused node 'dashboard' itself" in envelope
-    assert '4-8 containers directly under "system"' not in envelope
+    assert "under 'app-root'" in envelope
 
 
 async def test_staging_source_node_guards_and_cascade_pruning(tmp_path: Path) -> None:
@@ -1054,14 +1224,49 @@ async def test_staging_source_node_guards_and_cascade_pruning(tmp_path: Path) ->
     app = create_app(data_dir=tmp_path, internal_token=token, attach_acp=False)
     store: ProjectStore = app.state.store
 
-    project = await store.create_project(name="Guards")
+    project = await store.create_project(name="Untitled Project")
+
+    with TestClient(app) as client:
+        # 0a. Omitted parentId on an empty graph stages a parentless root component.
+        root_resp = client.post(
+            f"/internal/projects/{project.id}/stage",
+            headers={"X-Dashkit-Token": token},
+            json={
+                "op": "create_node",
+                "targetId": "ops-hub",
+                "payload": {"name": "Ops Hub", "containerType": "frontend"},
+            },
+        )
+        assert root_resp.status_code == 200
+        assert root_resp.json()["staged"][0]["payload"]["parentId"] is None
+
+        # 0b. Next omitted parentId in same empty-start project attaches under projected root.
+        child_resp = client.post(
+            f"/internal/projects/{project.id}/stage",
+            headers={"X-Dashkit-Token": token},
+            json={
+                "op": "create_node",
+                "targetId": "edge-gw",
+                "payload": {"name": "Edge GW"},
+            },
+        )
+        assert child_resp.status_code == 200
+        assert child_resp.json()["staged"][0]["payload"]["parentId"] == "ops-hub"
+
+        # Clear staged and commit real fixtures for focused sourceNodeId checks.
+        client.post(f"/api/projects/{project.id}/staging/discard")
+
     project = await store.create_node(
         project.id,
-        CreateNodeRequest(id="dashboard", name="Dashboard", parent_id="system"),
+        CreateNodeRequest(id="root-app", name="Root App", parent_id=None),
     )
     project = await store.create_node(
         project.id,
-        CreateNodeRequest(id="gateway", name="Gateway", parent_id="system"),
+        CreateNodeRequest(id="dashboard", name="Dashboard", parent_id="root-app"),
+    )
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(id="gateway", name="Gateway", parent_id="root-app"),
     )
 
     with TestClient(app) as client:
@@ -1082,19 +1287,19 @@ async def test_staging_source_node_guards_and_cascade_pruning(tmp_path: Path) ->
         assert staged[1]["payload"]["source"] == "dashboard"
         assert staged[1]["payload"]["target"] == "kpi-bar"
 
-        # Explicit parentId='system' is still honored when specified.
+        # Explicit parentId='root-app' is still honored when specified.
         explicit_resp = client.post(
             f"/internal/projects/{project.id}/stage",
             headers={"X-Dashkit-Token": token},
             json={
                 "op": "create_node",
                 "targetId": "cache",
-                "payload": {"name": "Cache", "parentId": "system"},
+                "payload": {"name": "Cache", "parentId": "root-app"},
                 "sourceNodeId": "dashboard",
             },
         )
         assert explicit_resp.status_code == 200
-        assert explicit_resp.json()["staged"][0]["payload"]["parentId"] == "system"
+        assert explicit_resp.json()["staged"][0]["payload"]["parentId"] == "root-app"
 
     # Reload project after internal API staged kpi-bar + cache.
     reloaded = await store.get_project(project.id)
@@ -1159,7 +1364,7 @@ async def test_staging_source_node_guards_and_cascade_pruning(tmp_path: Path) ->
         c.op == "create_edge" and c.payload.get("source") == "kpi-bar"
         for c in after_delete.staged_changes
     )
-    # Unrelated staged items (e.g. 'cache' under 'system') remain untouched.
+    # Unrelated staged items (e.g. 'cache' under 'root-app') remain untouched.
     assert ("create_node", "cache") in remaining_targets
 
 
@@ -1167,12 +1372,16 @@ async def test_apply_skips_staged_child_when_staged_parent_rejected(tmp_path: Pa
     """Verify staged children do not promote onto root if their staged parent was rejected."""
     store = ProjectStore(data_dir=tmp_path)
     project = await store.create_project(name="OrphanSkip")
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(id="root-app", name="Root App", parent_id=None),
+    )
     parent_chg = stage_change(
         project,
         StageChangeRequest(
             op="create_node",
             target_id="parent-box",
-            payload={"name": "Parent Box", "parentId": "system"},
+            payload={"name": "Parent Box", "parentId": "root-app"},
         ),
     )
     child_chg = stage_change(
@@ -1188,7 +1397,7 @@ async def test_apply_skips_staged_child_when_staged_parent_rejected(tmp_path: Pa
     committed, applied_ids, skipped_ids = apply_staged_changes(project, mode="all_non_rejected")
     assert child_chg[0].id in skipped_ids
     assert applied_ids == []
-    assert [n.id for n in committed.nodes] == ["system"]
+    assert [n.id for n in committed.nodes] == ["root-app"]
 
 
 async def test_delete_node_returns_409_while_prompt_running(tmp_path: Path) -> None:
@@ -1198,7 +1407,11 @@ async def test_delete_node_returns_409_while_prompt_running(tmp_path: Path) -> N
     project = await store.create_project(name="ActivePromptLock")
     project = await store.create_node(
         project.id,
-        CreateNodeRequest(id="dashboard", name="Dashboard", parent_id="system"),
+        CreateNodeRequest(id="root-app", name="Root App", parent_id=None),
+    )
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(id="dashboard", name="Dashboard", parent_id="root-app"),
     )
 
     assert app.state.acp_manager is not None
@@ -1220,7 +1433,11 @@ async def test_staging_delete_node_cascades_subtree_without_reparenting(
     project = await store.create_project(name="StagedSubtreeDelete")
     project = await store.create_node(
         project.id,
-        CreateNodeRequest(id="service-a", name="Service A", parent_id="system"),
+        CreateNodeRequest(id="root-app", name="Root App", parent_id=None),
+    )
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(id="service-a", name="Service A", parent_id="root-app"),
     )
     project = await store.create_node(
         project.id,
@@ -1232,7 +1449,7 @@ async def test_staging_delete_node_cascades_subtree_without_reparenting(
     )
     project = await store.create_node(
         project.id,
-        CreateNodeRequest(id="service-b", name="Service B", parent_id="system"),
+        CreateNodeRequest(id="service-b", name="Service B", parent_id="root-app"),
     )
     project = await store.create_edge(
         project.id,
@@ -1245,15 +1462,15 @@ async def test_staging_delete_node_cascades_subtree_without_reparenting(
     )
     assert staged[0].op == "delete_node"
     assert "+2 descendants" in staged[0].summary
-    # Hierarchy edges: system->service-a, service-a->worker-a1, worker-a1->task-a2
+    # Hierarchy edges: root-app->service-a, service-a->worker-a1, worker-a1->task-a2
     # + relation edge: service-b->worker-a1 = 4 delete_edge changes.
     assert sum(1 for c in staged[1:] if c.op == "delete_edge") == 4
 
     committed, _, skipped_ids = apply_staged_changes(project, mode="all_non_rejected")
     assert skipped_ids == []
-    assert {n.id for n in committed.nodes} == {"system", "service-b"}
+    assert {n.id for n in committed.nodes} == {"root-app", "service-b"}
     assert [(e.source, e.target, e.kind) for e in committed.edges] == [
-        ("system", "service-b", "hierarchy")
+        ("root-app", "service-b", "hierarchy")
     ]
 
 
@@ -1263,13 +1480,17 @@ async def test_accept_single_node_commits_only_node_and_keeps_children_pending(
     """Verify single Accept commits target node and updates while keeping children pending."""
     store = ProjectStore(data_dir=tmp_path)
     project = await store.create_project(name="AcceptSingleNode")
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(id="root-app", name="Root App", parent_id=None),
+    )
 
     gw_changes = stage_change(
         project,
         StageChangeRequest(
             op="create_node",
             target_id="api-gateway",
-            payload={"name": "API Gateway", "parentId": "system"},
+            payload={"name": "API Gateway", "parentId": "root-app"},
         ),
     )
     stage_change(
@@ -1293,7 +1514,7 @@ async def test_accept_single_node_commits_only_node_and_keeps_children_pending(
         StageChangeRequest(
             op="create_node",
             target_id="auth-service",
-            payload={"name": "Auth Service", "parentId": "system"},
+            payload={"name": "Auth Service", "parentId": "root-app"},
         ),
     )
     cross_edge = stage_change(
@@ -1312,12 +1533,12 @@ async def test_accept_single_node_commits_only_node_and_keeps_children_pending(
     updated, applied_ids, skipped_ids = apply_single_staged_change(project, gw_changes[0].id)
     assert skipped_ids == []
     assert gw_changes[0].id in applied_ids
-    assert {n.id for n in updated.nodes} == {"system", "api-gateway"}
+    assert {n.id for n in updated.nodes} == {"root-app", "api-gateway"}
     gw = next(n for n in updated.nodes if n.id == "api-gateway")
     assert gw.description == "Refined gateway"
     assert gw.tags == ["edge", "refined"]
     assert [(e.source, e.target, e.kind) for e in updated.edges] == [
-        ("system", "api-gateway", "hierarchy")
+        ("root-app", "api-gateway", "hierarchy")
     ]
     remaining_ids = {c.id for c in updated.staged_changes}
     assert sat_changes[0].id in remaining_ids
@@ -1328,16 +1549,16 @@ async def test_accept_single_node_commits_only_node_and_keeps_children_pending(
 async def test_accept_proposed_child_commits_pending_parent_keeps_sibling_and_rejected(
     tmp_path: Path,
 ) -> None:
-    """Verify accepting a proposed child commits its pending parent and keeps siblings/rejected."""
+    """Verify accepting a proposed child commits pending root/parent and keeps siblings/rejected."""
     store = ProjectStore(data_dir=tmp_path)
-    project = await store.create_project(name="AcceptPendingParent")
+    project = await store.create_project(name="Untitled Project")
 
-    parent_changes = stage_change(
+    root_changes = stage_change(
         project,
         StageChangeRequest(
             op="create_node",
             target_id="parent-box",
-            payload={"name": "Parent Box", "parentId": "system"},
+            payload={"name": "Parent Box", "parentId": None},
         ),
     )
     child_changes = stage_change(
@@ -1361,20 +1582,20 @@ async def test_accept_proposed_child_commits_pending_parent_keeps_sibling_and_re
         StageChangeRequest(
             op="create_node",
             target_id="rejected-box",
-            payload={"name": "Rejected Box", "parentId": "system"},
+            payload={"name": "Rejected Box", "parentId": "parent-box"},
         ),
     )
     set_change_status(project, unrelated_rejected[0].id, "rejected")
 
     updated, _, _ = apply_single_staged_change(project, child_changes[0].id)
-    assert {n.id for n in updated.nodes} == {"system", "parent-box", "child-box"}
+    assert updated.name == "Parent Box"
+    assert {n.id for n in updated.nodes} == {"parent-box", "child-box"}
     assert {(e.source, e.target, e.kind) for e in updated.edges} == {
-        ("system", "parent-box", "hierarchy"),
         ("parent-box", "child-box", "hierarchy"),
     }
     remaining = {c.id: c.status for c in updated.staged_changes}
     assert sibling_changes[0].id in remaining
-    assert parent_changes[0].id not in remaining
+    assert root_changes[0].id not in remaining
     assert child_changes[0].id not in remaining
     assert remaining.get(unrelated_rejected[0].id) == "rejected"
 
@@ -1390,7 +1611,7 @@ async def test_accept_child_fails_with_400_when_parent_rejected(tmp_path: Path) 
         StageChangeRequest(
             op="create_node",
             target_id="parent-box",
-            payload={"name": "Parent Box", "parentId": "system"},
+            payload={"name": "Parent Box", "parentId": None},
         ),
     )
     child_chg = stage_change(
@@ -1408,8 +1629,8 @@ async def test_accept_child_fails_with_400_when_parent_rejected(tmp_path: Path) 
         resp = client.post(f"/api/projects/{project.id}/staging/{child_chg[0].id}/accept")
         assert resp.status_code == 400
         fetched = client.get(f"/api/projects/{project.id}").json()
-        assert [n["id"] for n in fetched["nodes"]] == ["system"]
-        assert len(fetched["stagedChanges"]) == 4
+        assert fetched["nodes"] == []
+        assert len(fetched["stagedChanges"]) == 3
 
 
 async def test_accept_endpoint_handles_committed_update_and_delete(tmp_path: Path) -> None:
@@ -1419,11 +1640,15 @@ async def test_accept_endpoint_handles_committed_update_and_delete(tmp_path: Pat
     project = await store.create_project(name="AcceptUpdateDelete")
     project = await store.create_node(
         project.id,
-        CreateNodeRequest(id="svc-a", name="Service A", parent_id="system"),
+        CreateNodeRequest(id="root-app", name="Root App", parent_id=None),
     )
     project = await store.create_node(
         project.id,
-        CreateNodeRequest(id="svc-b", name="Service B", parent_id="system"),
+        CreateNodeRequest(id="svc-a", name="Service A", parent_id="root-app"),
+    )
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(id="svc-b", name="Service B", parent_id="root-app"),
     )
     project = await store.create_edge(
         project.id,
@@ -1455,7 +1680,7 @@ async def test_accept_endpoint_handles_committed_update_and_delete(tmp_path: Pat
         del_resp = client.post(f"/api/projects/{project.id}/staging/{del_chg[0].id}/accept")
         assert del_resp.status_code == 200
         final_project = del_resp.json()["project"]
-        assert {n["id"] for n in final_project["nodes"]} == {"system", "svc-a"}
+        assert {n["id"] for n in final_project["nodes"]} == {"root-app", "svc-a"}
         assert final_project["stagedChanges"] == []
 
 
@@ -1465,7 +1690,11 @@ async def test_store_prompt_checkpoint_revert_and_delete_cleanup(tmp_path: Path)
     project = await store.create_project(name="CheckpointStore")
     project = await store.create_node(
         project.id,
-        CreateNodeRequest(id="web", name="Web App", parent_id="system"),
+        CreateNodeRequest(id="root-app", name="Root App", parent_id=None),
+    )
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(id="web", name="Web App", parent_id="root-app"),
     )
 
     async with store.get_lock(project.id):
@@ -1474,7 +1703,7 @@ async def test_store_prompt_checkpoint_revert_and_delete_cleanup(tmp_path: Path)
         loaded.prompt_history.append(
             PromptEntry(
                 id="prm-1",
-                node_id="system",
+                node_id="root-app",
                 session_scope="project",
                 prompt="Add API",
                 status="completed",
@@ -1485,7 +1714,7 @@ async def test_store_prompt_checkpoint_revert_and_delete_cleanup(tmp_path: Path)
 
     project = await store.create_node(
         project.id,
-        CreateNodeRequest(id="api", name="API", parent_id="system"),
+        CreateNodeRequest(id="api", name="API", parent_id="root-app"),
     )
 
     async with store.get_lock(project.id):
@@ -1494,7 +1723,7 @@ async def test_store_prompt_checkpoint_revert_and_delete_cleanup(tmp_path: Path)
         loaded.prompt_history.append(
             PromptEntry(
                 id="prm-2",
-                node_id="system",
+                node_id="root-app",
                 session_scope="project",
                 prompt="Stage Worker",
                 status="completed",
@@ -1506,7 +1735,7 @@ async def test_store_prompt_checkpoint_revert_and_delete_cleanup(tmp_path: Path)
             StageChangeRequest(
                 op="create_node",
                 target_id="worker",
-                payload={"name": "Worker", "parentId": "system"},
+                payload={"name": "Worker", "parentId": "root-app"},
             ),
         )
         store.save_unlocked(loaded)
@@ -1518,15 +1747,15 @@ async def test_store_prompt_checkpoint_revert_and_delete_cleanup(tmp_path: Path)
 
     # Revert to prm-2: worker staged change is removed, api stays committed, prm-1 remains.
     reverted_two = await store.revert_to_prompt(project.id, "prm-2")
-    assert {n.id for n in reverted_two.nodes} == {"system", "web", "api"}
+    assert {n.id for n in reverted_two.nodes} == {"root-app", "web", "api"}
     assert reverted_two.staged_changes == []
     assert [entry.id for entry in reverted_two.prompt_history] == ["prm-1"]
     assert not cp2_path.exists()
     assert cp1_path.is_file()
 
-    # Revert to prm-1: api is rolled back too, leaving only system + web and empty history.
+    # Revert to prm-1: api is rolled back too, leaving only root-app + web and empty history.
     reverted_one = await store.revert_to_prompt(project.id, "prm-1")
-    assert {n.id for n in reverted_one.nodes} == {"system", "web"}
+    assert {n.id for n in reverted_one.nodes} == {"root-app", "web"}
     assert reverted_one.staged_changes == []
     assert reverted_one.prompt_history == []
     assert not cp1_path.exists()
@@ -1537,7 +1766,7 @@ async def test_store_prompt_checkpoint_revert_and_delete_cleanup(tmp_path: Path)
         loaded.prompt_history.append(
             PromptEntry(
                 id="prm-legacy",
-                node_id="system",
+                node_id="root-app",
                 session_scope="project",
                 prompt="Legacy prompt",
                 status="completed",
@@ -1568,13 +1797,17 @@ async def test_single_accept_preserves_staged_created_at_order_and_legacy_nodes(
     """Verify single-node accept retains original createdAt order and legacy nodes omit it."""
     store = ProjectStore(data_dir=tmp_path)
     project = await store.create_project(name="PreserveOrder")
+    project = await store.create_node(
+        project.id,
+        CreateNodeRequest(id="root-app", name="Root App", parent_id=None),
+    )
 
     legacy_node = GraphNode.model_validate(
         {
             "id": "legacy",
             "kind": "component",
             "name": "Legacy Node",
-            "parentId": "system",
+            "parentId": "root-app",
             "createdBy": "user",
         }
     )
@@ -1583,15 +1816,27 @@ async def test_single_accept_preserves_staged_created_at_order_and_legacy_nodes(
 
     first = stage_change(
         project,
-        StageChangeRequest(op="create_node", target_id="first", payload={"name": "First"}),
+        StageChangeRequest(
+            op="create_node",
+            target_id="first",
+            payload={"name": "First", "parentId": "root-app"},
+        ),
     )
     second = stage_change(
         project,
-        StageChangeRequest(op="create_node", target_id="second", payload={"name": "Second"}),
+        StageChangeRequest(
+            op="create_node",
+            target_id="second",
+            payload={"name": "Second", "parentId": "root-app"},
+        ),
     )
     third = stage_change(
         project,
-        StageChangeRequest(op="create_node", target_id="third", payload={"name": "Third"}),
+        StageChangeRequest(
+            op="create_node",
+            target_id="third",
+            payload={"name": "Third", "parentId": "root-app"},
+        ),
     )
 
     first_chg = first[0]
@@ -1619,7 +1864,7 @@ async def test_single_accept_preserves_staged_created_at_order_and_legacy_nodes(
 async def test_legacy_webapp_container_type_migrates_to_frontend_on_load(
     tmp_path: Path,
 ) -> None:
-    """Verify legacy 'webapp' containerType normalizes to 'frontend' on load and rejects writes."""
+    """Verify legacy 'webapp' containerType and legacy 'system' root load cleanly."""
     with pytest.raises(ValidationError):
         CreateNodeRequest(name="App", container_type="webapp")  # type: ignore[arg-type]
     with pytest.raises(ValidationError):
@@ -1632,7 +1877,14 @@ async def test_legacy_webapp_container_type_migrates_to_frontend_on_load(
     project = await store.create_project(name="LegacyMigration")
     project_path = store._project_path(project.id)
     raw = json.loads(project_path.read_text(encoding="utf-8"))
-    raw["nodes"].append(
+    raw["nodes"] = [
+        {
+            "id": "system",
+            "kind": "system",
+            "name": "LegacyMigration",
+            "parentId": None,
+            "createdBy": "user",
+        },
         {
             "id": "mobile-client",
             "kind": "component",
@@ -1640,8 +1892,8 @@ async def test_legacy_webapp_container_type_migrates_to_frontend_on_load(
             "name": "Mobile Client",
             "parentId": "system",
             "createdBy": "user",
-        }
-    )
+        },
+    ]
     raw["stagedChanges"] = [
         {
             "id": "chg-create-desktop",
@@ -1679,6 +1931,7 @@ async def test_legacy_webapp_container_type_migrates_to_frontend_on_load(
     project_path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
 
     loaded = await store.get_project(project.id)
+    assert find_root_node(loaded.nodes) is not None
     committed_mobile = next(n for n in loaded.nodes if n.id == "mobile-client")
     assert committed_mobile.container_type == "frontend"
 

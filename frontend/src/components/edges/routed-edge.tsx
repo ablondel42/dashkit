@@ -142,7 +142,7 @@ function RoutedEdgeInner({
 
   if (ghostState === "proposed") {
     stroke = "#10b981";
-    strokeDasharray = undefined;
+    strokeDasharray = isHierarchy ? "5 5" : "6 6";
     opacity = 1;
   } else if (ghostState === "deleted") {
     stroke = "var(--destructive)";

@@ -128,17 +128,15 @@ export function useCanvasInteractions({
         }
         clearPendingPanelsExpand();
 
-        if (node.data.node.kind === "system") {
+        if (!node.data.node.parentId) {
           return;
         }
 
         if (diagramView === "architecture") {
           if (node.data.isFocusedSubtreeRoot) {
-            const targetParentId = node.data.parentFocusId ?? "system";
+            const targetParentId = node.data.parentFocusId ?? null;
             setHoveredNode(null);
-            setArchitectureFocusNodeId(
-              targetParentId === "system" ? null : targetParentId,
-            );
+            setArchitectureFocusNodeId(targetParentId);
             setSelectedNodeId(targetParentId);
             return;
           }
@@ -191,8 +189,7 @@ export function useCanvasInteractions({
 
   const handleNavigateBreadcrumb = useCallback(
     (targetId: string) => {
-      const isRoot = targetId === "system";
-      setArchitectureFocusNodeId(isRoot ? null : targetId);
+      setArchitectureFocusNodeId(targetId);
       setSelectedNodeId(targetId);
     },
     [setArchitectureFocusNodeId, setSelectedNodeId],

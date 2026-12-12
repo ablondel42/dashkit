@@ -1,15 +1,17 @@
 /** Custom memoized React Flow node card for Dashkit system and component nodes. */
 
-import { memo } from "react";
+import { memo, useState } from "react";
 import type { CSSProperties, MouseEvent } from "react";
 import { Handle, Position } from "@xyflow/react";
 import type { NodeProps } from "@xyflow/react";
 import {
   Box,
+  Check,
   ChevronDown,
   ChevronRight,
   Layers,
   Loader2,
+  X,
 } from "lucide-react";
 import {
   BaseNode,
@@ -31,6 +33,13 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
   const setArchitectureFocusNodeId = useCockpitStore(
     (state) => state.setArchitectureFocusNodeId,
   );
+  const acceptStagedChange = useCockpitStore(
+    (state) => state.acceptStagedChange,
+  );
+  const setStagedStatus = useCockpitStore((state) => state.setStagedStatus);
+  const [pendingDecision, setPendingDecision] = useState<
+    "accepted" | "rejected" | null
+  >(null);
 
   const {
     node,
@@ -44,6 +53,7 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
     hasChildren = false,
     isRunning,
     ghostState,
+    stagedChangeId = null,
     layoutDirection,
     highlighted = false,
     selectionHighlighted = false,
@@ -65,12 +75,12 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
     "--dashkit-enter-y": `${entranceOffset?.y ?? 8}px`,
   };
 
-  const isSystem = node.kind === "system";
-  const isRootCard = isSystem || isFocusedSubtreeRoot;
-  const showRootNodeCount = isSystem && internalChildCount > 0;
+  const isTopRoot = !node.parentId;
+  const isRootCard = isTopRoot || isFocusedSubtreeRoot;
+  const showRootNodeCount = isTopRoot && internalChildCount > 0;
   const showArchDrilldown =
     diagramView === "architecture" &&
-    !isSystem &&
+    !isTopRoot &&
     !isFocusedSubtreeRoot &&
     internalChildCount > 0;
   const showArchReturn =
@@ -79,8 +89,9 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
     internalChildCount > 0;
   const showCollapseControl =
     diagramView !== "architecture" &&
-    !isSystem &&
+    !isTopRoot &&
     (hasChildren || node.collapsed || hiddenDescendantCount > 0);
+  const showStagedActions = ghostState !== null && Boolean(stagedChangeId);
   const countTooltip =
     directChildCount > 0 && directChildCount !== internalChildCount
       ? `${directChildCount} direct, ${internalChildCount} total nodes`
@@ -110,11 +121,30 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
     event.stopPropagation();
     if (event.detail > 1) return;
     setArchitectureFocusNodeId(parentFocusId ?? null);
-    setSelectedNodeId(parentFocusId ?? "system");
+    setSelectedNodeId(parentFocusId ?? null);
   };
 
   const handleStopDoubleClick = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
+  };
+
+  const handleStagedDecision = async (
+    event: MouseEvent<HTMLButtonElement>,
+    decision: "accepted" | "rejected",
+  ): Promise<void> => {
+    event.stopPropagation();
+    if (event.detail > 1) return;
+    if (!stagedChangeId || pendingDecision !== null || isRunning) return;
+    setPendingDecision(decision);
+    try {
+      if (decision === "accepted") {
+        await acceptStagedChange(stagedChangeId);
+      } else {
+        await setStagedStatus(stagedChangeId, "rejected");
+      }
+    } finally {
+      setPendingDecision(null);
+    }
   };
 
   return (
@@ -163,8 +193,8 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
               "border-blue-500 in-[.selected]:border-blue-500 shadow-md dark:border-blue-400 dark:in-[.selected]:border-blue-400",
             ghostState === "proposed" &&
               (selected
-                ? "border-emerald-500 bg-emerald-500/8 shadow-md dark:border-emerald-400"
-                : "border-emerald-500/80 bg-emerald-500/5 dark:border-emerald-500/80"),
+                ? "border-dashed border-emerald-500 bg-emerald-500/8 shadow-md dark:border-emerald-400"
+                : "border-dashed border-emerald-500/80 bg-emerald-500/5 dark:border-emerald-500/80"),
             ghostState === "modified" &&
               "border-dashed border-amber-500/80 dark:border-amber-500/80",
             ghostState === "deleted" &&
@@ -182,12 +212,12 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
                 className={cn(
                   "flex shrink-0 items-center justify-center rounded-md",
                   isRootCard ? "size-7" : "size-6",
-                  isSystem
+                  isTopRoot
                     ? "bg-primary/12 text-primary"
                     : "bg-muted text-foreground/80",
                 )}
               >
-                {isSystem ? (
+                {isTopRoot ? (
                   <Layers
                     className={isRootCard ? "size-4" : "size-3.5"}
                     aria-hidden="true"
@@ -327,7 +357,54 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
               </span>
             )}
 
-            <SingleLineTags tags={node.tags} isExpandedWidth={isRootCard} />
+            {(node.tags.length > 0 || showStagedActions) && (
+              <div className="flex h-5 shrink-0 items-center justify-between gap-2">
+                <SingleLineTags
+                  tags={node.tags}
+                  isExpandedWidth={isRootCard}
+                  hasEndActions={showStagedActions}
+                  className="min-w-0 flex-1"
+                />
+                {showStagedActions && (
+                  <div className="ml-auto flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={(event) =>
+                        void handleStagedDecision(event, "accepted")
+                      }
+                      onDoubleClick={handleStopDoubleClick}
+                      disabled={pendingDecision !== null || isRunning}
+                      aria-label="Accept node"
+                      title="Accept"
+                      className="nodrag nopan inline-flex size-5 cursor-pointer items-center justify-center rounded-md border border-emerald-500/40 bg-emerald-500/12 text-emerald-600 transition-colors hover:bg-emerald-500/22 disabled:cursor-not-allowed disabled:opacity-50 dark:text-emerald-400"
+                    >
+                      {pendingDecision === "accepted" ? (
+                        <Loader2 className="size-3 animate-spin" />
+                      ) : (
+                        <Check className="size-3" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(event) =>
+                        void handleStagedDecision(event, "rejected")
+                      }
+                      onDoubleClick={handleStopDoubleClick}
+                      disabled={pendingDecision !== null || isRunning}
+                      aria-label="Reject node"
+                      title="Reject"
+                      className="nodrag nopan inline-flex size-5 cursor-pointer items-center justify-center rounded-md border border-destructive/40 bg-destructive/10 text-destructive transition-colors hover:bg-destructive/20 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {pendingDecision === "rejected" ? (
+                        <Loader2 className="size-3 animate-spin" />
+                      ) : (
+                        <X className="size-3" />
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </BaseNodeContent>
         </BaseNode>
       </div>

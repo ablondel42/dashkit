@@ -79,7 +79,7 @@ function buildFlowEdge(
 
   if (isProposed) {
     stroke = "#10b981";
-    strokeDasharray = undefined;
+    strokeDasharray = isHierarchy ? "5 5" : "6 6";
     opacity = 1;
   } else if (isDeleted) {
     stroke = "var(--destructive)";
@@ -212,7 +212,7 @@ export function hasNodeDoubleClickAction(
     return false;
   }
 
-  if (node.data.node.kind === "system") {
+  if (!node.data.node.parentId) {
     return false;
   }
 
@@ -268,8 +268,12 @@ export function buildArchitectureFlowGraph(options: {
         : null
       : undefined;
 
-  const focusId = projection.focusNode?.id ?? "system";
-  const archScopeKey = `${activeProjectId}:architecture:${focusId}`;
+  const focusId = projection.focusNode?.id ?? "__empty__";
+  const archScopeSegment =
+    projection.isSubtree && projection.focusNode
+      ? projection.focusNode.id
+      : "__root__";
+  const archScopeKey = `${activeProjectId}:architecture:${archScopeSegment}`;
   const {
     isSameScope,
     parentRemainingVisibleMsById,
@@ -290,7 +294,7 @@ export function buildArchitectureFlowGraph(options: {
     ? (() => {
         const previewNode = projection.focusNode;
         const dims = measuredDims.get(`${previewNode.id}:root`);
-        const { ghostState, ...graphNode } = previewNode;
+        const { ghostState, stagedChangeId, ...graphNode } = previewNode;
         return {
           id: previewNode.id,
           type: "cockpit",
@@ -314,6 +318,7 @@ export function buildArchitectureFlowGraph(options: {
             hasChildren: projection.rootHasChildren,
             isRunning: false,
             ghostState,
+            stagedChangeId,
             layoutDirection,
             entranceKey: archScopeKey,
           },
@@ -324,7 +329,7 @@ export function buildArchitectureFlowGraph(options: {
   const ringRfNodes: CockpitFlowNode[] = projection.containers.map(
     (previewNode) => {
       const dims = measuredDims.get(`${previewNode.id}:card`);
-      const { ghostState, ...graphNode } = previewNode;
+      const { ghostState, stagedChangeId, ...graphNode } = previewNode;
       return {
         id: previewNode.id,
         type: "cockpit",
@@ -346,6 +351,7 @@ export function buildArchitectureFlowGraph(options: {
           hasChildren: false,
           isRunning: false,
           ghostState,
+          stagedChangeId,
           layoutDirection,
           entranceKey: archScopeKey,
         },
@@ -557,7 +563,7 @@ export function buildFullFlowGraph(options: {
   const filtered = filterCollapsedSubtrees(preview.nodes, preview.edges);
   const nextRootCardIds = new Set(
     filtered.nodes
-      .filter((node) => node.kind === "system")
+      .filter((node) => !node.parentId)
       .map((node) => node.id),
   );
 
@@ -566,11 +572,11 @@ export function buildFullFlowGraph(options: {
   );
 
   const initialNodes: CockpitFlowNode[] = filtered.nodes.map((previewNode) => {
-    const isRootCard = previewNode.kind === "system";
+    const isRootCard = !previewNode.parentId;
     const dims = measuredDims.get(
       `${previewNode.id}:${isRootCard ? "root" : "card"}`,
     );
-    const { ghostState, ...graphNode } = previewNode;
+    const { ghostState, stagedChangeId, ...graphNode } = previewNode;
     return {
       id: previewNode.id,
       type: "cockpit",
@@ -600,6 +606,7 @@ export function buildFullFlowGraph(options: {
         hasChildren: parentsWithChildren.has(previewNode.id),
         isRunning: false,
         ghostState,
+        stagedChangeId,
         layoutDirection,
         entranceKey,
       },

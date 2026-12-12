@@ -16,6 +16,7 @@ import type {
 /** Graph node annotated with an optional pending staging diff state. */
 export interface PreviewNode extends GraphNode {
   ghostState: GhostDiffKind | null;
+  stagedChangeId: string | null;
 }
 
 /** Graph edge annotated with an optional pending staging diff state. */

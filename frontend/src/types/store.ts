@@ -54,7 +54,7 @@ export interface CockpitState {
   deleteProject: (projectId: string) => Promise<void>;
   updateNode: (nodeId: string, input: UpdateNodeInput) => Promise<void>;
   addChildNode: (
-    parentId: string,
+    parentId: string | null,
     input?: Partial<CreateNodeInput>,
   ) => Promise<void>;
   deleteNode: (nodeId: string) => Promise<void>;
@@ -62,11 +62,11 @@ export interface CockpitState {
   deleteEdge: (edgeId: string) => Promise<void>;
   flipEdge: (edgeId: string) => Promise<void>;
   sendPrompt: (
-    nodeId: string,
+    nodeId: string | null,
     prompt: string,
     isolatedSession?: boolean,
   ) => boolean;
-  cancelPrompt: (nodeId?: string, isolatedSession?: boolean) => boolean;
+  cancelPrompt: (nodeId?: string | null, isolatedSession?: boolean) => boolean;
   revertPrompt: (entryId: string) => Promise<boolean>;
   clearNodeContext: (nodeId: string) => Promise<boolean>;
   setStagedStatus: (changeId: string, status: StagedStatus) => Promise<void>;
