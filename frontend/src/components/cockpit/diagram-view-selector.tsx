@@ -26,9 +26,15 @@ import type { DiagramViewId } from "@/types/cockpit";
 /** Render the icon representing a specific diagram view mode. */
 function DiagramViewIcon({ viewId }: { viewId: DiagramViewId }) {
   return viewId === "architecture" ? (
-    <Boxes className="size-3.5 shrink-0" aria-hidden="true" />
+    <Boxes
+      className="size-3.5 shrink-0"
+      aria-hidden="true"
+    />
   ) : (
-    <Network className="size-3.5 shrink-0" aria-hidden="true" />
+    <Network
+      className="size-3.5 shrink-0"
+      aria-hidden="true"
+    />
   );
 }
 
@@ -156,7 +162,10 @@ export function DiagramViewSelector() {
             </Button>
           }
         />
-        <DropdownMenuContent align="end" className="w-72">
+        <DropdownMenuContent
+          align="end"
+          className="w-72"
+        >
           <DropdownMenuGroup>
             <DropdownMenuLabel>Diagram View</DropdownMenuLabel>
             <DropdownMenuSeparator />

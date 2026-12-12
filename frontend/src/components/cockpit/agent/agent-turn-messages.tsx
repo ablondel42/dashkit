@@ -29,7 +29,6 @@ import { ReconciliationSummaryCard } from "@/components/cockpit/agent/reconcilia
 import { HoverScrollArea } from "@/components/cockpit/hover-scroll-area";
 import { MarkdownContent } from "@/components/cockpit/markdown-content";
 import { ResponseInspectorDialog } from "@/components/cockpit/response-inspector-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import {
   HoverCard,
@@ -128,10 +127,10 @@ export const ContextUsageIndicator = memo(function ContextUsageIndicator({
     clampedPercent > 0 && clampedPercent < 1 ? "<1%" : `${roundedPercent}%`;
   const toneClass =
     roundedPercent > 70
-      ? "border-red-500/40 bg-red-500/15 text-red-600 dark:text-red-400"
+      ? "text-red-600 dark:text-red-400"
       : roundedPercent >= 50
-        ? "border-orange-500/40 bg-orange-500/15 text-orange-600 dark:text-orange-400"
-        : "border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400";
+        ? "text-orange-600 dark:text-orange-400"
+        : "text-emerald-600 dark:text-emerald-400";
   const progressToneClass =
     roundedPercent > 70
       ? "**:data-[slot=progress-indicator]:bg-red-500"
@@ -202,43 +201,40 @@ export const ContextUsageIndicator = memo(function ContextUsageIndicator({
         delay={10}
         closeDelay={100}
         render={
-          <span className="inline-flex cursor-default">
-            <Badge
-              variant="outline"
-              aria-label={`Context usage ${label}`}
-              className={cn(
-                "h-6 cursor-default gap-1 rounded-md px-2 font-mono text-[11px] font-medium tabular-nums",
-                toneClass,
-              )}
+          <span
+            aria-label={`Context usage ${label}`}
+            className={cn(
+              "inline-flex h-6 cursor-default items-center gap-1.5 px-1.5 font-mono text-[11px] font-medium tabular-nums",
+              toneClass,
+            )}
+          >
+            <svg
+              viewBox="0 0 16 16"
+              aria-hidden="true"
+              className="size-3 -rotate-90 shrink-0"
             >
-              <svg
-                viewBox="0 0 16 16"
-                aria-hidden="true"
-                className="size-3 -rotate-90 shrink-0"
-              >
-                <circle
-                  cx="8"
-                  cy="8"
-                  r={RING_RADIUS}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeOpacity="0.3"
-                  strokeWidth="2"
-                />
-                <circle
-                  cx="8"
-                  cy="8"
-                  r={RING_RADIUS}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeDasharray={RING_CIRCUMFERENCE}
-                  strokeDashoffset={dashOffset}
-                />
-              </svg>
-              <span>{label}</span>
-            </Badge>
+              <circle
+                cx="8"
+                cy="8"
+                r={RING_RADIUS}
+                fill="none"
+                stroke="currentColor"
+                strokeOpacity="0.3"
+                strokeWidth="2"
+              />
+              <circle
+                cx="8"
+                cy="8"
+                r={RING_RADIUS}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeDasharray={RING_CIRCUMFERENCE}
+                strokeDashoffset={dashOffset}
+              />
+            </svg>
+            <span>{label}</span>
           </span>
         }
       />

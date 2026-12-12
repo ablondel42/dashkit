@@ -98,8 +98,9 @@ export function decorateDisplayNodes(
       const subtleHighlighted = focusState.hover.subtleHighlightedNodeIds.has(
         node.id,
       );
-      const selectionHighlighted =
-        focusState.selection.highlightedNodeIds.has(node.id);
+      const selectionHighlighted = focusState.selection.highlightedNodeIds.has(
+        node.id,
+      );
       const subtleSelectionHighlighted =
         focusState.selection.subtleHighlightedNodeIds.has(node.id);
       if (

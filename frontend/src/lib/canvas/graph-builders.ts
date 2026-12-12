@@ -369,7 +369,9 @@ export function buildArchitectureFlowGraph(options: {
 
     const childEdges =
       projection.satelliteEdgesByParentId.get(container.id) ?? [];
-    const edgeByChildId = new Map(childEdges.map((edge) => [edge.target, edge]));
+    const edgeByChildId = new Map(
+      childEdges.map((edge) => [edge.target, edge]),
+    );
 
     const hasOverflow = children.length > MAX_VISIBLE_SATELLITES;
     const shownCount = hasOverflow
@@ -562,9 +564,7 @@ export function buildFullFlowGraph(options: {
   );
   const filtered = filterCollapsedSubtrees(preview.nodes, preview.edges);
   const nextRootCardIds = new Set(
-    filtered.nodes
-      .filter((node) => !node.parentId)
-      .map((node) => node.id),
+    filtered.nodes.filter((node) => !node.parentId).map((node) => node.id),
   );
 
   const filteredByKind = filtered.edges.filter((edge) =>
@@ -582,8 +582,7 @@ export function buildFullFlowGraph(options: {
       type: "cockpit",
       zIndex: 10,
       position: { x: 0, y: 0 },
-      width:
-        dims?.width ?? (isRootCard ? ROOT_NODE_WIDTH : DEFAULT_NODE_WIDTH),
+      width: dims?.width ?? (isRootCard ? ROOT_NODE_WIDTH : DEFAULT_NODE_WIDTH),
       height:
         dims?.height ?? (isRootCard ? ROOT_NODE_HEIGHT : DEFAULT_NODE_HEIGHT),
       draggable: false,

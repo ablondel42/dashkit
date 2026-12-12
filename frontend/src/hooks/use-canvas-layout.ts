@@ -169,7 +169,12 @@ export function useCanvasLayout({
   useEffect(() => {
     const gen = ++layoutGenRef.current;
 
-    if (!activeProjectId || !projectNodes || !projectEdges || !effectiveStaged) {
+    if (
+      !activeProjectId ||
+      !projectNodes ||
+      !projectEdges ||
+      !effectiveStaged
+    ) {
       lastFitSignatureRef.current = null;
       lastFitScopeRef.current = null;
       lastLayoutScopeKeyRef.current = null;
@@ -288,7 +293,8 @@ export function useCanvasLayout({
           ? positioned
           : assignEntranceDelays(positioned, layoutDirection, isLiveGeneration);
 
-        const isSameLayoutScope = lastLayoutScopeKeyRef.current === viewScopeKey;
+        const isSameLayoutScope =
+          lastLayoutScopeKeyRef.current === viewScopeKey;
         lastLayoutScopeKeyRef.current = viewScopeKey;
         const hydratedNodes = preserveInitializedNodeMeasurements(
           staggeredNodes,

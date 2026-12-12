@@ -6,6 +6,7 @@ import { GetStartedPromptButton } from "@/components/cockpit/canvas/canvas-empty
 import { NodeInspectorEditor } from "@/components/cockpit/inspector/node-inspector-editor";
 import { useSelectedNode } from "@/hooks/use-selected-node";
 import { buildConnectionGraphIndex } from "@/lib/connection-chains";
+import { findRootNode } from "@/store/helpers";
 import { useCockpitStore } from "@/store/useCockpitStore";
 
 /**
@@ -29,7 +30,13 @@ export function NodeInspector() {
     [previewNodes, previewEdges],
   );
 
-  if (!selectedNode) {
+  const fallbackRootNode = useMemo(
+    () => findRootNode(previewNodes) ?? previewNodes[0] ?? null,
+    [previewNodes],
+  );
+  const inspectedNode = selectedNode ?? fallbackRootNode;
+
+  if (!inspectedNode) {
     if (activeProjectId !== null && previewNodes.length === 0) {
       return (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
@@ -68,8 +75,8 @@ export function NodeInspector() {
 
   return (
     <NodeInspectorEditor
-      key={selectedNode.id}
-      node={selectedNode}
+      key={inspectedNode.id}
+      node={inspectedNode}
       connectionIndex={connectionIndex}
     />
   );

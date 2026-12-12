@@ -228,7 +228,9 @@ function CockpitCanvasInner() {
       {activeProjectId === null ? (
         <CanvasEmptyState
           loading={loading}
-          onCreateProject={() => void createProject({ name: "Untitled Project" })}
+          onCreateProject={() =>
+            void createProject({ name: "Untitled Project" })
+          }
         />
       ) : (
         <>

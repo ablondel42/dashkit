@@ -260,7 +260,10 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
               )}
 
               {ghostState === "deleted" && (
-                <Badge variant="destructive" className="h-4 px-1.5 text-[10px]">
+                <Badge
+                  variant="destructive"
+                  className="h-4 px-1.5 text-[10px]"
+                >
                   Remove?
                 </Badge>
               )}
@@ -315,7 +318,8 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
                     "nodrag nopan inline-flex h-5 items-center gap-0.5 rounded-md border border-border bg-muted/70 px-1 text-[10px] font-medium text-muted-foreground transition-colors",
                     ghostState !== "proposed" &&
                       "cursor-pointer hover:bg-accent hover:text-accent-foreground",
-                    ghostState === "proposed" && "cursor-not-allowed opacity-50",
+                    ghostState === "proposed" &&
+                      "cursor-not-allowed opacity-50",
                   )}
                 >
                   {node.collapsed ? (

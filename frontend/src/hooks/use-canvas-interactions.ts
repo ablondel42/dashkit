@@ -1,10 +1,7 @@
 /** Hook managing canvas selection, hover highlight, subtree drill-down, and Escape back-navigation. */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type {
-  NodeMouseHandler,
-  OnSelectionChangeParams,
-} from "@xyflow/react";
+import type { NodeMouseHandler, OnSelectionChangeParams } from "@xyflow/react";
 import { hasNodeDoubleClickAction } from "@/lib/canvas/graph-builders";
 import { useCockpitStore } from "@/store/useCockpitStore";
 import type { CockpitCanvasNode } from "@/types/canvas";

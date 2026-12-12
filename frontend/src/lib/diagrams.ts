@@ -53,7 +53,9 @@ export function projectArchitectureGraph(
 ): ArchitectureProjection {
   const systemNode =
     preview.nodes.find((node) => !node.parentId) ??
-    preview.nodes.find((node) => node.kind === "system" || node.id === "system") ??
+    preview.nodes.find(
+      (node) => node.kind === "system" || node.id === "system",
+    ) ??
     null;
   const systemId = systemNode?.id ?? "";
 

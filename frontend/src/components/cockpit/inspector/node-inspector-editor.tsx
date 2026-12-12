@@ -10,6 +10,7 @@ import type {
   ConnectionBulkExpandCommand,
   ConnectionGraphIndex,
 } from "@/lib/connection-chains";
+import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
 import type { GraphNode } from "@/types/cockpit";
 
@@ -61,8 +62,10 @@ export function NodeInspectorEditor({
       (nextEdge) => nextEdge.target !== node.id,
     ),
   );
+  const isExpanded = hasExpandableRows && rowsExpanded;
 
   const handleToggleAll = (): void => {
+    if (!hasExpandableRows) return;
     const nextOpen = !rowsExpanded;
     setRowsExpanded(nextOpen);
     if (nextOpen) {
@@ -96,25 +99,37 @@ export function NodeInspectorEditor({
                 Connections
               </h3>
               <div className="flex items-center gap-1.5">
-                {hasExpandableRows && (
-                  <button
-                    type="button"
-                    onClick={handleToggleAll}
-                    title={rowsExpanded ? "Collapse all" : "Expand all"}
-                    aria-label={
-                      rowsExpanded
+                <button
+                  type="button"
+                  onClick={handleToggleAll}
+                  disabled={!hasExpandableRows}
+                  title={
+                    !hasExpandableRows
+                      ? "No nested chains to expand"
+                      : isExpanded
+                        ? "Collapse all"
+                        : "Expand all"
+                  }
+                  aria-label={
+                    !hasExpandableRows
+                      ? "No nested connection chains to expand"
+                      : isExpanded
                         ? "Collapse all connection chains"
                         : "Expand all connection chains"
-                    }
-                    className="flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  >
-                    {rowsExpanded ? (
-                      <ChevronsDownUp className="size-3.5" aria-hidden="true" />
-                    ) : (
-                      <ChevronsUpDown className="size-3.5" aria-hidden="true" />
-                    )}
-                  </button>
-                )}
+                  }
+                  className={cn(
+                    "flex size-5 items-center justify-center rounded text-muted-foreground transition-colors",
+                    hasExpandableRows
+                      ? "cursor-pointer hover:bg-muted hover:text-foreground"
+                      : "cursor-not-allowed opacity-40",
+                  )}
+                >
+                  {isExpanded ? (
+                    <ChevronsDownUp className="size-3.5" aria-hidden="true" />
+                  ) : (
+                    <ChevronsUpDown className="size-3.5" aria-hidden="true" />
+                  )}
+                </button>
                 <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
                   {totalConnections}
                 </Badge>

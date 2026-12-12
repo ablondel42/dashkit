@@ -127,6 +127,7 @@ function FlowEdgeInline({
 
 /** Render an inline Parent → (optional label →) Child Hierarchy connector. */
 function HierarchyEdgeInline({
+  parentId,
   parentName,
   childId,
   childName,
@@ -134,6 +135,7 @@ function HierarchyEdgeInline({
   arrow,
   onSelectNode,
 }: {
+  parentId: string;
   parentName: string;
   childId: string;
   childName: string;
@@ -144,9 +146,11 @@ function HierarchyEdgeInline({
   const customLabel = label.trim();
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1 text-xs leading-snug">
-      <span className="font-medium text-muted-foreground wrap-break-word">
-        {parentName}
-      </span>
+      <NodeJumpButton
+        nodeId={parentId}
+        name={parentName}
+        onSelectNode={onSelectNode}
+      />
       <ConnectionArrowIcon
         arrow={arrow}
         className="size-3 shrink-0 text-muted-foreground/80"
@@ -232,17 +236,11 @@ function IncomingHierarchyBreadcrumbRow({
                   )}
                 </>
               )}
-              {step.isCurrent ? (
-                <span className="font-medium text-muted-foreground wrap-break-word">
-                  {step.nodeName}
-                </span>
-              ) : (
-                <NodeJumpButton
-                  nodeId={step.nodeId}
-                  name={step.nodeName}
-                  onSelectNode={onSelectNode}
-                />
-              )}
+              <NodeJumpButton
+                nodeId={step.nodeId}
+                name={step.nodeName}
+                onSelectNode={onSelectNode}
+              />
             </span>
           );
         })}
@@ -312,6 +310,7 @@ function OutgoingHierarchyBranchItem({
       <div className="flex items-start justify-between gap-1.5 py-0.5">
         <div className="min-w-0 flex-1">
           <HierarchyEdgeInline
+            parentId={parentNodeId}
             parentName={parentName}
             childId={entry.targetId}
             childName={entry.targetName}
@@ -435,9 +434,11 @@ export function ConnectionChainRow({
       <div className="rounded-md px-1.5 py-1 transition-colors hover:bg-muted/40">
         <FlowEdgeInline
           leftNode={
-            <span className="font-medium text-muted-foreground wrap-break-word">
-              {selectedNodeName}
-            </span>
+            <NodeJumpButton
+              nodeId={selectedNodeId}
+              name={selectedNodeName}
+              onSelectNode={onSelectNode}
+            />
           }
           rightNode={
             <NodeJumpButton
@@ -466,6 +467,7 @@ export function ConnectionChainRow({
       <div className="flex items-start justify-between gap-1.5">
         <div className="min-w-0 flex-1">
           <HierarchyEdgeInline
+            parentId={selectedNodeId}
             parentName={selectedNodeName}
             childId={neighborId}
             childName={neighborName}

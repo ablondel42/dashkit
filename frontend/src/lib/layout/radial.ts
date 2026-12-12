@@ -118,7 +118,10 @@ export function computeRadialLayout<
   }
 
   const ringSizes = ringNodes.map((node) => ({
-    width: resolveDimension(node.measured?.width ?? node.width, DEFAULT_NODE_WIDTH),
+    width: resolveDimension(
+      node.measured?.width ?? node.width,
+      DEFAULT_NODE_WIDTH,
+    ),
     height: resolveDimension(
       node.measured?.height ?? node.height,
       DEFAULT_NODE_HEIGHT,

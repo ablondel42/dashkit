@@ -107,7 +107,12 @@ function RoutedEdgeInner({
       });
       edgePath = fallbackBezier;
     }
-  } else if (!sourceMoved && !targetMoved && route && route.points.length >= 2) {
+  } else if (
+    !sourceMoved &&
+    !targetMoved &&
+    route &&
+    route.points.length >= 2
+  ) {
     edgePath = buildRoundedOrthogonalPath(route.points, 10);
   } else {
     const [fallbackPath] = getSmoothStepPath({
