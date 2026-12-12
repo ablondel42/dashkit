@@ -58,6 +58,32 @@ export function shrinkDimensionDown(
   return current;
 }
 
+/** Compute evenly spaced radial ring angles matching top-level Architecture placement. */
+export function computeRadialRingAngles(count: number): number[] {
+  if (count <= 0) return [];
+  if (count === 2) return [0, Math.PI];
+  return Array.from(
+    { length: count },
+    (_, index) => -Math.PI / 2 + (2 * Math.PI * index) / count,
+  );
+}
+
+/** Compute evenly spaced angles fanning outward along directionAngle in the forward half-plane. */
+export function computeForwardFanAngles(
+  directionAngle: number,
+  count: number,
+): number[] {
+  if (count <= 0) return [];
+  if (count === 1) return [directionAngle];
+  const halfSpan = Math.min(1.42, 0.34 + (count - 1) * 0.22);
+  const startAngle = directionAngle - halfSpan;
+  const endAngle = directionAngle + halfSpan;
+  return Array.from(
+    { length: count },
+    (_, index) => startAngle + ((endAngle - startAngle) * index) / (count - 1),
+  );
+}
+
 /** Sample a point on a superellipse contour centered around the origin. */
 function pointOnRoundedContour(
   angle: number,
@@ -82,6 +108,7 @@ export function computeSatelliteArcOffsets(
   parentWidth: number,
   parentHeight: number,
   count: number,
+  maxHalfSpan = Math.PI * 0.44,
 ): SatellitePlacement[] {
   if (count <= 0) return [];
   const rx = parentWidth / 2 + 66;
@@ -99,7 +126,7 @@ export function computeSatelliteArcOffsets(
   }
 
   const halfSpan = Math.min(
-    Math.PI * 0.44,
+    maxHalfSpan,
     Math.max(0.24, ((count - 1) * 48) / (2 * Math.min(rx, ry))),
   );
   const startAngle = parentAngle - halfSpan;
@@ -154,6 +181,33 @@ export function computeSatelliteArcOffsets(
   return placements;
 }
 
+/** Compute satellite offsets split across the two flanks perpendicular to a spine angle. */
+export function computeFlankSatelliteOffsets(
+  spineAngle: number,
+  parentWidth: number,
+  parentHeight: number,
+  count: number,
+): SatellitePlacement[] {
+  if (count <= 0) return [];
+  const leftCount = Math.ceil(count / 2);
+  const rightCount = count - leftCount;
+  const left = computeSatelliteArcOffsets(
+    spineAngle - Math.PI / 2,
+    parentWidth,
+    parentHeight,
+    leftCount,
+    Math.PI * 0.28,
+  );
+  const right = computeSatelliteArcOffsets(
+    spineAngle + Math.PI / 2,
+    parentWidth,
+    parentHeight,
+    rightCount,
+    Math.PI * 0.28,
+  );
+  return [...left, ...right];
+}
+
 /** Compute tight Architecture viewport bounds covering all visible root, ring, and satellite nodes. */
 export function computeArchitectureViewportBounds(
   nodes: Node[],
@@ -177,6 +231,7 @@ export function computeArchitectureViewportBounds(
     const data = node.data as Partial<CockpitNodeData> | undefined;
     const isRootCard =
       !isSatellite &&
+      !data?.isAncestor &&
       (!data?.node?.parentId || Boolean(data?.isFocusedSubtreeRoot));
     const fallbackWidth = isSatellite
       ? MINI_SATELLITE_SIZE

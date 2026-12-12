@@ -189,6 +189,7 @@ export interface CockpitNodeData extends Record<string, unknown> {
   directChildCount?: number;
   internalChildCount?: number;
   isFocusedSubtreeRoot?: boolean;
+  isAncestor?: boolean;
   parentFocusId?: string | null;
   parentFocusName?: string;
   hiddenDescendantCount: number;
@@ -214,6 +215,7 @@ export interface MiniSatelliteNodeData extends Record<string, unknown> {
   label: string;
   ghostState: GhostDiffKind | null;
   overflowCount?: number;
+  hasChildren?: boolean;
   highlighted?: boolean;
   subtleHighlighted?: boolean;
   selectionHighlighted?: boolean;

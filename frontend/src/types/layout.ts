@@ -99,8 +99,11 @@ export interface RadialLayoutOptions<
     MiniSatelliteNodeData,
     "miniSatellite"
   >,
+  TNode extends Node<CockpitNodeData> = Node<CockpitNodeData>,
 > {
   satellitesByParentId?: Map<string, TSatNode[]>;
+  ancestorNodes?: TNode[];
+  directionAngle?: number | null;
   parentRemainingVisibleMsById?: Map<string, number>;
   preservedRingSchedules?: Map<string, SatelliteEntranceSchedule>;
   preservedSatelliteSchedules?: Map<string, SatelliteEntranceSchedule>;
@@ -141,11 +144,16 @@ export interface ArchitectureProjection {
   isSubtree: boolean;
   fallbackTriggered: boolean;
   breadcrumbs: ArchitectureBreadcrumb[];
+  ancestors: PreviewNode[];
+  ancestorEdges: PreviewEdge[];
+  directionAngle: number | null;
   containers: PreviewNode[];
   rootHasChildren: boolean;
   directChildCountById: Map<string, number>;
   internalChildCountById: Map<string, number>;
   directChildrenById: Map<string, PreviewNode[]>;
   satelliteEdgesByParentId: Map<string, PreviewEdge[]>;
+  ancestorSiblingsById: Map<string, PreviewNode[]>;
+  ancestorSatelliteEdgesById: Map<string, PreviewEdge[]>;
   edges: PreviewEdge[];
 }

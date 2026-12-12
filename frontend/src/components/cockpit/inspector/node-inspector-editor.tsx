@@ -27,11 +27,14 @@ export function NodeInspectorEditor({
   const handleSelectNode = (
     targetNode: PreviewNode,
     hasChildren: boolean,
+    isExpanding: boolean,
   ): void => {
     const targetFocusId = !targetNode.parentId
       ? null
       : hasChildren
-        ? targetNode.id
+        ? isExpanding
+          ? targetNode.id
+          : targetNode.parentId
         : targetNode.parentId;
     setArchitectureFocusNodeId(targetFocusId);
     setSelectedNodeId(targetNode.id, { focusCanvas: true });

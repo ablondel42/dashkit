@@ -212,6 +212,10 @@ export function hasNodeDoubleClickAction(
     return diagramView === "architecture";
   }
 
+  if (diagramView === "architecture" && node.data.isAncestor) {
+    return true;
+  }
+
   if (!node.data.node.parentId) {
     return false;
   }
@@ -226,6 +230,123 @@ export function hasNodeDoubleClickAction(
   return Boolean(
     node.data.node.collapsed && node.data.ghostState !== "proposed",
   );
+}
+
+/** Build mini-satellite nodes and edges for a parent node's child list. */
+function buildParentSatellites(
+  parentId: string,
+  children: PreviewNode[],
+  childEdges: PreviewEdge[],
+  directChildCountById: Map<string, number>,
+  archScopeKey: string,
+): {
+  satNodes: MiniSatelliteFlowNode[];
+  satEdges: CockpitFlowEdge[];
+  satIds: string[];
+} {
+  const edgeByChildId = new Map(childEdges.map((edge) => [edge.target, edge]));
+  const hasOverflow = children.length > MAX_VISIBLE_SATELLITES;
+  const shownCount = hasOverflow ? MAX_VISIBLE_SATELLITES - 1 : children.length;
+  const shownChildren = children.slice(0, shownCount);
+  const overflowChildren = hasOverflow ? children.slice(shownCount) : [];
+
+  const satNodes: MiniSatelliteFlowNode[] = [];
+  const satEdges: CockpitFlowEdge[] = [];
+  const satIds: string[] = [];
+
+  for (const child of shownChildren) {
+    const satId = `sat:${parentId}:${child.id}`;
+    satIds.push(satId);
+    satNodes.push({
+      id: satId,
+      type: "miniSatellite",
+      zIndex: 8,
+      position: { x: 0, y: 0 },
+      width: MINI_SATELLITE_SIZE,
+      height: MINI_SATELLITE_SIZE,
+      selectable: false,
+      draggable: false,
+      connectable: false,
+      deletable: false,
+      focusable: false,
+      data: {
+        parentId,
+        nodeId: child.id,
+        label:
+          child.ghostState === "proposed"
+            ? `${child.name} (Proposed)`
+            : child.ghostState === "modified"
+              ? `${child.name} (Modified)`
+              : child.ghostState === "deleted"
+                ? `${child.name} (Removed?)`
+                : child.name,
+        ghostState: child.ghostState,
+        hasChildren: (directChildCountById.get(child.id) ?? 0) > 0,
+        entranceKey: archScopeKey,
+      },
+    });
+
+    const rawEdge = edgeByChildId.get(child.id);
+    satEdges.push(
+      buildFlowEdge(
+        {
+          id: `sat-edge:${parentId}:${child.id}`,
+          source: parentId,
+          target: satId,
+          label: "",
+          kind: "hierarchy",
+          ghostState: rawEdge?.ghostState ?? child.ghostState,
+        },
+        { entranceKey: archScopeKey, isSatellite: true },
+      ),
+    );
+  }
+
+  if (hasOverflow) {
+    const satId = `sat:${parentId}:overflow`;
+    satIds.push(satId);
+    const anyProposed = overflowChildren.some(
+      (child) => child.ghostState === "proposed",
+    );
+    const overflowGhostState = anyProposed ? "proposed" : null;
+    satNodes.push({
+      id: satId,
+      type: "miniSatellite",
+      zIndex: 8,
+      position: { x: 0, y: 0 },
+      width: MINI_SATELLITE_SIZE,
+      height: MINI_SATELLITE_SIZE,
+      selectable: false,
+      draggable: false,
+      connectable: false,
+      deletable: false,
+      focusable: false,
+      data: {
+        parentId,
+        overflowNodeIds: overflowChildren.map((child) => child.id),
+        label: `+${overflowChildren.length} more component${overflowChildren.length === 1 ? "" : "s"}`,
+        ghostState: overflowGhostState,
+        overflowCount: overflowChildren.length,
+        entranceKey: archScopeKey,
+      },
+    });
+
+    satEdges.push(
+      buildFlowEdge(
+        {
+          id: `sat-edge:${parentId}:overflow`,
+          source: parentId,
+          target: satId,
+          label: "",
+          kind: "hierarchy",
+          ghostState: overflowGhostState,
+        },
+        { entranceKey: archScopeKey, isSatellite: true },
+      ),
+    );
+  }
+
+  return { satNodes, satEdges, satIds };
 }
 
 /** Build and solve the complete radial Architecture canvas graph for a focused scope. */
@@ -369,117 +490,79 @@ export function buildArchitectureFlowGraph(options: {
 
     const childEdges =
       projection.satelliteEdgesByParentId.get(container.id) ?? [];
-    const edgeByChildId = new Map(
-      childEdges.map((edge) => [edge.target, edge]),
+    const { satNodes, satEdges, satIds } = buildParentSatellites(
+      container.id,
+      children,
+      childEdges,
+      projection.directChildCountById,
+      archScopeKey,
     );
-
-    const hasOverflow = children.length > MAX_VISIBLE_SATELLITES;
-    const shownCount = hasOverflow
-      ? MAX_VISIBLE_SATELLITES - 1
-      : children.length;
-    const shownChildren = children.slice(0, shownCount);
-    const overflowChildren = hasOverflow ? children.slice(shownCount) : [];
-
-    const parentSatNodes: MiniSatelliteFlowNode[] = [];
-
-    for (const child of shownChildren) {
-      const satId = `sat:${container.id}:${child.id}`;
-      nextSatelliteIds.add(satId);
-      parentSatNodes.push({
-        id: satId,
-        type: "miniSatellite",
-        zIndex: 8,
-        position: { x: 0, y: 0 },
-        width: MINI_SATELLITE_SIZE,
-        height: MINI_SATELLITE_SIZE,
-        selectable: false,
-        draggable: false,
-        connectable: false,
-        deletable: false,
-        focusable: false,
-        data: {
-          parentId: container.id,
-          nodeId: child.id,
-          label:
-            child.ghostState === "proposed"
-              ? `${child.name} (Proposed)`
-              : child.ghostState === "modified"
-                ? `${child.name} (Modified)`
-                : child.ghostState === "deleted"
-                  ? `${child.name} (Removed?)`
-                  : child.name,
-          ghostState: child.ghostState,
-          entranceKey: archScopeKey,
-        },
-      });
-
-      const rawEdge = edgeByChildId.get(child.id);
-      satelliteEdges.push(
-        buildFlowEdge(
-          {
-            id: `sat-edge:${container.id}:${child.id}`,
-            source: container.id,
-            target: satId,
-            label: "",
-            kind: "hierarchy",
-            ghostState: rawEdge?.ghostState ?? child.ghostState,
-          },
-          { entranceKey: archScopeKey, isSatellite: true },
-        ),
-      );
-    }
-
-    if (hasOverflow) {
-      const satId = `sat:${container.id}:overflow`;
-      nextSatelliteIds.add(satId);
-      const anyProposed = overflowChildren.some(
-        (child) => child.ghostState === "proposed",
-      );
-      const overflowGhostState = anyProposed ? "proposed" : null;
-      parentSatNodes.push({
-        id: satId,
-        type: "miniSatellite",
-        zIndex: 8,
-        position: { x: 0, y: 0 },
-        width: MINI_SATELLITE_SIZE,
-        height: MINI_SATELLITE_SIZE,
-        selectable: false,
-        draggable: false,
-        connectable: false,
-        deletable: false,
-        focusable: false,
-        data: {
-          parentId: container.id,
-          overflowNodeIds: overflowChildren.map((child) => child.id),
-          label: `+${overflowChildren.length} more component${overflowChildren.length === 1 ? "" : "s"}`,
-          ghostState: overflowGhostState,
-          overflowCount: overflowChildren.length,
-          entranceKey: archScopeKey,
-        },
-      });
-
-      satelliteEdges.push(
-        buildFlowEdge(
-          {
-            id: `sat-edge:${container.id}:overflow`,
-            source: container.id,
-            target: satId,
-            label: "",
-            kind: "hierarchy",
-            ghostState: overflowGhostState,
-          },
-          { entranceKey: archScopeKey, isSatellite: true },
-        ),
-      );
-    }
-
-    satellitesByParentId.set(container.id, parentSatNodes);
+    for (const satId of satIds) nextSatelliteIds.add(satId);
+    satelliteEdges.push(...satEdges);
+    satellitesByParentId.set(container.id, satNodes);
   }
+
+  for (const ancestor of projection.ancestors) {
+    const siblings = projection.ancestorSiblingsById.get(ancestor.id) ?? [];
+    if (siblings.length === 0) continue;
+
+    const sibEdges =
+      projection.ancestorSatelliteEdgesById.get(ancestor.id) ?? [];
+    const { satNodes, satEdges, satIds } = buildParentSatellites(
+      ancestor.id,
+      siblings,
+      sibEdges,
+      projection.directChildCountById,
+      archScopeKey,
+    );
+    for (const satId of satIds) nextSatelliteIds.add(satId);
+    satelliteEdges.push(...satEdges);
+    satellitesByParentId.set(ancestor.id, satNodes);
+  }
+
+  const ancestorRfNodes: CockpitFlowNode[] = projection.ancestors.map(
+    (previewNode) => {
+      const dims = measuredDims.get(`${previewNode.id}:card`);
+      const { ghostState, stagedChangeId, ...graphNode } = previewNode;
+      return {
+        id: previewNode.id,
+        type: "cockpit",
+        zIndex: 9,
+        position: { x: 0, y: 0 },
+        width: dims?.width ?? DEFAULT_NODE_WIDTH,
+        height: dims?.height ?? DEFAULT_NODE_HEIGHT,
+        draggable: false,
+        deletable: false,
+        data: {
+          node: graphNode,
+          diagramView: "architecture",
+          isFocusedSubtreeRoot: false,
+          isAncestor: true,
+          directChildCount:
+            projection.directChildCountById.get(previewNode.id) ?? 0,
+          internalChildCount:
+            projection.internalChildCountById.get(previewNode.id) ?? 0,
+          hiddenDescendantCount: 0,
+          hasChildren: false,
+          isRunning: false,
+          ghostState,
+          stagedChangeId,
+          layoutDirection,
+          entranceKey: archScopeKey,
+        },
+      };
+    },
+  );
+
+  const ancestorRfEdges = projection.ancestorEdges.map((edge) =>
+    buildFlowEdge(edge, { entranceKey: archScopeKey }),
+  );
 
   const radialEdges = projection.edges.map((edge) =>
     buildFlowEdge(edge, { entranceKey: archScopeKey }),
   );
   const visibleNodeKey = [
+    ...projection.ancestors.map((node) => `anc:${node.id}`),
     ...(projection.focusNode
       ? [
           `${projection.focusNode.id}:${!projection.isSubtree && projection.focusNode.collapsed ? "c" : "e"}`,
@@ -490,7 +573,10 @@ export function buildArchitectureFlowGraph(options: {
   ]
     .sort()
     .join(",");
-  const visibleEdgeKey = projection.edges
+  const visibleEdgeKey = [
+    ...projection.ancestorEdges,
+    ...projection.edges,
+  ]
     .map((edge) => `${edge.source}->${edge.target}`)
     .sort()
     .join(",");
@@ -499,9 +585,11 @@ export function buildArchitectureFlowGraph(options: {
   const laid = computeRadialLayout(
     rootRfNode,
     ringRfNodes,
-    [...radialEdges, ...satelliteEdges],
+    [...ancestorRfEdges, ...radialEdges, ...satelliteEdges],
     {
       satellitesByParentId,
+      ancestorNodes: ancestorRfNodes,
+      directionAngle: projection.directionAngle,
       isLiveGeneration,
       ...(isSameScope
         ? {

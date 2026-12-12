@@ -10,6 +10,9 @@ import {
   ROOT_NODE_WIDTH,
 } from "@/constants/layout";
 import {
+  computeFlankSatelliteOffsets,
+  computeForwardFanAngles,
+  computeRadialRingAngles,
   computeSatelliteArcOffsets,
   rectsOverlapWithGap,
   resolveDimension,
@@ -43,7 +46,7 @@ export function computeRadialLayout<
   rootNode: TNode | null,
   ringNodes: TNode[],
   rfEdges: TEdge[],
-  options?: RadialLayoutOptions<TSatNode>,
+  options?: RadialLayoutOptions<TSatNode, TNode>,
 ): RadialLayoutResult<TNode | TSatNode, TEdge> {
   const ROOT_DELAY_MS = 0;
   const ROOT_DURATION_MS = 160;
@@ -94,22 +97,187 @@ export function computeRadialLayout<
       }
     : null;
 
+  const ancestorNodes = options?.ancestorNodes ?? [];
+  const directionAngle = options?.directionAngle ?? null;
+  const satellitesByParent = options?.satellitesByParentId;
+  const satHalf = MINI_SATELLITE_SIZE / 2;
+  const edgeScheduleByTargetId = new Map<
+    string,
+    { delayMs: number; durationMs: number }
+  >();
+
+  const positionedAncestors: TNode[] = [];
+  const positionedAncestorSatellites: TSatNode[] = [];
+  const ancestorRects: LocalBounds[] = [];
+  if (ancestorNodes.length > 0) {
+    const dir = directionAngle ?? -Math.PI / 2;
+    const bx = -Math.cos(dir);
+    const by = -Math.sin(dir);
+
+    let prevCenterX = 0;
+    let prevCenterY = 0;
+    let prevW = rootWidth;
+    let prevH = rootHeight;
+    let prevHasFlank = false;
+
+    const reversedPositioned: TNode[] = [];
+    for (let i = ancestorNodes.length - 1; i >= 0; i -= 1) {
+      const ancNode = ancestorNodes[i];
+      const ancW = resolveDimension(
+        ancNode.measured?.width ?? ancNode.width,
+        DEFAULT_NODE_WIDTH,
+      );
+      const ancH = resolveDimension(
+        ancNode.measured?.height ?? ancNode.height,
+        DEFAULT_NODE_HEIGHT,
+      );
+      const ancSatNodes = (satellitesByParent?.get(ancNode.id) ??
+        []) as TSatNode[];
+      const ancHasFlank = i > 0 && ancSatNodes.length > 0;
+      const ancSatPlacements =
+        ancSatNodes.length === 0
+          ? []
+          : i === 0
+            ? computeSatelliteArcOffsets(
+                dir + Math.PI,
+                ancW,
+                ancH,
+                ancSatNodes.length,
+                Math.PI * 0.48,
+              )
+            : computeFlankSatelliteOffsets(
+                dir,
+                ancW,
+                ancH,
+                ancSatNodes.length,
+              );
+
+      const flankPad = prevHasFlank || ancHasFlank ? 28 : 0;
+      const ancestorGapX = 64 + flankPad;
+      const ancestorGapY = 58 + flankPad;
+      const stepDist = Math.min(
+        Math.abs(bx) > 1e-6
+          ? ((prevW + ancW) / 2 + ancestorGapX) / Math.abs(bx)
+          : Number.POSITIVE_INFINITY,
+        Math.abs(by) > 1e-6
+          ? ((prevH + ancH) / 2 + ancestorGapY) / Math.abs(by)
+          : Number.POSITIVE_INFINITY,
+      );
+      const cx = prevCenterX + bx * stepDist;
+      const cy = prevCenterY + by * stepDist;
+
+      ancestorRects.push({
+        minX: cx - ancW / 2,
+        maxX: cx + ancW / 2,
+        minY: cy - ancH / 2,
+        maxY: cy + ancH / 2,
+      });
+
+      edgeScheduleByTargetId.set(ancNode.id, {
+        delayMs: ROOT_DELAY_MS,
+        durationMs: ROOT_DURATION_MS,
+      });
+
+      reversedPositioned.push({
+        ...ancNode,
+        parentId: undefined,
+        position: {
+          x: Math.round(cx - ancW / 2),
+          y: Math.round(cy - ancH / 2),
+        },
+        width: ancW,
+        height: ancH,
+        sourcePosition: Position.Bottom,
+        targetPosition: Position.Top,
+        data: {
+          ...ancNode.data,
+          entranceDelayMs: ROOT_DELAY_MS,
+          entranceDurationMs: ROOT_DURATION_MS,
+          entranceOffset: { x: 0, y: 0 },
+        },
+      });
+
+      for (let satIdx = 0; satIdx < ancSatNodes.length; satIdx += 1) {
+        const satNode = ancSatNodes[satIdx];
+        const placement = ancSatPlacements[satIdx];
+        if (!placement) continue;
+        const satCx = cx + placement.dx;
+        const satCy = cy + placement.dy;
+        ancestorRects.push({
+          minX: satCx - satHalf,
+          maxX: satCx + satHalf,
+          minY: satCy - satHalf,
+          maxY: satCy + satHalf,
+        });
+        edgeScheduleByTargetId.set(satNode.id, {
+          delayMs: 120,
+          durationMs: 260,
+        });
+        positionedAncestorSatellites.push({
+          ...satNode,
+          parentId: undefined,
+          position: {
+            x: Math.round(satCx - satHalf),
+            y: Math.round(satCy - satHalf),
+          },
+          width: MINI_SATELLITE_SIZE,
+          height: MINI_SATELLITE_SIZE,
+          data: {
+            ...satNode.data,
+            entranceDelayMs: 120,
+            entranceDurationMs: 260,
+            entranceOffset: {
+              x: Math.round(-8 * Math.cos(placement.phi)),
+              y: Math.round(-8 * Math.sin(placement.phi)),
+            },
+          },
+        });
+      }
+
+      prevCenterX = cx;
+      prevCenterY = cy;
+      prevW = ancW;
+      prevH = ancH;
+      prevHasFlank = ancHasFlank;
+    }
+
+    reversedPositioned.reverse();
+    positionedAncestors.push(...reversedPositioned);
+  }
+
+  if (positionedRoot) {
+    edgeScheduleByTargetId.set(positionedRoot.id, {
+      delayMs: ROOT_DELAY_MS,
+      durationMs: ROOT_DURATION_MS,
+    });
+  }
+
   const count = ringNodes.length;
   if (count === 0) {
-    const radialEdges = rfEdges.map((edge) =>
-      edge.data
-        ? {
-            ...edge,
-            data: {
-              ...edge.data,
-              route: null,
-              edgeStyle: "arc" as const,
-            },
-          }
-        : edge,
-    );
+    const radialEdges = rfEdges.map((edge) => {
+      if (!edge.data) return edge;
+      const edgeSchedule = edgeScheduleByTargetId.get(edge.target);
+      return {
+        ...edge,
+        data: {
+          ...edge.data,
+          route: null,
+          edgeStyle: "arc" as const,
+          ...(edgeSchedule
+            ? {
+                entranceDelayMs: edgeSchedule.delayMs,
+                entranceDurationMs: edgeSchedule.durationMs,
+              }
+            : {}),
+        },
+      };
+    });
     return {
-      nodes: positionedRoot ? [positionedRoot] : [],
+      nodes: [
+        ...positionedAncestors,
+        ...positionedAncestorSatellites,
+        ...(positionedRoot ? [positionedRoot] : []),
+      ],
       edges: radialEdges,
       parentVisibleDurationById: new Map(),
       ringSchedulesById: new Map(),
@@ -128,21 +296,16 @@ export function computeRadialLayout<
     ),
   }));
 
-  const angles = ringNodes.map((_, index) =>
-    count === 2
-      ? index === 0
-        ? 0
-        : Math.PI
-      : -Math.PI / 2 + (2 * Math.PI * index) / count,
-  );
+  const angles =
+    directionAngle !== null
+      ? computeForwardFanAngles(directionAngle, count)
+      : computeRadialRingAngles(count);
 
-  const satellitesByParent = options?.satellitesByParentId;
   const parentRemainingVisibleMsById = options?.parentRemainingVisibleMsById;
   const preservedRingSchedules = options?.preservedRingSchedules;
   const preservedSatelliteSchedules = options?.preservedSatelliteSchedules;
   const isSameScopeUpdate = preservedRingSchedules !== undefined;
   const isLiveGen = Boolean(options?.isLiveGeneration);
-  const satHalf = MINI_SATELLITE_SIZE / 2;
 
   const ringSatNodes = ringNodes.map(
     (node) => (satellitesByParent?.get(node.id) ?? []) as TSatNode[],
@@ -276,6 +439,11 @@ export function computeRadialLayout<
       if (rectsOverlapWithGap(rootRect, cardRect, centerGapX, centerGapY)) {
         return true;
       }
+      for (const ancRect of ancestorRects) {
+        if (rectsOverlapWithGap(ancRect, cardRect, centerGapX, centerGapY)) {
+          return true;
+        }
+      }
 
       const satRects: LocalBounds[] = [];
       for (const placement of ringSatPlacements[i]) {
@@ -289,6 +457,13 @@ export function computeRadialLayout<
           rectsOverlapWithGap(rootRect, satRect, satelliteGap, satelliteGap)
         ) {
           return true;
+        }
+        for (const ancRect of ancestorRects) {
+          if (
+            rectsOverlapWithGap(ancRect, satRect, satelliteGap, satelliteGap)
+          ) {
+            return true;
+          }
         }
         satRects.push(satRect);
       }
@@ -336,7 +511,7 @@ export function computeRadialLayout<
   };
 
   while (
-    sUpper < 4000 &&
+    sUpper < 6000 &&
     hasEllipseCollision(Math.ceil(sUpper * targetAspect), sUpper)
   ) {
     sUpper += 16;
@@ -358,11 +533,6 @@ export function computeRadialLayout<
     Math.max(minRadiusX, radiusY * minAspect),
     (x) => hasEllipseCollision(x, radiusY),
   );
-
-  const edgeScheduleByTargetId = new Map<
-    string,
-    { delayMs: number; durationMs: number }
-  >();
 
   const positionedRing: TNode[] = [];
   const positionedSatellites: TSatNode[] = [];
@@ -528,6 +698,8 @@ export function computeRadialLayout<
 
   return {
     nodes: [
+      ...positionedAncestors,
+      ...positionedAncestorSatellites,
       ...(positionedRoot ? [positionedRoot] : []),
       ...positionedRing,
       ...positionedSatellites,

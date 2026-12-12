@@ -14,7 +14,11 @@ import type { PreviewNode } from "@/types/layout";
 interface NodeExplorerProps {
   nodes: PreviewNode[];
   selectedNodeId: string;
-  onSelectNode: (node: PreviewNode, hasChildren: boolean) => void;
+  onSelectNode: (
+    node: PreviewNode,
+    hasChildren: boolean,
+    isExpanding: boolean,
+  ) => void;
 }
 
 interface NodeExplorerBulkCommand {
@@ -116,7 +120,11 @@ interface NodeExplorerItemProps {
   childrenByParent: Map<string, PreviewNode[]>;
   selectedNodeId: string;
   bulkCommand: NodeExplorerBulkCommand | null;
-  onSelectNode: (node: PreviewNode, hasChildren: boolean) => void;
+  onSelectNode: (
+    node: PreviewNode,
+    hasChildren: boolean,
+    isExpanding: boolean,
+  ) => void;
 }
 
 /** Render one node row and its lazily expanded descendant branch. */
@@ -153,7 +161,7 @@ function NodeExplorerItem({
   };
 
   const handleSelect = (): void => {
-    onSelectNode(node, hasChildren);
+    onSelectNode(node, hasChildren, hasChildren ? !open : true);
   };
 
   const nextVisited = new Set(visited);

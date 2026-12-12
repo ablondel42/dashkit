@@ -131,10 +131,15 @@ export function useCanvasInteractions({
         if (node.type === "miniSatellite") {
           clearPendingPanelsExpand();
           if (diagramView === "architecture") {
-            const targetSelectId = node.data.nodeId ?? node.data.parentId;
             setHoveredNode(null);
-            setArchitectureFocusNodeId(node.data.parentId);
-            setSelectedNodeId(targetSelectId, { focusCanvas: true });
+            if (node.data.nodeId && node.data.hasChildren) {
+              setArchitectureFocusNodeId(node.data.nodeId);
+              setSelectedNodeId(node.data.nodeId, { focusCanvas: true });
+            } else {
+              const targetSelectId = node.data.nodeId ?? node.data.parentId;
+              setArchitectureFocusNodeId(node.data.parentId);
+              setSelectedNodeId(targetSelectId, { focusCanvas: true });
+            }
           }
           return;
         }
@@ -143,6 +148,16 @@ export function useCanvasInteractions({
           return;
         }
         clearPendingPanelsExpand();
+
+        if (diagramView === "architecture" && node.data.isAncestor) {
+          const targetFocusId = node.data.node.parentId
+            ? node.data.node.id
+            : null;
+          setHoveredNode(null);
+          setArchitectureFocusNodeId(targetFocusId);
+          setSelectedNodeId(node.data.node.id, { focusCanvas: true });
+          return;
+        }
 
         if (!node.data.node.parentId) {
           return;

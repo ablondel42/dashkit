@@ -1,5 +1,9 @@
 /** Extensible diagram view registry and pure Architecture / Container graph projection. */
 
+import {
+  computeForwardFanAngles,
+  computeRadialRingAngles,
+} from "@/lib/layout/geometry";
 import type { DiagramViewId } from "@/types/cockpit";
 import type {
   ArchitectureBreadcrumb,
@@ -218,6 +222,12 @@ export function projectArchitectureGraph(
     directChildCountById.set(child.id, subChildren.length);
     internalChildCountById.set(child.id, countStrictDescendants(child.id));
     if (subChildren.length > 0) {
+      for (const subChild of subChildren) {
+        directChildCountById.set(
+          subChild.id,
+          (childrenByParent.get(subChild.id) ?? []).length,
+        );
+      }
       directChildrenById.set(child.id, subChildren);
       satelliteEdgesByParentId.set(
         child.id,
@@ -263,18 +273,121 @@ export function projectArchitectureGraph(
     }
   }
 
+  const ancestors: PreviewNode[] = [];
+  const ancestorEdges: PreviewEdge[] = [];
+  const ancestorSiblingsById = new Map<string, PreviewNode[]>();
+  const ancestorSatelliteEdgesById = new Map<string, PreviewEdge[]>();
+  let directionAngle: number | null = null;
+
+  if (isSubtree && focusNode) {
+    for (const crumb of breadcrumbs.slice(0, -1)) {
+      const resolved = nodeById.get(crumb.id);
+      if (resolved) {
+        ancestors.push(resolved);
+      }
+    }
+
+    const chain = [...ancestors, focusNode];
+    for (let i = 0; i < chain.length - 1; i += 1) {
+      const src = chain[i];
+      const dst = chain[i + 1];
+      const existingEdge = hierarchyEdgeByPair.get(`${src.id}->${dst.id}`);
+      if (existingEdge) {
+        ancestorEdges.push(existingEdge);
+      } else {
+        ancestorEdges.push({
+          id: `arch-anc-hier-${src.id}-${dst.id}`,
+          source: src.id,
+          target: dst.id,
+          label: "",
+          kind: "hierarchy",
+          ghostState: dst.ghostState,
+        });
+      }
+    }
+
+    for (let i = 0; i < ancestors.length; i += 1) {
+      const anc = ancestors[i];
+      const activeChild = chain[i + 1];
+      const rawChildren = childrenByParent.get(anc.id) ?? [];
+      directChildCountById.set(anc.id, rawChildren.length);
+      internalChildCountById.set(anc.id, countStrictDescendants(anc.id));
+
+      const activeIdx = rawChildren.findIndex((c) => c.id === activeChild.id);
+      const orderedSiblings: PreviewNode[] = [];
+      if (activeIdx >= 0) {
+        for (let offset = 1; offset < rawChildren.length; offset += 1) {
+          orderedSiblings.push(
+            rawChildren[(activeIdx + offset) % rawChildren.length],
+          );
+        }
+      } else {
+        orderedSiblings.push(
+          ...rawChildren.filter((c) => c.id !== activeChild.id),
+        );
+      }
+
+      if (orderedSiblings.length > 0) {
+        for (const sib of orderedSiblings) {
+          directChildCountById.set(
+            sib.id,
+            (childrenByParent.get(sib.id) ?? []).length,
+          );
+        }
+        ancestorSiblingsById.set(anc.id, orderedSiblings);
+        ancestorSatelliteEdgesById.set(
+          anc.id,
+          orderedSiblings.map((sib) => {
+            const existing = hierarchyEdgeByPair.get(`${anc.id}->${sib.id}`);
+            if (existing) return existing;
+            return {
+              id: `arch-anc-sat-hier-${anc.id}-${sib.id}`,
+              source: anc.id,
+              target: sib.id,
+              label: "",
+              kind: "hierarchy",
+              ghostState: sib.ghostState,
+            };
+          }),
+        );
+      }
+    }
+
+    let currentDir: number | null = null;
+    for (let i = 0; i < breadcrumbs.length - 1; i += 1) {
+      const parentCrumb = breadcrumbs[i];
+      const childCrumb = breadcrumbs[i + 1];
+      const siblings = childrenByParent.get(parentCrumb.id) ?? [];
+      const angles: number[] =
+        currentDir === null
+          ? computeRadialRingAngles(siblings.length)
+          : computeForwardFanAngles(currentDir, siblings.length);
+      const childIdx = siblings.findIndex((item) => item.id === childCrumb.id);
+      currentDir =
+        childIdx >= 0 && childIdx < angles.length
+          ? angles[childIdx]
+          : (currentDir ?? -Math.PI / 2);
+    }
+    directionAngle = currentDir ?? -Math.PI / 2;
+  }
+
   return {
     systemNode,
     focusNode,
     isSubtree,
     fallbackTriggered,
     breadcrumbs,
+    ancestors,
+    ancestorEdges,
+    directionAngle,
     containers,
     rootHasChildren,
     directChildCountById,
     internalChildCountById,
     directChildrenById,
     satelliteEdgesByParentId,
+    ancestorSiblingsById,
+    ancestorSatelliteEdgesById,
     edges,
   };
 }

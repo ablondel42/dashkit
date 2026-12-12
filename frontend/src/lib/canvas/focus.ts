@@ -20,6 +20,32 @@ export function createEmptyFocusNeighborhood(): FocusNeighborhood {
   };
 }
 
+/** Walk incoming hierarchy edges upward in a cycle-safe loop to highlight the ancestor spine. */
+function collectUpstreamHierarchyPath(
+  startNodeId: string,
+  edges: CockpitFlowEdge[],
+  highlightedNodeIds: Set<string>,
+  highlightedEdgeIds: Set<string>,
+): void {
+  const visited = new Set<string>([startNodeId]);
+  const queue: string[] = [startNodeId];
+  while (queue.length > 0) {
+    const currId = queue.shift()!;
+    for (const edge of edges) {
+      if (
+        edge.target === currId &&
+        edge.data?.edge.kind === "hierarchy" &&
+        !visited.has(edge.source)
+      ) {
+        visited.add(edge.source);
+        highlightedEdgeIds.add(edge.id);
+        highlightedNodeIds.add(edge.source);
+        queue.push(edge.source);
+      }
+    }
+  }
+}
+
 /** Collect directly connected nodes, edges, and subtle root satellites around focusNodeId. */
 export function collectNodeFocusNeighborhood(
   focusNodeId: string | null,
@@ -54,14 +80,14 @@ export function collectNodeFocusNeighborhood(
     for (const edge of layoutState.edges) {
       if (edge.source === parentId && edge.target === matchedSat.id) {
         highlightedEdgeIds.add(edge.id);
-      } else if (
-        edge.target === parentId &&
-        edge.data?.edge.kind === "hierarchy"
-      ) {
-        highlightedEdgeIds.add(edge.id);
-        highlightedNodeIds.add(edge.source);
       }
     }
+    collectUpstreamHierarchyPath(
+      parentId,
+      layoutState.edges,
+      highlightedNodeIds,
+      highlightedEdgeIds,
+    );
 
     return {
       targetId: matchedSat.id,
@@ -87,9 +113,16 @@ export function collectNodeFocusNeighborhood(
       highlightedNodeIds.add(edge.target);
     }
   }
+  collectUpstreamHierarchyPath(
+    focusTargetNode.id,
+    layoutState.edges,
+    highlightedNodeIds,
+    highlightedEdgeIds,
+  );
 
   const isCenteredArchRoot =
     diagramView === "architecture" &&
+    !focusTargetNode.data.isAncestor &&
     (!focusTargetNode.data.node.parentId ||
       Boolean(focusTargetNode.data.isFocusedSubtreeRoot));
 

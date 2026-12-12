@@ -47,6 +47,7 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
     directChildCount = 0,
     internalChildCount = 0,
     isFocusedSubtreeRoot = false,
+    isAncestor = false,
     parentFocusId = null,
     parentFocusName,
     hiddenDescendantCount,
@@ -76,10 +77,11 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
   };
 
   const isTopRoot = !node.parentId;
-  const isRootCard = isTopRoot || isFocusedSubtreeRoot;
-  const showRootNodeCount = isTopRoot && internalChildCount > 0;
+  const isRootCard = (!isAncestor && isTopRoot) || isFocusedSubtreeRoot;
+  const showRootNodeCount = !isAncestor && isTopRoot && internalChildCount > 0;
   const showArchDrilldown =
     diagramView === "architecture" &&
+    !isAncestor &&
     !isTopRoot &&
     !isFocusedSubtreeRoot &&
     internalChildCount > 0;
@@ -87,6 +89,8 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
     diagramView === "architecture" &&
     isFocusedSubtreeRoot &&
     internalChildCount > 0;
+  const showArchAncestorJump =
+    diagramView === "architecture" && isAncestor && internalChildCount > 0;
   const showCollapseControl =
     diagramView !== "architecture" &&
     !isTopRoot &&
@@ -123,6 +127,13 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
     const targetId = parentFocusId ?? null;
     setArchitectureFocusNodeId(targetId);
     setSelectedNodeId(targetId, { focusCanvas: targetId !== null });
+  };
+
+  const handleJumpToAncestor = (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (event.detail > 1) return;
+    setArchitectureFocusNodeId(isTopRoot ? null : node.id);
+    setSelectedNodeId(node.id, { focusCanvas: true });
   };
 
   const handleStopDoubleClick = (event: MouseEvent<HTMLButtonElement>) => {
@@ -197,6 +208,12 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
             selected &&
               ghostState !== "deleted" &&
               "border-blue-500 in-[.selected]:border-blue-500 shadow-md dark:border-blue-400 dark:in-[.selected]:border-blue-400",
+            isAncestor &&
+              !selected &&
+              !selectionHighlighted &&
+              !highlighted &&
+              !isFocusTarget &&
+              "opacity-80 hover:opacity-100",
           )}
         >
           <BaseNodeHeader
@@ -296,6 +313,19 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
                   onDoubleClick={handleStopDoubleClick}
                   aria-label={`Return to ${parentFocusName ?? "parent"} (${countTooltip})`}
                   title={`Return to ${parentFocusName ?? "parent"} (${countTooltip})`}
+                  className="nodrag nopan inline-flex h-5 cursor-pointer items-center rounded-md border border-border bg-muted/70 px-1.5 text-[10px] font-medium tabular-nums text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+                >
+                  <span>{internalChildCount}</span>
+                </button>
+              )}
+
+              {showArchAncestorJump && (
+                <button
+                  type="button"
+                  onClick={handleJumpToAncestor}
+                  onDoubleClick={handleStopDoubleClick}
+                  aria-label={`Return to ${node.name} (${countTooltip})`}
+                  title={`Return to ${node.name} (${countTooltip})`}
                   className="nodrag nopan inline-flex h-5 cursor-pointer items-center rounded-md border border-border bg-muted/70 px-1.5 text-[10px] font-medium tabular-nums text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
                 >
                   <span>{internalChildCount}</span>
