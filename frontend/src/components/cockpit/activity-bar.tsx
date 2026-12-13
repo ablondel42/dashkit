@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { BoxesLinked, GitBranch, Waypoints } from "lucide-react";
+import { Component, GitBranch, Waypoints } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import {
   Tooltip,
@@ -19,7 +19,7 @@ interface ActivityBarItem {
 }
 
 const ACTIVITY_ITEMS: ActivityBarItem[] = [
-  { id: "inspector", label: "Components", icon: BoxesLinked },
+  { id: "inspector", label: "Components", icon: Component },
   { id: "connections", label: "Connections", icon: Waypoints },
   { id: "review", label: "Changes", icon: GitBranch },
 ];
@@ -69,13 +69,13 @@ export function ActivityBar({
                 aria-pressed={isActive}
                 onClick={() => onSelectTab(id)}
                 className={cn(
-                  "relative flex size-9 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                  "relative flex size-10 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
                   isActive
                     ? "bg-accent text-foreground"
                     : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                 )}
               >
-                <Icon className="size-5" aria-hidden="true" />
+                <Icon className="size-6" aria-hidden="true" />
                 {showBadge && (
                   <span
                     aria-hidden="true"

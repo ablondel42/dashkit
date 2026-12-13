@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { BoxesLinked, MousePointerClick } from "lucide-react";
+import { Component, MousePointerClick } from "lucide-react";
 import { NodeInspectorEditor } from "@/components/cockpit/inspector/node-inspector-editor";
 import { useSelectedNode } from "@/hooks/use-selected-node";
 import { findRootNode } from "@/store/helpers";
@@ -23,8 +23,8 @@ export function NodeInspector() {
     if (activeProjectId !== null && previewNodes.length === 0) {
       return (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-          <div className="flex size-10 items-center justify-center rounded-full border border-border bg-muted/50 text-muted-foreground">
-            <BoxesLinked className="size-5" />
+          <div className="flex size-10 items-center justify-center rounded-lg border border-border bg-muted/50 text-muted-foreground">
+            <Component className="size-5" />
           </div>
           <div className="space-y-1">
             <p className="text-sm font-medium text-foreground">
@@ -39,7 +39,7 @@ export function NodeInspector() {
     }
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-        <div className="flex size-10 items-center justify-center rounded-full border border-border bg-muted/50 text-muted-foreground">
+        <div className="flex size-10 items-center justify-center rounded-lg border border-border bg-muted/50 text-muted-foreground">
           <MousePointerClick className="size-5" />
         </div>
         <div className="space-y-1">

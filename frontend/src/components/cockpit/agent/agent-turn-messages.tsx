@@ -376,7 +376,8 @@ const ReasoningBody = memo(function ReasoningBody({
     <HoverScrollArea
       viewportRef={viewportRef}
       onViewportScroll={handleViewportScroll}
-      className="flex max-h-60 flex-col overflow-hidden *:data-[slot=scroll-area-viewport]:max-h-60 *:data-[slot=scroll-area-viewport]:overflow-x-hidden!"
+      bottomBlurClassName="h-4"
+      className="flex max-h-30 flex-col overflow-hidden [--dashkit-scroll-fade-size:1rem] *:data-[slot=scroll-area-viewport]:max-h-30 *:data-[slot=scroll-area-viewport]:overflow-x-hidden!"
     >
       <div className="pr-3 whitespace-pre-wrap wrap-break-word">{text}</div>
     </HoverScrollArea>

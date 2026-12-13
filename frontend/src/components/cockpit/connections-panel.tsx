@@ -212,7 +212,7 @@ export function ConnectionsPanel() {
     if (activeProjectId !== null && previewNodes.length === 0) {
       return (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-          <div className="flex size-10 items-center justify-center rounded-full border border-border bg-muted/50 text-muted-foreground">
+          <div className="flex size-10 items-center justify-center rounded-lg border border-border bg-muted/50 text-muted-foreground">
             <Waypoints className="size-5" />
           </div>
           <div className="space-y-1">
@@ -228,7 +228,7 @@ export function ConnectionsPanel() {
     }
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-        <div className="flex size-10 items-center justify-center rounded-full border border-border bg-muted/50 text-muted-foreground">
+        <div className="flex size-10 items-center justify-center rounded-lg border border-border bg-muted/50 text-muted-foreground">
           <Waypoints className="size-5" />
         </div>
         <div className="space-y-1">

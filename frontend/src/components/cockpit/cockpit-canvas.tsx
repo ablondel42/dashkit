@@ -12,8 +12,6 @@ import {
   CanvasEmptyState,
   EmptyProjectCanvasOverlay,
 } from "@/components/cockpit/canvas/canvas-empty-state";
-import { DiagramViewSelector } from "@/components/cockpit/diagram-view-selector";
-import { ProjectSelector } from "@/components/cockpit/project-selector";
 import { RoutedEdge } from "@/components/edges/routed-edge";
 import { CockpitNode } from "@/components/nodes/cockpit-node";
 import { MiniSatelliteNode } from "@/components/nodes/mini-satellite-node";
@@ -288,21 +286,6 @@ function CockpitCanvasInner() {
         activePlan !== null && "dashkit-arch-transitioning",
       )}
     >
-      <div
-        data-slot="canvas-top-bar"
-        className="pointer-events-none absolute inset-x-3.75 top-3.75 z-20 flex items-center justify-between gap-3"
-      >
-        <div className="pointer-events-auto shrink-0">
-          <ProjectSelector />
-        </div>
-
-        {activeProjectId !== null && (
-          <div className="pointer-events-auto shrink-0">
-            <DiagramViewSelector />
-          </div>
-        )}
-      </div>
-
       {activeProjectId === null ? (
         <CanvasEmptyState
           loading={loading}

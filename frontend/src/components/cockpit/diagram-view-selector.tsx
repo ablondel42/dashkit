@@ -1,12 +1,4 @@
-import {
-  ArrowDown,
-  ArrowRight,
-  Boxes,
-  Check,
-  ChevronDown,
-  Network,
-} from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Check } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,23 +11,11 @@ import {
 import { DIAGRAM_VIEWS, getDiagramViewMeta } from "@/lib/diagrams";
 import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
-import type { DiagramViewId } from "@/types/cockpit";
-
-function DiagramViewIcon({ viewId }: { viewId: DiagramViewId }) {
-  return viewId === "architecture" ? (
-    <Boxes
-      className="size-3.5 shrink-0"
-      aria-hidden="true"
-    />
-  ) : (
-    <Network
-      className="size-3.5 shrink-0"
-      aria-hidden="true"
-    />
-  );
-}
 
 export function DiagramViewSelector() {
+  const activeProjectId = useCockpitStore(
+    (state) => state.activeProject?.id ?? null,
+  );
   const diagramView = useCockpitStore((state) => state.diagramView);
   const layoutDirection = useCockpitStore((state) => state.layoutDirection);
   const edgeFilter = useCockpitStore((state) => state.edgeFilter);
@@ -49,151 +29,128 @@ export function DiagramViewSelector() {
   const activeViewMeta = getDiagramViewMeta(diagramView);
 
   return (
-    <div className="flex items-center gap-2">
-      {activeViewMeta.supportsDirection && (
-        <div
-          className="flex items-center rounded-lg border border-border bg-card/90 p-0.5 shadow-sm backdrop-blur"
-          role="group"
-          aria-label="Layout direction"
-        >
-          <Button
-            type="button"
-            variant={layoutDirection === "DOWN" ? "secondary" : "ghost"}
-            size="xs"
-            onClick={() => setLayoutDirection("DOWN")}
-            aria-pressed={layoutDirection === "DOWN"}
-            title="Top-down layered layout"
-            className={cn(
-              "gap-1 px-2",
-              layoutDirection === "DOWN" && "bg-background shadow-2xs",
-            )}
-          >
-            <ArrowDown className="size-3" />
-            <span>DOWN</span>
-          </Button>
-          <Button
-            type="button"
-            variant={layoutDirection === "RIGHT" ? "secondary" : "ghost"}
-            size="xs"
-            onClick={() => setLayoutDirection("RIGHT")}
-            aria-pressed={layoutDirection === "RIGHT"}
-            title="Left-to-right layered layout"
-            className={cn(
-              "gap-1 px-2",
-              layoutDirection === "RIGHT" && "bg-background shadow-2xs",
-            )}
-          >
-            <ArrowRight className="size-3" />
-            <span>RIGHT</span>
-          </Button>
-        </div>
-      )}
-
-      {activeViewMeta.supportsEdgeFilter && (
-        <div
-          className="flex items-center rounded-lg border border-border bg-card/90 p-0.5 shadow-sm backdrop-blur"
-          role="group"
-          aria-label="Edge visibility filter"
-        >
-          <Button
-            type="button"
-            variant={edgeFilter === "all" ? "secondary" : "ghost"}
-            size="xs"
-            onClick={() => setEdgeFilter("all")}
-            aria-pressed={edgeFilter === "all"}
-            title="Show hierarchy and data-flow edges"
-            className={cn(
-              "px-2",
-              edgeFilter === "all" && "bg-background shadow-2xs",
-            )}
-          >
-            All
-          </Button>
-          <Button
-            type="button"
-            variant={edgeFilter === "hierarchy" ? "secondary" : "ghost"}
-            size="xs"
-            onClick={() => setEdgeFilter("hierarchy")}
-            aria-pressed={edgeFilter === "hierarchy"}
-            title="Show hierarchy tree edges only"
-            className={cn(
-              "px-2",
-              edgeFilter === "hierarchy" && "bg-background shadow-2xs",
-            )}
-          >
-            Tree
-          </Button>
-          <Button
-            type="button"
-            variant={edgeFilter === "relation" ? "secondary" : "ghost"}
-            size="xs"
-            onClick={() => setEdgeFilter("relation")}
-            aria-pressed={edgeFilter === "relation"}
-            title="Show relation flow edges only"
-            className={cn(
-              "px-2",
-              edgeFilter === "relation" && "bg-background shadow-2xs",
-            )}
-          >
-            Flow
-          </Button>
-        </div>
-      )}
-
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              variant="outline"
-              size="sm"
-              aria-label={`Diagram view: ${activeViewMeta.label}`}
-              title={activeViewMeta.description}
-              className="gap-1.5 bg-card/90 font-normal shadow-sm backdrop-blur hover:bg-accent/90"
-            >
-              <DiagramViewIcon viewId={diagramView} />
-              <span className="font-medium text-foreground">
-                {activeViewMeta.shortLabel}
-              </span>
-              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-            </Button>
-          }
-        />
-        <DropdownMenuContent
-          align="end"
-          className="w-72"
-        >
-          <DropdownMenuGroup>
-            <DropdownMenuLabel>Diagram View</DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            {DIAGRAM_VIEWS.map((view) => {
-              const isActive = view.id === diagramView;
-              return (
-                <DropdownMenuItem
-                  key={view.id}
-                  onClick={() => setDiagramView(view.id)}
-                  className="items-start gap-2 py-2"
-                >
-                  <Check
-                    className={cn(
-                      "mt-0.5 size-3.5 shrink-0",
-                      isActive ? "opacity-100" : "opacity-0",
-                    )}
-                  />
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                      <DiagramViewIcon viewId={view.id} />
-                      <span>{view.label}</span>
-                    </div>
-                    <p className="text-[11px] leading-snug text-muted-foreground">
-                      {view.description}
-                    </p>
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        type="button"
+        disabled={activeProjectId === null}
+        aria-label="View menu"
+        className="inline-flex h-full cursor-pointer items-center rounded-none px-3 text-xs font-medium text-foreground/90 outline-none select-none transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground disabled:pointer-events-none disabled:opacity-40"
+      >
+        View
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        sideOffset={0}
+        className="w-72 rounded-none"
+      >
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Diagram View</DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          {DIAGRAM_VIEWS.map((view) => {
+            const isActive = view.id === diagramView;
+            return (
+              <DropdownMenuItem
+                key={view.id}
+                onClick={() => setDiagramView(view.id)}
+                className="items-start gap-2 rounded-none py-2"
+              >
+                <Check
+                  className={cn(
+                    "mt-0.5 size-3.5 shrink-0",
+                    isActive ? "opacity-100" : "opacity-0",
+                  )}
+                />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="text-xs font-medium text-foreground">
+                    {view.label}
                   </div>
-                </DropdownMenuItem>
-              );
-            })}
-          </DropdownMenuGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
+                  <p className="text-[11px] leading-snug text-muted-foreground">
+                    {view.description}
+                  </p>
+                </div>
+              </DropdownMenuItem>
+            );
+          })}
+        </DropdownMenuGroup>
+
+        {activeViewMeta.supportsDirection && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Layout Direction</DropdownMenuLabel>
+              <DropdownMenuItem
+                onClick={() => setLayoutDirection("DOWN")}
+                className="gap-2 rounded-none"
+              >
+                <Check
+                  className={cn(
+                    "size-3.5 shrink-0",
+                    layoutDirection === "DOWN" ? "opacity-100" : "opacity-0",
+                  )}
+                />
+                <span>Top-Down</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => setLayoutDirection("RIGHT")}
+                className="gap-2 rounded-none"
+              >
+                <Check
+                  className={cn(
+                    "size-3.5 shrink-0",
+                    layoutDirection === "RIGHT" ? "opacity-100" : "opacity-0",
+                  )}
+                />
+                <span>Left-to-Right</span>
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+          </>
+        )}
+
+        {activeViewMeta.supportsEdgeFilter && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Edges</DropdownMenuLabel>
+              <DropdownMenuItem
+                onClick={() => setEdgeFilter("all")}
+                className="gap-2 rounded-none"
+              >
+                <Check
+                  className={cn(
+                    "size-3.5 shrink-0",
+                    edgeFilter === "all" ? "opacity-100" : "opacity-0",
+                  )}
+                />
+                <span>All</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => setEdgeFilter("hierarchy")}
+                className="gap-2 rounded-none"
+              >
+                <Check
+                  className={cn(
+                    "size-3.5 shrink-0",
+                    edgeFilter === "hierarchy" ? "opacity-100" : "opacity-0",
+                  )}
+                />
+                <span>Tree</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => setEdgeFilter("relation")}
+                className="gap-2 rounded-none"
+              >
+                <Check
+                  className={cn(
+                    "size-3.5 shrink-0",
+                    edgeFilter === "relation" ? "opacity-100" : "opacity-0",
+                  )}
+                />
+                <span>Flow</span>
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

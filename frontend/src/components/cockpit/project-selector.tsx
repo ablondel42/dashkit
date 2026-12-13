@@ -1,12 +1,6 @@
 import { useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
-import {
-  Check,
-  ChevronDown,
-  FolderGit2,
-  Plus,
-  Trash2,
-} from "lucide-react";
+import { Check, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -38,7 +32,6 @@ export function ProjectSelector() {
   const activeProjectName = useCockpitStore(
     (state) => state.activeProject?.name ?? null,
   );
-  const loading = useCockpitStore((state) => state.loading);
 
   const selectProject = useCockpitStore((state) => state.selectProject);
   const createProject = useCockpitStore((state) => state.createProject);
@@ -49,15 +42,6 @@ export function ProjectSelector() {
   const [projectName, setProjectName] = useState("");
   const [repoPath, setRepoPath] = useState("");
   const [submitting, setSubmitting] = useState(false);
-
-  const projectMenuLabel =
-    activeProjectName !== null
-      ? activeProjectName
-      : loading
-        ? "Loading..."
-        : projects.length === 0
-          ? "New Project"
-          : "Select project";
 
   const handleCreateSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -97,22 +81,20 @@ export function ProjectSelector() {
     <>
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger
-          render={
-            <Button
-              variant="outline"
-              size="sm"
-              className="max-w-60 justify-between gap-2 bg-card/90 font-normal shadow-sm backdrop-blur hover:bg-accent/90"
-            >
-              <span className="truncate font-medium text-foreground">
-                {projectMenuLabel}
-              </span>
-              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-            </Button>
-          }
-        />
+          type="button"
+          aria-label="Project menu"
+          title={activeProjectName ?? undefined}
+          className="inline-flex h-full cursor-pointer items-center rounded-none px-3 text-xs font-medium text-foreground/90 outline-none select-none transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground"
+        >
+          Project
+        </DropdownMenuTrigger>
         <DropdownMenuContent
           align="start"
-          className={projects.length > 0 ? "w-72" : "w-48"}
+          sideOffset={0}
+          className={cn(
+            "rounded-none",
+            projects.length > 0 ? "w-72" : "w-48",
+          )}
         >
           {projects.length > 0 ? (
             <>
@@ -124,9 +106,8 @@ export function ProjectSelector() {
                     variant="ghost"
                     size="xs"
                     onClick={handleOpenNewProject}
-                    className="h-6 gap-1 px-1.5 text-xs font-medium text-foreground"
+                    className="h-6 rounded-none px-1.5 text-xs font-medium text-foreground"
                   >
-                    <Plus className="size-3" />
                     <span>New Project</span>
                   </Button>
                 </div>
@@ -139,7 +120,7 @@ export function ProjectSelector() {
                       className="flex items-center gap-1 pr-1"
                     >
                       <DropdownMenuItem
-                        className="min-w-0 flex-1 justify-between gap-2"
+                        className="min-w-0 flex-1 justify-between gap-2 rounded-none"
                         onClick={() => void selectProject(project.id)}
                       >
                         <div className="flex min-w-0 items-center gap-2">
@@ -154,11 +135,8 @@ export function ProjectSelector() {
                               {project.name}
                             </div>
                             {project.repoPath && (
-                              <div className="flex items-center gap-1 truncate text-[11px] text-muted-foreground">
-                                <FolderGit2 className="size-3 shrink-0" />
-                                <span className="truncate">
-                                  {project.repoPath}
-                                </span>
+                              <div className="truncate text-[11px] text-muted-foreground">
+                                {project.repoPath}
                               </div>
                             )}
                           </div>
@@ -176,7 +154,7 @@ export function ProjectSelector() {
                         onClick={(event) =>
                           handleDeleteProject(event, project.id)
                         }
-                        className="shrink-0 text-muted-foreground hover:text-destructive"
+                        className="shrink-0 rounded-none text-muted-foreground hover:text-destructive"
                       >
                         <Trash2 className="size-3.5" />
                       </Button>
@@ -187,10 +165,9 @@ export function ProjectSelector() {
             </>
           ) : (
             <DropdownMenuItem
-              className="gap-2 font-medium"
+              className="rounded-none font-medium"
               onClick={handleOpenNewProject}
             >
-              <Plus className="size-3.5" />
               <span>New Project</span>
             </DropdownMenuItem>
           )}

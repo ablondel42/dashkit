@@ -293,17 +293,16 @@ export function ReviewDiffPanel() {
 
       {nodeChanges.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-          <div className="flex size-10 items-center justify-center rounded-full border border-border bg-muted/50 text-muted-foreground">
+          <div className="flex size-10 items-center justify-center rounded-lg border border-border bg-muted/50 text-muted-foreground">
             <GitBranch className="size-5" />
           </div>
           {stagedChanges.length === 0 ? (
             <div className="space-y-1">
               <p className="text-sm font-medium text-foreground">
-                No staged changes
+                No pending changes
               </p>
               <p className="text-xs leading-relaxed text-muted-foreground">
-                Agent MCP graph proposals will stream here for review on the
-                canvas before modifying your committed architecture.
+                Components will stream here for review
               </p>
             </div>
           ) : (

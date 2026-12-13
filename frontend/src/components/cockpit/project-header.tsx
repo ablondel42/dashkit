@@ -1,3 +1,6 @@
+import { Menubar } from "@base-ui/react/menubar";
+import { DiagramViewSelector } from "@/components/cockpit/diagram-view-selector";
+import { ProjectSelector } from "@/components/cockpit/project-selector";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
@@ -99,7 +102,11 @@ export function ProjectHeader() {
   ];
 
   return (
-    <header className="flex h-9 shrink-0 items-center justify-end border-b bg-card/80 px-2 backdrop-blur">
+    <header className="flex h-9 shrink-0 items-center justify-between border-b bg-card/80 pr-2 backdrop-blur">
+      <Menubar className="flex h-full items-stretch">
+        <ProjectSelector />
+        <DiagramViewSelector />
+      </Menubar>
       <div
         className="flex items-center gap-0.5"
         role="group"
