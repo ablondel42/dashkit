@@ -9,7 +9,12 @@ from pydantic import ValidationError
 from starlette.websockets import WebSocketDisconnect
 
 from dashkit.acp_client import DashkitACPClient, is_tool_allowed_for_mode
-from dashkit.acp_manager import build_prompt_envelope, parse_slash_commands
+from dashkit.acp_manager import (
+    _build_ancestry_path,
+    _render_hierarchy_tree,
+    build_prompt_envelope,
+    parse_slash_commands,
+)
 from dashkit.main import create_app
 from dashkit.models import (
     CreateEdgeRequest,
@@ -979,6 +984,11 @@ async def test_prompt_envelope_adapts_to_empty_project_and_diagram_view(tmp_path
     assert "parent_id` omitted (`None`)" in empty_envelope
     assert "producer/sender -> consumer/receiver" in empty_envelope
     assert "functional subcomponents and leaf nodes" in empty_envelope
+    assert "App Shell" in empty_envelope
+    assert "External Services" in empty_envelope
+    assert "pure layout wrappers" in empty_envelope
+    assert "optional metadata only" in empty_envelope
+    assert "Always set `container_type`" not in empty_envelope
     assert "Keep relation edges sparse" not in empty_envelope
 
     project = await store.create_node(
@@ -1000,7 +1010,11 @@ async def test_prompt_envelope_adapts_to_empty_project_and_diagram_view(tmp_path
     )
     assert "Components Diagram" in arch_envelope
     assert "container_type" in arch_envelope
+    assert "optional metadata only" in arch_envelope
+    assert "Always set `container_type`" not in arch_envelope
     assert "telemetry-app" in arch_envelope
+    assert "Current Hierarchy Tree:" in arch_envelope
+    assert "- Telemetry App [telemetry-app] (focused)" in arch_envelope
     assert "producer/sender -> consumer/receiver" in arch_envelope
     assert "functional subcomponents and leaf nodes" in arch_envelope
     assert "Keep relation edges sparse" not in arch_envelope
@@ -1014,6 +1028,7 @@ async def test_prompt_envelope_adapts_to_empty_project_and_diagram_view(tmp_path
     assert "Full Component Graph" in graph_envelope
     assert "producer/sender -> consumer/receiver" in graph_envelope
     assert "functional subcomponents and leaf nodes" in graph_envelope
+    assert "Current Hierarchy Tree:" in graph_envelope
 
     plan_envelope = build_prompt_envelope(
         project,
@@ -1023,6 +1038,7 @@ async def test_prompt_envelope_adapts_to_empty_project_and_diagram_view(tmp_path
     )
     assert "subcomponent-level" in plan_envelope
     assert "functional subcomponents and leaf nodes" in plan_envelope
+    assert "indented `parent -> child`" in plan_envelope
 
     grill_envelope = build_prompt_envelope(
         project,
@@ -1031,6 +1047,8 @@ async def test_prompt_envelope_adapts_to_empty_project_and_diagram_view(tmp_path
         turn_mode="grill",
     )
     assert "subcomponent-level" in grill_envelope
+    assert "indented `parent -> child`" in grill_envelope
+    assert "ownership boundaries" in grill_envelope
 
     reconcile_envelope = build_prompt_envelope(
         project,
@@ -1039,6 +1057,65 @@ async def test_prompt_envelope_adapts_to_empty_project_and_diagram_view(tmp_path
         turn_mode="reconcile",
     )
     assert "functional subcomponents and leaf nodes" in reconcile_envelope
+    assert "stage_update_node(node_id=..., parent_id=...)" in reconcile_envelope
+
+
+async def test_prompt_envelope_renders_deep_hierarchy_tree_and_ancestry(tmp_path: Path) -> None:
+    store = ProjectStore(data_dir=tmp_path)
+    project = await store.create_project(name="DeepTree")
+    for req in (
+        CreateNodeRequest(id="doc-flow-dashboard", name="Document Flow Dashboard", parent_id=None),
+        CreateNodeRequest(id="app-shell", name="App Shell", parent_id="doc-flow-dashboard"),
+        CreateNodeRequest(id="data-state", name="Data & State", parent_id="doc-flow-dashboard"),
+        CreateNodeRequest(id="main-workspace", name="Main Workspace", parent_id="app-shell"),
+        CreateNodeRequest(id="overview-view", name="Overview View", parent_id="main-workspace"),
+        CreateNodeRequest(id="kpi-strip", name="KPI Strip", parent_id="overview-view"),
+    ):
+        project = await store.create_node(project.id, req)
+
+    focused_node = next(n for n in project.nodes if n.id == "overview-view")
+    envelope = build_prompt_envelope(
+        project,
+        focused_node,
+        "Refine overview widgets",
+        diagram_view="architecture",
+    )
+
+    assert (
+        "- ancestry: Document Flow Dashboard (doc-flow-dashboard) > "
+        "App Shell (app-shell) > Main Workspace (main-workspace) > "
+        "Overview View (overview-view)"
+    ) in envelope
+    assert "\n".join(
+        [
+            "Current Hierarchy Tree:",
+            "- Document Flow Dashboard [doc-flow-dashboard]",
+            "  - App Shell [app-shell]",
+            "    - Main Workspace [main-workspace]",
+            "      - Overview View [overview-view] (focused)",
+            "        - KPI Strip [kpi-strip]",
+            "  - Data & State [data-state]",
+        ]
+    ) in envelope
+
+    truncated = _render_hierarchy_tree(project.nodes, focus_id="overview-view", max_nodes=3)
+    assert truncated == [
+        "- Document Flow Dashboard [doc-flow-dashboard]",
+        "  - App Shell [app-shell]",
+        "    - Main Workspace [main-workspace]",
+        "... (+3 more nodes; call get_graph for full list)",
+    ]
+
+    cyclic_nodes = [
+        GraphNode(id="a", kind="component", name="Alpha", parent_id="b"),
+        GraphNode(id="b", kind="component", name="Beta", parent_id="a"),
+    ]
+    cyclic_by_id = {n.id: n for n in cyclic_nodes}
+    assert _build_ancestry_path(cyclic_by_id, cyclic_nodes[0]) == "Beta (b) > Alpha (a)"
+    assert _render_hierarchy_tree(cyclic_nodes, focus_id="a") == [
+        "- Alpha [a] (focused)",
+        "  - Beta [b]",
+    ]
 
 
 async def test_flip_edge_swaps_direction_and_enforces_invariants(tmp_path: Path) -> None:

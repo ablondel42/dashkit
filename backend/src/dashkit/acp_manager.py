@@ -8,10 +8,10 @@ import sys
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
-from acp import PROTOCOL_VERSION, connect_to_agent
+from acp import PROTOCOL_VERSION, Client, connect_to_agent
 from acp.client.connection import ClientSideConnection
 from acp.schema import (
     ClientCapabilities,
@@ -132,6 +132,125 @@ def _build_fallback_reconciliation_content(
     return title, summary, "\n".join(lines)
 
 
+_HIERARCHY_MODELING_RULES = (
+    "- `parent_id` represents real codebase/module ownership and ownership-first composition "
+    "at natural depth (typically 3-5 levels), NOT flat feature or category buckets under root.",
+    "- Frontend / UI apps: `App Shell` (or the top-level layout root) owns its layout regions "
+    "(`Sidebar`, `Header`, `Main Workspace`, `Drawer`, `Toasts`), and layout/router regions own "
+    "the views, sections, and widgets they mount (e.g. `Root -> App Shell -> Main Workspace -> "
+    "Overview View -> KPI Strip -> Throughput Card`). Cross-cutting non-UI modules "
+    "(`Data & State`, `Auth & RBAC`) sit as siblings of `App Shell` under the root.",
+    "- Backend services & full-stack monorepos: nest as `Root -> Deployable App / Service / "
+    "Package -> Domain Module / Router / Subsystem -> Handler / Worker / Store`.",
+    "- External / pre-existing systems: group third-party or upstream infrastructure under one "
+    "dedicated sibling branch under root (e.g. `External Services`) at boundary level only — "
+    "never invent speculative internals inside external systems.",
+    "- Natural depth & readable fan-out: nest as deep as real ownership requires, stop at "
+    "meaningful cohesive components rather than splitting trivial primitives, and keep "
+    "per-parent fan-out readable (~2-6 direct children when a natural intermediate layout "
+    "region or module owner exists — do not dump 8-10 peer feature buckets directly under root).",
+    "- Reparenting: when reorganizing an existing graph, prefer "
+    "`stage_update_node(node_id=..., parent_id=...)` to move existing nodes or subtrees "
+    "rather than deleting and recreating them.",
+)
+
+_FLOW_EDGE_RULES = (
+    "- Direct every `relation` (Flow) edge along `producer/sender -> consumer/receiver` "
+    "(e.g. Gateway -> Dashboard for pushed telemetry). For genuinely two-way links, stage both "
+    "directed relation edges with distinct labels.",
+    "- Wire `relation` edges directly at the true producer/consumer level down to functional "
+    "subcomponents and leaf nodes too — never leave leaf subcomponents (such as individual "
+    "charts, KPI cards, tables, panels, or handlers) disconnected from runtime data flows while "
+    "only connecting their parent container. Connect each subcomponent directly to the specific "
+    "data store, service, API, parent dispatcher, or peer it actually reads from or writes to "
+    'using concise 2-4 word labels (e.g. "error breakdown series", "live throughput points", '
+    '"HTTP API"), without speculative cross-wiring onto unrelated components.',
+    "- Avoid redundant roll-ups onto pure layout wrappers (`App Shell`, `Main Workspace`, "
+    "`Overview View`, etc.) — skip wiring leaf data flows onto structural wrappers unless the "
+    "wrapper itself consumes state or enforces guards (e.g. `RBAC Guard -> Workspace Router`, "
+    "`Sidebar Navigation -> Workspace Router`).",
+)
+
+_METADATA_RULES = (
+    '- Keep `kind="component"` (never `"container"` or `"system"`). `container_type` '
+    "(`frontend`, `service`, `database`, `queue`, `external`) is optional metadata only — "
+    "never let it dictate hierarchy levels or flatten ownership.",
+)
+
+
+def _build_ancestry_path(nodes_by_id: dict[str, GraphNode], target: GraphNode) -> str:
+    parts: list[str] = []
+    visited: set[str] = set()
+    current: GraphNode | None = target
+    while current is not None and current.id not in visited:
+        visited.add(current.id)
+        parts.append(f"{current.name} ({current.id})")
+        parent_id = current.parent_id
+        current = nodes_by_id.get(parent_id) if parent_id else None
+    parts.reverse()
+    return " > ".join(parts)
+
+
+def _render_hierarchy_tree(
+    nodes: list[GraphNode],
+    *,
+    focus_id: str | None = None,
+    max_nodes: int = 120,
+) -> list[str]:
+    if not nodes or max_nodes <= 0:
+        return []
+
+    nodes_by_id = {n.id: n for n in nodes}
+    children_by_parent: dict[str, list[GraphNode]] = {}
+    for node in nodes:
+        if node.parent_id and node.parent_id != node.id and node.parent_id in nodes_by_id:
+            children_by_parent.setdefault(node.parent_id, []).append(node)
+
+    roots: list[GraphNode] = []
+    primary_root = find_root_node(nodes)
+    if primary_root is not None:
+        roots.append(primary_root)
+    for node in nodes:
+        if node is primary_root:
+            continue
+        if not node.parent_id or node.parent_id == node.id or node.parent_id not in nodes_by_id:
+            roots.append(node)
+
+    lines: list[str] = []
+    visited: set[str] = set()
+
+    def walk(start_node: GraphNode) -> None:
+        stack: list[tuple[GraphNode, int]] = [(start_node, 0)]
+        while stack:
+            current, depth = stack.pop()
+            if current.id in visited:
+                continue
+            visited.add(current.id)
+            if len(lines) >= max_nodes:
+                return
+            focused_suffix = " (focused)" if current.id == focus_id else ""
+            lines.append(f"{'  ' * depth}- {current.name} [{current.id}]{focused_suffix}")
+            for child in reversed(children_by_parent.get(current.id, [])):
+                if child.id not in visited:
+                    stack.append((child, depth + 1))
+
+    for root in roots:
+        if len(lines) >= max_nodes:
+            break
+        walk(root)
+
+    if len(lines) < max_nodes:
+        for node in nodes:
+            if len(lines) >= max_nodes:
+                break
+            if node.id not in visited:
+                walk(node)
+
+    if len(nodes) > len(lines):
+        lines.append(f"... (+{len(nodes) - len(lines)} more nodes; call get_graph for full list)")
+    return lines
+
+
 def build_prompt_envelope(
     project: Project,
     node: GraphNode | None,
@@ -151,7 +270,7 @@ def build_prompt_envelope(
     root_node = find_root_node(proj_nodes)
 
     base_title = (
-        "Components Diagram (Top-level overview)"
+        "Components Diagram (Ownership hierarchy view)"
         if view == "architecture"
         else "Full Component Graph"
     )
@@ -162,14 +281,12 @@ def build_prompt_envelope(
             "- The graph is currently EMPTY (no nodes exist yet).",
             "- First call `stage_create_node` with `parent_id` omitted (`None`) to stage ONE "
             "root component representing the primary application, product, or system requested "
-            "by the user (set `container_type` when applicable, e.g. `frontend`, `service`, "
-            "etc.).",
-            "- Next, attach top-level components, containers, services, APIs, or external "
-            "systems beneath that root by passing `parent_id=<root nodeId>`, and decompose "
-            "into nested subcomponents beneath them as requested.",
-            '- Keep `kind="component"` (never `"container"` or `"system"`) and classify '
-            "nodes with `container_type` (`frontend`, `service`, `database`, `queue`, "
-            "`external`) when applicable.",
+            "by the user.",
+            "- Beneath that root, attach top-level owned boundaries (e.g. `App Shell`, "
+            "`Data & State`, `Auth & RBAC`, or deployable services/packages) and an optional "
+            "`External Services` branch, then nest layout regions, mounted views, modules, "
+            "and cohesive leaves to natural ownership depth.",
+            *_METADATA_RULES,
         ]
         context_lines = [
             f"Project: {project.name} (id={project.id})",
@@ -226,28 +343,16 @@ def build_prompt_envelope(
             else []
         )
         if is_root:
-            top_rules = (
-                [
-                    "- Focus on high-level components and integrations: frontend apps "
-                    "(web, mobile, or desktop), backend services/APIs/workers, databases/stores, "
-                    "queues/brokers, and external third-party or managed systems.",
-                    f"- A single root component {target.id!r} ({target.name}) already exists; "
-                    "do NOT stage another parentless root node unless explicitly asked to "
-                    "replace it.",
-                    f"- Attach top-level containers, services, APIs, or external nodes directly "
-                    f"under {target.id!r} (`parent_id={target.id!r}`) and decompose nested "
-                    "subcomponents beneath them when requested.",
-                    "- Always set `container_type` (`frontend`, `service`, `database`, `queue`, "
-                    "`external`) on staged nodes when applicable.",
-                ]
-                if view == "architecture"
-                else [
-                    f"- Root component {target.id!r} ({target.name}) already exists; attach new "
-                    f"top-level nodes under `parent_id={target.id!r}` and decompose into "
-                    "finer-grained subcomponents beneath them where helpful while setting "
-                    "`container_type` (`frontend`, `service`, `database`, `queue`, `external`).",
-                ]
-            )
+            top_rules = [
+                f"- A single root component {target.id!r} ({target.name}) already exists; "
+                "do NOT stage another parentless root node unless explicitly asked to "
+                "replace it.",
+                f"- Attach top-level owned boundaries or `External Services` directly under "
+                f"{target.id!r} (`parent_id={target.id!r}`), and nest views, modules, and "
+                "widgets beneath their real layout or module owners at natural depth rather "
+                "than flattening peer components under root.",
+                *_METADATA_RULES,
+            ]
             view_rules = [
                 *proposed_rule,
                 *top_rules,
@@ -269,12 +374,12 @@ def build_prompt_envelope(
                 f"- Do NOT create extra top-level sibling nodes under {root_ref!r} unless the user "
                 "explicitly asks to restructure the top-level graph.",
                 f"- NEVER delete or replace the focused node {target.id!r} itself.",
-                "- Always set `container_type` (`frontend`, `service`, `database`, `queue`, "
-                "`external`) on staged nodes when applicable.",
+                *_METADATA_RULES,
                 f"- Always pass source_node_id={target.id!r} when calling staging tools.",
             ]
 
         node_header = "Focused Node:" if node is not None else "Root Node:"
+        tree_lines = _render_hierarchy_tree(proj_nodes, focus_id=target.id)
         context_lines = [
             f"Project: {project.name} (id={project.id})",
             node_header,
@@ -283,6 +388,11 @@ def build_prompt_envelope(
             f"- containerType: {target.container_type or '(auto)'}",
             f"- name: {target.name}",
             f"- parentId: {target.parent_id}",
+            *(
+                [f"- ancestry: {_build_ancestry_path(nodes_by_id, target)}"]
+                if not is_root
+                else []
+            ),
             f"- tags: {tags_text}",
             f"- description: {target.description or '(none)'}",
             *(
@@ -292,6 +402,7 @@ def build_prompt_envelope(
             ),
             "Direct Neighbors:",
             *neighbor_lines,
+            *(["Current Hierarchy Tree:", *tree_lines] if tree_lines else []),
         ]
 
     if turn_mode == "grill":
@@ -300,17 +411,20 @@ def build_prompt_envelope(
             "- All `stage_*` mutation tools are BLOCKED in this mode. NEVER attempt to stage "
             "nodes or edges yet.",
             "- Use ONLY `get_graph`, `ask_question`, and `save_plan`.",
-            "- Interview the user to resolve architectural ambiguities one decision at a time "
-            "using `ask_question` (1 focused question per turn, 2-5 concise options, placing "
-            "your recommended option first prefixed with `(Recommended)`).",
+            "- Interview the user to resolve architectural and ownership ambiguities one decision "
+            "at a time using `ask_question` (1 focused question per turn, 2-5 concise options, "
+            "placing your recommended option first prefixed with `(Recommended)`). Clarify layout "
+            "and module ownership boundaries (how `App Shell` / layout regions own views or how "
+            "apps/modules split) alongside transport, auth, and state when ambiguous.",
             "- After calling `ask_question`, end your turn right away with a brief 1-line note "
             "so the user can click an option on the interactive card.",
-            "- Once you and the user are aligned on the architecture and component hierarchy, "
-            "call `save_plan(title=..., markdown=...)` with the full Markdown architecture plan "
-            "(root component, top-level components, nested subcomponents, `container_type` "
-            "classifications among `frontend`/`service`/`database`/`queue`/`external`, and "
-            "directed relation flows including subcomponent-level data flows). Keep your final "
-            "chat reply to a concise 1-sentence note.",
+            "- Once aligned, call `save_plan(title=..., markdown=...)` with a Markdown plan "
+            "opening with an explicit **indented `parent -> child` hierarchy tree** at full "
+            "ownership depth (showing root, owned boundaries, layout regions, mounted views, "
+            "modules, cohesive leaves, and any `External Services` branch), followed by concise "
+            "component specs and directed relation flows (including subcomponent-level data flows, "
+            "skipping redundant roll-ups on pure layout wrappers). Keep your final chat reply to "
+            "a concise 1-sentence note.",
         ]
     elif turn_mode == "plan":
         mode_rules = [
@@ -321,10 +435,11 @@ def build_prompt_envelope(
             "- Use ONLY `get_graph`, `save_plan`, and (only when a critical ambiguity blocks "
             "planning) `ask_question`.",
             "- Draft or revise the architecture plan by calling `save_plan(title=..., "
-            "markdown=...)` with the complete updated Markdown plan specifying the root "
-            "component, top-level components, nested subcomponents, `container_type` values "
-            "(`frontend`, `service`, `database`, `queue`, `external`), and directed data flows "
-            "(including subcomponent-level flows).",
+            "markdown=...)` with Markdown opening with an explicit **indented `parent -> child` "
+            "hierarchy tree** at full ownership depth (showing root, owned boundaries, layout "
+            "regions, mounted views, modules, cohesive leaves, and any `External Services` "
+            "branch), followed by concise component specs and directed data flows (including ",
+            "subcomponent-level flows, skipping redundant roll-ups on pure layout wrappers).",
             "- When `save_plan` succeeds, Dashkit renders the Plan card with a Proceed button "
             "automatically — do NOT repeat the full Markdown plan in chat prose; summarize your "
             "update in 1 concise sentence.",
@@ -340,7 +455,9 @@ def build_prompt_envelope(
             "`stage_update_node`, `stage_delete_node`, `stage_connect_nodes`, "
             "`stage_disconnect_nodes`) and remove superseded/unwanted preview diffs via "
             "`unstage_changes(change_ids=[...])` so the user sees dashed diffs live on the "
-            "canvas and Diff panel.",
+            "canvas and Diff panel. Use `stage_update_node(node_id=..., parent_id=...)` to "
+            "reparent or reorganize existing nodes and subtrees rather than deleting and "
+            "recreating them.",
             "  2. If scope, ripple effects across sibling/connected nodes, or architectural "
             "trade-offs need alignment, call `ask_question` with 1 focused question (2-5 "
             "choices, `(Recommended)` first) and end your turn with a brief 1-line note.",
@@ -348,11 +465,6 @@ def build_prompt_envelope(
             "`save_reconciliation(title=..., summary=..., markdown=...)` detailing every "
             "staged change and cascading impact. Do NOT repeat the full Markdown diff in "
             "chat prose; end with a concise 1-sentence note.",
-            '- When calling `stage_create_node`, omit `kind` or pass `kind="component"` '
-            '(never `"container"` or `"system"`); use `container_type` (`frontend`, `service`, '
-            "`database`, `queue`, `external`) to classify nodes.",
-            "- Direct every relation edge along primary data/event flow "
-            "(producer/sender -> consumer/receiver).",
             *view_rules,
         ]
     else:
@@ -361,13 +473,6 @@ def build_prompt_envelope(
             "- Use ONLY the `dashkit` MCP tools (`get_graph`, `stage_create_node`, "
             "`stage_update_node`, `stage_delete_node`, `stage_connect_nodes`, "
             "`stage_disconnect_nodes`, `unstage_changes`) to inspect and propose changes.",
-            '- When calling `stage_create_node`, omit `kind` or pass `kind="component"` '
-            '(never `"container"` or `"system"`); use `container_type` (`frontend`, `service`, '
-            "`database`, `queue`, `external`) to classify nodes.",
-            "- Direct every relation edge along primary data/event flow "
-            "(producer/sender -> consumer/receiver, e.g. Gateway -> Dashboard for "
-            "pushed telemetry). For genuinely two-way links, stage both directed "
-            "relation edges with distinct labels.",
             *view_rules,
         ]
 
@@ -419,7 +524,8 @@ def build_prompt_envelope(
                 approved_plan.markdown,
                 "",
                 "The user approved this plan and clicked Proceed. Execute it now by staging "
-                "all planned components, nested subcomponents, and directed relation edges "
+                "the exact multi-level `parent_id` hierarchy from the plan's indented tree, "
+                "all planned components and cohesive leaves, and all directed relation edges "
                 "(including subcomponent-level data flows) via the `stage_*` MCP tools.",
             ]
         )
@@ -433,14 +539,8 @@ def build_prompt_envelope(
             "- Keep component names concise and scannable (2-4 words max, e.g. 'API Gateway', "
             "'KPI Strip', 'Document Table', 'SignalR Hub') — place technologies, parentheticals, "
             "and details in `description` or `tags`, never in `name`.",
-            "- Wire directed `relation` (Flow) edges down to functional subcomponents and leaf "
-            "nodes too — never leave leaf subcomponents (such as individual charts, KPI cards, "
-            "tables, panels, or handlers) disconnected from runtime data flows while only "
-            "connecting their parent container. Connect each subcomponent directly to the "
-            "specific data store, service, API, parent dispatcher, or peer it actually reads "
-            'from or writes to using concise 2-4 word labels (e.g. "error breakdown series", '
-            '"live throughput points", "HTTP API"), and avoid speculative cross-wiring onto '
-            "unrelated components.",
+            *_HIERARCHY_MODELING_RULES,
+            *_FLOW_EDGE_RULES,
             *mode_rules,
             "",
             *context_lines,
@@ -852,7 +952,7 @@ class SessionManager:
             await process.wait()
             raise RuntimeError("ACP subprocess missing stdio pipes")
 
-        conn = connect_to_agent(client, process.stdin, process.stdout)
+        conn = connect_to_agent(cast(Client, client), process.stdin, process.stdout)
         stderr_task = asyncio.create_task(
             _drain_stderr(process.stderr, f"{session.project_id}:{session.scope}")
         )

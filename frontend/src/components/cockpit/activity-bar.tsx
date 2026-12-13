@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Component, GitBranch, Waypoints } from "lucide-react";
+import { Component, GitBranch, GraphPath } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import {
   Tooltip,
@@ -20,7 +20,7 @@ interface ActivityBarItem {
 
 const ACTIVITY_ITEMS: ActivityBarItem[] = [
   { id: "inspector", label: "Components", icon: Component },
-  { id: "connections", label: "Connections", icon: Waypoints },
+  { id: "connections", label: "Connections", icon: GraphPath },
   { id: "review", label: "Changes", icon: GitBranch },
 ];
 

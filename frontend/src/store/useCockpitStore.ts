@@ -75,8 +75,14 @@ export const useCockpitStore = create<CockpitState>((set, get) => {
     panelToggleRequest: null,
     diagramView: "architecture",
     architectureFocusNodeId: null,
-    layoutDirection: "DOWN",
-    edgeFilter: "all",
+    architectureExpandedAll: false,
+    flowFocusNodeId: null,
+    showFlowArrowheads: true,
+    showFlowEdgeLabels: false,
+    componentsLayoutMode: "radial",
+    componentsLayoutDirection: "DOWN",
+    flowLayoutMode: "radial",
+    flowLayoutDirection: "DOWN",
     runningNodeIds: {},
     clearedContextMarkers: {},
 
@@ -123,7 +129,11 @@ export const useCockpitStore = create<CockpitState>((set, get) => {
     setArchitectureFocusNodeId: (nodeId) =>
       set((state) => {
         if (!nodeId) {
-          return { architectureFocusNodeId: null, canvasFocusNodeId: null };
+          return {
+            architectureFocusNodeId: null,
+            architectureExpandedAll: false,
+            canvasFocusNodeId: null,
+          };
         }
         const project = state.activeProject;
         if (project) {
@@ -134,16 +144,39 @@ export const useCockpitStore = create<CockpitState>((set, get) => {
           );
           const root = findRootNode(preview.nodes);
           if (root && root.id === nodeId) {
-            return { architectureFocusNodeId: null, canvasFocusNodeId: null };
+            return {
+              architectureFocusNodeId: null,
+              architectureExpandedAll: false,
+              canvasFocusNodeId: null,
+            };
           }
         }
         return {
           architectureFocusNodeId: nodeId,
+          architectureExpandedAll: false,
           canvasFocusNodeId: null,
         };
       }),
-    setLayoutDirection: (direction) => set({ layoutDirection: direction }),
-    setEdgeFilter: (mode) => set({ edgeFilter: mode }),
+    setArchitectureExpandedAll: (expanded) =>
+      set({
+        architectureExpandedAll: expanded,
+        architectureFocusNodeId: null,
+        selectedNodeId: null,
+        canvasFocusNodeId: null,
+      }),
+    setFlowFocusNodeId: (nodeId) =>
+      set({
+        flowFocusNodeId: nodeId,
+        canvasFocusNodeId: nodeId,
+      }),
+    setShowFlowArrowheads: (show) => set({ showFlowArrowheads: show }),
+    setShowFlowEdgeLabels: (show) => set({ showFlowEdgeLabels: show }),
+    setComponentsLayoutMode: (mode) => set({ componentsLayoutMode: mode }),
+    setComponentsLayoutDirection: (direction) =>
+      set({ componentsLayoutDirection: direction }),
+    setFlowLayoutMode: (mode) => set({ flowLayoutMode: mode }),
+    setFlowLayoutDirection: (direction) =>
+      set({ flowLayoutDirection: direction }),
     clearError: () => set({ error: null }),
 
     disconnect: () => {

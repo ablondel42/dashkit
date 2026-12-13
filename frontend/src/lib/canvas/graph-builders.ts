@@ -1,85 +1,114 @@
 import {
+  ANCESTOR_NODE_HEIGHT,
+  ANCESTOR_NODE_WIDTH,
   DEFAULT_NODE_HEIGHT,
   DEFAULT_NODE_WIDTH,
+  GRAPH_DASH_ARRAY,
   GRAPH_STROKE_WIDTH,
-  MAX_VISIBLE_SATELLITES,
-  MINI_SATELLITE_SIZE,
   ROOT_NODE_HEIGHT,
   ROOT_NODE_WIDTH,
 } from "@/constants/layout";
 import { extractPreservedArchSchedules } from "@/lib/canvas/entrance";
-import { projectArchitectureGraph } from "@/lib/diagrams";
-import { filterCollapsedSubtrees } from "@/lib/layout/collapse";
-import { computeRadialLayout } from "@/lib/layout/radial";
+import {
+  projectArchitectureGraph,
+  projectFlowFocusGraph,
+  projectFlowOverviewGraph,
+} from "@/lib/diagrams";
+import { computeFlowRadialLayout } from "@/lib/layout/flow-radial";
+import {
+  computeExpandedRadialTreeLayout,
+  computeRadialLayout,
+} from "@/lib/layout/radial";
 import type {
   ArchEntranceTracker,
   CanvasLayoutRunResult,
   CockpitCanvasNode,
   CockpitFlowEdge,
   CockpitFlowNode,
-  MiniSatelliteFlowNode,
 } from "@/types/canvas";
 import type {
   DiagramViewId,
-  EdgeFilterMode,
   LayoutDirection,
+  LayoutMode,
 } from "@/types/cockpit";
-import type { PreviewEdge, PreviewGraph, PreviewNode } from "@/types/layout";
+import type { PreviewEdge, PreviewGraph } from "@/types/layout";
 
-function computeParentChildPresence(
-  nodes: PreviewNode[],
-  edges: PreviewEdge[],
-): Set<string> {
-  const nodeIds = new Set(nodes.map((node) => node.id));
-  const parentsWithChildren = new Set<string>();
+function buildModeSegment(
+  layoutMode: LayoutMode,
+  layoutDirection: LayoutDirection,
+): string {
+  return `${layoutMode}:${layoutMode === "tree" ? layoutDirection : "radial"}`;
+}
 
-  for (const node of nodes) {
-    if (
-      node.parentId &&
-      node.parentId !== node.id &&
-      nodeIds.has(node.parentId)
-    ) {
-      parentsWithChildren.add(node.parentId);
-    }
-  }
-
+function annotateParallelEdges(edges: CockpitFlowEdge[]): CockpitFlowEdge[] {
+  const groups = new Map<string, CockpitFlowEdge[]>();
   for (const edge of edges) {
-    if (
-      edge.kind === "hierarchy" &&
-      edge.source !== edge.target &&
-      nodeIds.has(edge.source) &&
-      nodeIds.has(edge.target)
-    ) {
-      parentsWithChildren.add(edge.source);
+    const key =
+      edge.source < edge.target
+        ? `${edge.source}|${edge.target}`
+        : `${edge.target}|${edge.source}`;
+    const bucket = groups.get(key);
+    if (bucket) {
+      bucket.push(edge);
+    } else {
+      groups.set(key, [edge]);
     }
   }
 
-  return parentsWithChildren;
+  const metaById = new Map<
+    string,
+    { parallelIndex: number; parallelCount: number }
+  >();
+  for (const bucket of groups.values()) {
+    const sorted = [...bucket].sort((a, b) => {
+      const aForward = a.source < a.target ? 0 : 1;
+      const bForward = b.source < b.target ? 0 : 1;
+      if (aForward !== bForward) return aForward - bForward;
+      return a.id.localeCompare(b.id);
+    });
+    const count = sorted.length;
+    sorted.forEach((edge, index) => {
+      metaById.set(edge.id, { parallelIndex: index, parallelCount: count });
+    });
+  }
+
+  return edges.map((edge) => {
+    const meta = metaById.get(edge.id);
+    if (!edge.data || !meta) return edge;
+    return {
+      ...edge,
+      data: {
+        ...edge.data,
+        parallelIndex: meta.parallelIndex,
+        parallelCount: meta.parallelCount,
+      },
+    };
+  });
 }
 
 function buildFlowEdge(
   edge: PreviewEdge,
   options?: {
     entranceKey?: string;
-    isSatellite?: boolean;
   },
 ): CockpitFlowEdge {
   const isHierarchy = edge.kind === "hierarchy";
-  const isSatellite = Boolean(options?.isSatellite);
   const isProposed = edge.ghostState === "proposed";
   const isDeleted = edge.ghostState === "deleted";
 
   let stroke = isHierarchy ? "var(--muted-foreground)" : "var(--primary)";
-  let strokeDasharray: string | undefined = isHierarchy ? undefined : "6 6";
-  let opacity = isHierarchy ? (isSatellite ? 0.45 : 0.34) : 0.78;
+  let strokeDasharray: string | undefined = isHierarchy
+    ? undefined
+    : GRAPH_DASH_ARRAY;
+  let opacity = isHierarchy ? 0.34 : 0.78;
 
   if (isProposed) {
     stroke = "#10b981";
-    strokeDasharray = isHierarchy ? "5 5" : "6 6";
+    strokeDasharray = GRAPH_DASH_ARRAY;
     opacity = 1;
   } else if (isDeleted) {
     stroke = "var(--destructive)";
-    strokeDasharray = "4 4";
+    strokeDasharray = GRAPH_DASH_ARRAY;
     opacity = 0.55;
   }
 
@@ -104,7 +133,7 @@ function buildFlowEdge(
       edge,
       ghostState: edge.ghostState,
       route: null,
-      ...(isSatellite ? { isSatellite: true } : {}),
+      bidirectional: Boolean(edge.bidirectional),
       highlighted: false,
       ...(options?.entranceKey ? { entranceKey: options.entranceKey } : {}),
     },
@@ -116,9 +145,7 @@ export function assignEntranceDelays(
   direction: LayoutDirection,
   isLiveGeneration = false,
 ): CockpitCanvasNode[] {
-  const cardNodes = nodes.filter(
-    (node): node is CockpitFlowNode => node.type === "cockpit",
-  );
+  const cardNodes = nodes;
 
   const bucketSize = direction === "DOWN" ? 80 : 120;
   const primaryCoord = (node: CockpitFlowNode): number =>
@@ -171,9 +198,7 @@ export function applyFullGraphEdgeDelays(
 ): CockpitFlowEdge[] {
   const nodeDelayById = new Map<string, number>();
   for (const node of nodes) {
-    if (node.type === "cockpit") {
-      nodeDelayById.set(node.id, node.data.entranceDelayMs ?? 0);
-    }
+    nodeDelayById.set(node.id, node.data.entranceDelayMs ?? 0);
   }
   const edgeDurationMs = isLiveGeneration ? 520 : undefined;
 
@@ -201,10 +226,6 @@ export function hasNodeDoubleClickAction(
   node: CockpitCanvasNode,
   diagramView: DiagramViewId,
 ): boolean {
-  if (node.type !== "cockpit") {
-    return diagramView === "architecture";
-  }
-
   if (diagramView === "architecture" && node.data.isAncestor) {
     return true;
   }
@@ -220,182 +241,59 @@ export function hasNodeDoubleClickAction(
     return (node.data.internalChildCount ?? 0) > 0;
   }
 
-  return Boolean(
-    node.data.node.collapsed && node.data.ghostState !== "proposed",
-  );
+  return false;
 }
 
-function buildParentSatellites(
-  parentId: string,
-  children: PreviewNode[],
-  childEdges: PreviewEdge[],
-  directChildCountById: Map<string, number>,
-  archScopeKey: string,
-): {
-  satNodes: MiniSatelliteFlowNode[];
-  satEdges: CockpitFlowEdge[];
-  satIds: string[];
-} {
-  const edgeByChildId = new Map(childEdges.map((edge) => [edge.target, edge]));
-  const hasOverflow = children.length > MAX_VISIBLE_SATELLITES;
-  const shownCount = hasOverflow ? MAX_VISIBLE_SATELLITES - 1 : children.length;
-  const shownChildren = children.slice(0, shownCount);
-  const overflowChildren = hasOverflow ? children.slice(shownCount) : [];
-
-  const satNodes: MiniSatelliteFlowNode[] = [];
-  const satEdges: CockpitFlowEdge[] = [];
-  const satIds: string[] = [];
-
-  for (const child of shownChildren) {
-    const satId = `sat:${parentId}:${child.id}`;
-    satIds.push(satId);
-    satNodes.push({
-      id: satId,
-      type: "miniSatellite",
-      zIndex: 8,
-      position: { x: 0, y: 0 },
-      width: MINI_SATELLITE_SIZE,
-      height: MINI_SATELLITE_SIZE,
-      selectable: false,
-      draggable: false,
-      connectable: false,
-      deletable: false,
-      focusable: false,
-      data: {
-        parentId,
-        nodeId: child.id,
-        label:
-          child.ghostState === "proposed"
-            ? `${child.name} (Proposed)`
-            : child.ghostState === "modified"
-              ? `${child.name} (Modified)`
-              : child.ghostState === "deleted"
-                ? `${child.name} (Removed?)`
-                : child.name,
-        ghostState: child.ghostState,
-        hasChildren: (directChildCountById.get(child.id) ?? 0) > 0,
-        entranceKey: archScopeKey,
-      },
-    });
-
-    const rawEdge = edgeByChildId.get(child.id);
-    satEdges.push(
-      buildFlowEdge(
-        {
-          id: `sat-edge:${parentId}:${child.id}`,
-          source: parentId,
-          target: satId,
-          label: "",
-          kind: "hierarchy",
-          ghostState: rawEdge?.ghostState ?? child.ghostState,
-        },
-        { entranceKey: archScopeKey, isSatellite: true },
-      ),
-    );
-  }
-
-  if (hasOverflow) {
-    const satId = `sat:${parentId}:overflow`;
-    satIds.push(satId);
-    const anyProposed = overflowChildren.some(
-      (child) => child.ghostState === "proposed",
-    );
-    const overflowGhostState = anyProposed ? "proposed" : null;
-    satNodes.push({
-      id: satId,
-      type: "miniSatellite",
-      zIndex: 8,
-      position: { x: 0, y: 0 },
-      width: MINI_SATELLITE_SIZE,
-      height: MINI_SATELLITE_SIZE,
-      selectable: false,
-      draggable: false,
-      connectable: false,
-      deletable: false,
-      focusable: false,
-      data: {
-        parentId,
-        overflowNodeIds: overflowChildren.map((child) => child.id),
-        label: `+${overflowChildren.length} more component${overflowChildren.length === 1 ? "" : "s"}`,
-        ghostState: overflowGhostState,
-        overflowCount: overflowChildren.length,
-        entranceKey: archScopeKey,
-      },
-    });
-
-    satEdges.push(
-      buildFlowEdge(
-        {
-          id: `sat-edge:${parentId}:overflow`,
-          source: parentId,
-          target: satId,
-          label: "",
-          kind: "hierarchy",
-          ghostState: overflowGhostState,
-        },
-        { entranceKey: archScopeKey, isSatellite: true },
-      ),
-    );
-  }
-
-  return { satNodes, satEdges, satIds };
-}
-
-export function buildArchitectureFlowGraph(options: {
+function prepareArchitectureNodesAndEdges(options: {
   preview: PreviewGraph;
   activeProjectId: string;
   architectureFocusNodeId: string | null;
+  architectureExpandedAll: boolean;
+  layoutMode: LayoutMode;
   layoutDirection: LayoutDirection;
   dimsVersion: number;
   measuredDims: Map<string, { width: number; height: number }>;
-  archEntranceTracker: ArchEntranceTracker | null;
-  isLiveGeneration: boolean;
-}): {
-  result: CanvasLayoutRunResult;
-  nextRootCardIds: Set<string>;
-  nextSatelliteIds: Set<string>;
-  fallbackNextFocusId: string | null | undefined;
-} {
+}) {
   const {
     preview,
     activeProjectId,
     architectureFocusNodeId,
+    architectureExpandedAll,
+    layoutMode,
     layoutDirection,
     dimsVersion,
     measuredDims,
-    archEntranceTracker,
-    isLiveGeneration,
   } = options;
 
-  const projection = projectArchitectureGraph(preview, architectureFocusNodeId);
+  const projection = projectArchitectureGraph(
+    preview,
+    architectureFocusNodeId,
+    architectureExpandedAll,
+  );
   const nextRootCardIds = new Set<string>();
   if (projection.focusNode) {
     nextRootCardIds.add(projection.focusNode.id);
   }
+  const nextAncestorCardIds = new Set<string>(
+    projection.ancestors.map((node) => node.id),
+  );
 
   const fallbackNextFocusId =
-    architectureFocusNodeId !== null && projection.fallbackTriggered
+    !architectureExpandedAll &&
+    architectureFocusNodeId !== null &&
+    projection.fallbackTriggered
       ? projection.isSubtree && projection.focusNode
         ? projection.focusNode.id
         : null
       : undefined;
 
-  const focusId = projection.focusNode?.id ?? "__empty__";
-  const archScopeSegment =
-    projection.isSubtree && projection.focusNode
+  const archScopeSegment = architectureExpandedAll
+    ? "__expanded__"
+    : projection.isSubtree && projection.focusNode
       ? projection.focusNode.id
       : "__root__";
-  const archScopeKey = `${activeProjectId}:architecture:${archScopeSegment}`;
-  const {
-    isSameScope,
-    parentRemainingVisibleMsById,
-    preservedRingSchedules,
-    preservedSatelliteSchedules,
-  } = extractPreservedArchSchedules(
-    archEntranceTracker,
-    archScopeKey,
-    performance.now(),
-  );
+  const modeSegment = buildModeSegment(layoutMode, layoutDirection);
+  const archScopeKey = `${activeProjectId}:architecture:${modeSegment}:${archScopeSegment}`;
 
   const parentBreadcrumb =
     projection.breadcrumbs.length >= 2
@@ -474,57 +372,17 @@ export function buildArchitectureFlowGraph(options: {
     },
   );
 
-  const satellitesByParentId = new Map<string, MiniSatelliteFlowNode[]>();
-  const satelliteEdges: CockpitFlowEdge[] = [];
-  const nextSatelliteIds = new Set<string>();
-
-  for (const container of projection.containers) {
-    const children = projection.directChildrenById.get(container.id) ?? [];
-    if (children.length === 0) continue;
-
-    const childEdges =
-      projection.satelliteEdgesByParentId.get(container.id) ?? [];
-    const { satNodes, satEdges, satIds } = buildParentSatellites(
-      container.id,
-      children,
-      childEdges,
-      projection.directChildCountById,
-      archScopeKey,
-    );
-    for (const satId of satIds) nextSatelliteIds.add(satId);
-    satelliteEdges.push(...satEdges);
-    satellitesByParentId.set(container.id, satNodes);
-  }
-
-  for (const ancestor of projection.ancestors) {
-    const siblings = projection.ancestorSiblingsById.get(ancestor.id) ?? [];
-    if (siblings.length === 0) continue;
-
-    const sibEdges =
-      projection.ancestorSatelliteEdgesById.get(ancestor.id) ?? [];
-    const { satNodes, satEdges, satIds } = buildParentSatellites(
-      ancestor.id,
-      siblings,
-      sibEdges,
-      projection.directChildCountById,
-      archScopeKey,
-    );
-    for (const satId of satIds) nextSatelliteIds.add(satId);
-    satelliteEdges.push(...satEdges);
-    satellitesByParentId.set(ancestor.id, satNodes);
-  }
-
   const ancestorRfNodes: CockpitFlowNode[] = projection.ancestors.map(
     (previewNode) => {
-      const dims = measuredDims.get(`${previewNode.id}:card`);
+      const dims = measuredDims.get(`${previewNode.id}:ancestor`);
       const { ghostState, stagedChangeId, ...graphNode } = previewNode;
       return {
         id: previewNode.id,
         type: "cockpit",
         zIndex: 9,
         position: { x: 0, y: 0 },
-        width: dims?.width ?? DEFAULT_NODE_WIDTH,
-        height: dims?.height ?? DEFAULT_NODE_HEIGHT,
+        width: dims?.width ?? ANCESTOR_NODE_WIDTH,
+        height: dims?.height ?? ANCESTOR_NODE_HEIGHT,
         draggable: false,
         deletable: false,
         data: {
@@ -563,65 +421,148 @@ export function buildArchitectureFlowGraph(options: {
         ]
       : []),
     ...projection.containers.map((node) => node.id),
-    ...Array.from(nextSatelliteIds),
   ]
     .sort()
     .join(",");
-  const visibleEdgeKey = [
-    ...projection.ancestorEdges,
-    ...projection.edges,
-  ]
+  const visibleEdgeKey = [...projection.ancestorEdges, ...projection.edges]
     .map((edge) => `${edge.source}->${edge.target}`)
     .sort()
     .join(",");
-  const fitSignature = `${activeProjectId}:architecture-radial:${focusId}:${dimsVersion}:${visibleNodeKey}|${visibleEdgeKey}`;
-
-  const laid = computeRadialLayout(
-    rootRfNode,
-    ringRfNodes,
-    [...ancestorRfEdges, ...radialEdges, ...satelliteEdges],
-    {
-      satellitesByParentId,
-      ancestorNodes: ancestorRfNodes,
-      directionAngle: projection.directionAngle,
-      isLiveGeneration,
-      ...(isSameScope
-        ? {
-            parentRemainingVisibleMsById,
-            preservedRingSchedules,
-            preservedSatelliteSchedules,
-          }
-        : {}),
-    },
-  );
+  const fitSignature = `${activeProjectId}:architecture-${modeSegment}:${archScopeSegment}:${dimsVersion}:${visibleNodeKey}|${visibleEdgeKey}`;
 
   return {
+    projection,
     nextRootCardIds,
-    nextSatelliteIds,
+    nextAncestorCardIds,
     fallbackNextFocusId,
+    archScopeKey,
+    rootRfNode,
+    ringRfNodes,
+    ancestorRfNodes,
+    ancestorRfEdges,
+    radialEdges,
+    fitSignature,
+    totalPreviewNodeCount: preview.nodes.length,
+  };
+}
+
+export function buildArchitectureFlowGraph(options: {
+  preview: PreviewGraph;
+  activeProjectId: string;
+  architectureFocusNodeId: string | null;
+  architectureExpandedAll: boolean;
+  layoutDirection: LayoutDirection;
+  dimsVersion: number;
+  measuredDims: Map<string, { width: number; height: number }>;
+  archEntranceTracker: ArchEntranceTracker | null;
+  isLiveGeneration: boolean;
+}): {
+  result: CanvasLayoutRunResult;
+  nextRootCardIds: Set<string>;
+  nextAncestorCardIds: Set<string>;
+  fallbackNextFocusId: string | null | undefined;
+} {
+  const prep = prepareArchitectureNodesAndEdges({
+    ...options,
+    layoutMode: "radial",
+  });
+  const { isSameScope, preservedRingSchedules } =
+    extractPreservedArchSchedules(
+      options.archEntranceTracker,
+      prep.archScopeKey,
+      performance.now(),
+    );
+
+  const laid = prep.projection.isExpandedAll
+    ? computeExpandedRadialTreeLayout(
+        prep.rootRfNode,
+        prep.ringRfNodes,
+        prep.radialEdges,
+        {
+          isLiveGeneration: options.isLiveGeneration,
+          ...(isSameScope ? { preservedRingSchedules } : {}),
+        },
+      )
+    : computeRadialLayout(
+        prep.rootRfNode,
+        prep.ringRfNodes,
+        [...prep.ancestorRfEdges, ...prep.radialEdges],
+        {
+          ancestorNodes: prep.ancestorRfNodes,
+          directionAngle: prep.projection.directionAngle,
+          isLiveGeneration: options.isLiveGeneration,
+          ...(isSameScope ? { preservedRingSchedules } : {}),
+        },
+      );
+
+  return {
+    nextRootCardIds: prep.nextRootCardIds,
+    nextAncestorCardIds: prep.nextAncestorCardIds,
+    fallbackNextFocusId: prep.fallbackNextFocusId,
     result: {
       nodes: laid.nodes,
       edges: laid.edges,
-      fitSignature,
-      viewScopeKey: archScopeKey,
-      breadcrumbs: projection.breadcrumbs,
-      activeRingCount: projection.containers.length,
+      fitSignature: prep.fitSignature,
+      viewScopeKey: prep.archScopeKey,
+      breadcrumbs: prep.projection.breadcrumbs,
+      activeRingCount: prep.projection.containers.length,
+      totalPreviewNodeCount: prep.totalPreviewNodeCount,
       skipLayerDelays: true,
       archEntranceCommit: {
-        scopeKey: archScopeKey,
-        parentVisibleDurationById: laid.parentVisibleDurationById,
+        scopeKey: prep.archScopeKey,
         ringSchedulesById: laid.ringSchedulesById,
-        satelliteSchedulesById: laid.satelliteSchedulesById,
       },
     },
   };
 }
 
-export function buildFullFlowGraph(options: {
+export function buildArchitectureTreeGraph(options: {
   preview: PreviewGraph;
   activeProjectId: string;
+  architectureFocusNodeId: string | null;
+  architectureExpandedAll: boolean;
   layoutDirection: LayoutDirection;
-  edgeFilter: EdgeFilterMode;
+  dimsVersion: number;
+  measuredDims: Map<string, { width: number; height: number }>;
+}): {
+  initialNodes: CockpitFlowNode[];
+  nextEdges: CockpitFlowEdge[];
+  nextRootCardIds: Set<string>;
+  nextAncestorCardIds: Set<string>;
+  fallbackNextFocusId: string | null | undefined;
+  fitSignature: string;
+  viewScopeKey: string;
+  breadcrumbs: CanvasLayoutRunResult["breadcrumbs"];
+  activeRingCount: number;
+  totalPreviewNodeCount: number;
+} {
+  const prep = prepareArchitectureNodesAndEdges({
+    ...options,
+    layoutMode: "tree",
+  });
+  return {
+    initialNodes: [
+      ...prep.ancestorRfNodes,
+      ...(prep.rootRfNode ? [prep.rootRfNode] : []),
+      ...prep.ringRfNodes,
+    ],
+    nextEdges: [...prep.ancestorRfEdges, ...prep.radialEdges],
+    nextRootCardIds: prep.nextRootCardIds,
+    nextAncestorCardIds: prep.nextAncestorCardIds,
+    fallbackNextFocusId: prep.fallbackNextFocusId,
+    fitSignature: prep.fitSignature,
+    viewScopeKey: prep.archScopeKey,
+    breadcrumbs: prep.projection.breadcrumbs,
+    activeRingCount: prep.projection.containers.length,
+    totalPreviewNodeCount: prep.totalPreviewNodeCount,
+  };
+}
+
+function prepareFullFlowGraph(options: {
+  preview: PreviewGraph;
+  activeProjectId: string;
+  layoutMode: LayoutMode;
+  layoutDirection: LayoutDirection;
   dimsVersion: number;
   measuredDims: Map<string, { width: number; height: number }>;
 }): {
@@ -630,31 +571,25 @@ export function buildFullFlowGraph(options: {
   nextRootCardIds: Set<string>;
   fitSignature: string;
   viewScopeKey: string;
+  totalPreviewNodeCount: number;
 } {
   const {
     preview,
     activeProjectId,
+    layoutMode,
     layoutDirection,
-    edgeFilter,
     dimsVersion,
     measuredDims,
   } = options;
 
-  const entranceKey = `${activeProjectId}:graph`;
-  const parentsWithChildren = computeParentChildPresence(
-    preview.nodes,
-    preview.edges,
-  );
-  const filtered = filterCollapsedSubtrees(preview.nodes, preview.edges);
+  const modeSegment = buildModeSegment(layoutMode, layoutDirection);
+  const entranceKey = `${activeProjectId}:graph:${modeSegment}:all`;
+  const overview = projectFlowOverviewGraph(preview);
   const nextRootCardIds = new Set(
-    filtered.nodes.filter((node) => !node.parentId).map((node) => node.id),
+    overview.nodes.filter((node) => !node.parentId).map((node) => node.id),
   );
 
-  const filteredByKind = filtered.edges.filter((edge) =>
-    edgeFilter === "all" ? true : edge.kind === edgeFilter,
-  );
-
-  const initialNodes: CockpitFlowNode[] = filtered.nodes.map((previewNode) => {
+  const initialNodes: CockpitFlowNode[] = overview.nodes.map((previewNode) => {
     const isRootCard = !previewNode.parentId;
     const dims = measuredDims.get(
       `${previewNode.id}:${isRootCard ? "root" : "card"}`,
@@ -673,19 +608,9 @@ export function buildFullFlowGraph(options: {
       data: {
         node: graphNode,
         diagramView: "graph",
-        ...(isRootCard
-          ? {
-              directChildCount: preview.nodes.filter(
-                (candidate) =>
-                  candidate.id !== previewNode.id &&
-                  candidate.parentId === previewNode.id,
-              ).length,
-              internalChildCount: Math.max(0, preview.nodes.length - 1),
-            }
-          : {}),
-        hiddenDescendantCount:
-          filtered.hiddenDescendantCounts.get(previewNode.id) ?? 0,
-        hasChildren: parentsWithChildren.has(previewNode.id),
+        isFlowFocusCenter: false,
+        hiddenDescendantCount: 0,
+        hasChildren: false,
         isRunning: false,
         ghostState,
         stagedChangeId,
@@ -695,18 +620,18 @@ export function buildFullFlowGraph(options: {
     };
   });
 
-  const nextEdges = filteredByKind.map((edge) =>
-    buildFlowEdge(edge, { entranceKey }),
+  const nextEdges = annotateParallelEdges(
+    overview.edges.map((edge) => buildFlowEdge(edge, { entranceKey })),
   );
-  const visibleNodeKey = filtered.nodes
+  const visibleNodeKey = overview.nodes
     .map((node) => node.id)
     .sort()
     .join(",");
-  const visibleEdgeKey = filteredByKind
-    .map((edge) => `${edge.source}->${edge.target}:${edge.kind}`)
+  const visibleEdgeKey = overview.edges
+    .map((edge) => `${edge.source}->${edge.target}:${edge.id}`)
     .sort()
     .join(",");
-  const fitSignature = `${activeProjectId}:graph:${layoutDirection}:${edgeFilter}:${dimsVersion}:${visibleNodeKey}|${visibleEdgeKey}`;
+  const fitSignature = `${activeProjectId}:graph-${modeSegment}:all:${dimsVersion}:${visibleNodeKey}|${visibleEdgeKey}`;
 
   return {
     initialNodes,
@@ -714,5 +639,356 @@ export function buildFullFlowGraph(options: {
     nextRootCardIds,
     fitSignature,
     viewScopeKey: entranceKey,
+    totalPreviewNodeCount: preview.nodes.length,
+  };
+}
+
+export function buildFullFlowGraph(options: {
+  preview: PreviewGraph;
+  activeProjectId: string;
+  layoutDirection: LayoutDirection;
+  dimsVersion: number;
+  measuredDims: Map<string, { width: number; height: number }>;
+}) {
+  return prepareFullFlowGraph({
+    ...options,
+    layoutMode: "tree",
+  });
+}
+
+export function buildFlowRadialOverviewGraph(options: {
+  preview: PreviewGraph;
+  activeProjectId: string;
+  layoutDirection: LayoutDirection;
+  dimsVersion: number;
+  measuredDims: Map<string, { width: number; height: number }>;
+  archEntranceTracker: ArchEntranceTracker | null;
+  isLiveGeneration: boolean;
+}): {
+  result: CanvasLayoutRunResult;
+  nextRootCardIds: Set<string>;
+} {
+  const prep = prepareFullFlowGraph({
+    ...options,
+    layoutMode: "radial",
+  });
+  const { isSameScope, preservedRingSchedules } =
+    extractPreservedArchSchedules(
+      options.archEntranceTracker,
+      prep.viewScopeKey,
+      performance.now(),
+    );
+
+  if (prep.initialNodes.length === 0) {
+    return {
+      nextRootCardIds: prep.nextRootCardIds,
+      result: {
+        nodes: [],
+        edges: [],
+        fitSignature: prep.fitSignature,
+        viewScopeKey: prep.viewScopeKey,
+        breadcrumbs: [],
+        activeRingCount: 0,
+        totalPreviewNodeCount: prep.totalPreviewNodeCount,
+        archEntranceCommit: null,
+      },
+    };
+  }
+
+  const laid = computeFlowRadialLayout(prep.initialNodes, prep.nextEdges, {
+    isLiveGeneration: options.isLiveGeneration,
+    ...(isSameScope ? { preservedRingSchedules } : {}),
+  });
+
+  return {
+    nextRootCardIds: prep.nextRootCardIds,
+    result: {
+      nodes: laid.nodes,
+      edges: laid.edges,
+      fitSignature: prep.fitSignature,
+      viewScopeKey: prep.viewScopeKey,
+      breadcrumbs: [],
+      activeRingCount: Math.max(0, laid.nodes.length - 1),
+      totalPreviewNodeCount: prep.totalPreviewNodeCount,
+      skipLayerDelays: true,
+      archEntranceCommit: {
+        scopeKey: prep.viewScopeKey,
+        ringSchedulesById: laid.ringSchedulesById,
+      },
+    },
+  };
+}
+
+function prepareFlowFocusGraph(options: {
+  preview: PreviewGraph;
+  activeProjectId: string;
+  flowFocusNodeId: string;
+  layoutMode: LayoutMode;
+  layoutDirection: LayoutDirection;
+  dimsVersion: number;
+  measuredDims: Map<string, { width: number; height: number }>;
+}) {
+  const {
+    preview,
+    activeProjectId,
+    flowFocusNodeId,
+    layoutMode,
+    layoutDirection,
+    dimsVersion,
+    measuredDims,
+  } = options;
+
+  const projection = projectFlowFocusGraph(preview, flowFocusNodeId);
+  if (projection.fallbackTriggered || !projection.focusNode) {
+    return null;
+  }
+
+  const focusPreviewNode = projection.focusNode;
+  const isFocusTopRoot = !focusPreviewNode.parentId;
+  const nextRootCardIds = new Set<string>();
+  if (isFocusTopRoot) {
+    nextRootCardIds.add(focusPreviewNode.id);
+  }
+
+  const modeSegment = buildModeSegment(layoutMode, layoutDirection);
+  const flowScopeKey = `${activeProjectId}:graph:${modeSegment}:focus:${focusPreviewNode.id}`;
+
+  const centerDims = measuredDims.get(
+    `${focusPreviewNode.id}:${isFocusTopRoot ? "root" : "card"}`,
+  );
+  const { ghostState, stagedChangeId, ...focusGraphNode } = focusPreviewNode;
+  const centerRfNode: CockpitFlowNode = {
+    id: focusPreviewNode.id,
+    type: "cockpit",
+    zIndex: 10,
+    position: { x: 0, y: 0 },
+    width:
+      centerDims?.width ??
+      (isFocusTopRoot ? ROOT_NODE_WIDTH : DEFAULT_NODE_WIDTH),
+    height:
+      centerDims?.height ??
+      (isFocusTopRoot ? ROOT_NODE_HEIGHT : DEFAULT_NODE_HEIGHT),
+    draggable: false,
+    deletable: false,
+    data: {
+      node: focusGraphNode,
+      diagramView: "graph",
+      isFlowFocusCenter: true,
+      hiddenDescendantCount: 0,
+      hasChildren: false,
+      isRunning: false,
+      ghostState,
+      stagedChangeId,
+      layoutDirection,
+      entranceKey: flowScopeKey,
+    },
+  };
+
+  const neighborRfNodes: CockpitFlowNode[] = projection.neighbors.map(
+    (previewNode) => {
+      const isTopRoot = !previewNode.parentId;
+      const dims = measuredDims.get(
+        `${previewNode.id}:${isTopRoot ? "root" : "card"}`,
+      );
+      const {
+        ghostState: neighborGhost,
+        stagedChangeId: neighborStagedId,
+        ...graphNode
+      } = previewNode;
+      if (isTopRoot) {
+        nextRootCardIds.add(previewNode.id);
+      }
+      return {
+        id: previewNode.id,
+        type: "cockpit",
+        zIndex: 10,
+        position: { x: 0, y: 0 },
+        width: dims?.width ?? (isTopRoot ? ROOT_NODE_WIDTH : DEFAULT_NODE_WIDTH),
+        height:
+          dims?.height ?? (isTopRoot ? ROOT_NODE_HEIGHT : DEFAULT_NODE_HEIGHT),
+        draggable: false,
+        deletable: false,
+        data: {
+          node: graphNode,
+          diagramView: "graph",
+          isFlowFocusCenter: false,
+          hiddenDescendantCount: 0,
+          hasChildren: false,
+          isRunning: false,
+          ghostState: neighborGhost,
+          stagedChangeId: neighborStagedId,
+          layoutDirection,
+          entranceKey: flowScopeKey,
+        },
+      };
+    },
+  );
+
+  const visibleNodeKey = [
+    focusPreviewNode.id,
+    ...projection.neighbors.map((node) => node.id),
+  ]
+    .sort()
+    .join(",");
+  const visibleEdgeKey = projection.edges
+    .map((edge) => `${edge.source}->${edge.target}:${edge.id}`)
+    .sort()
+    .join(",");
+  const fitSignature = `${activeProjectId}:graph-${modeSegment}:${focusPreviewNode.id}:${dimsVersion}:${visibleNodeKey}|${visibleEdgeKey}`;
+
+  return {
+    projection,
+    focusPreviewNode,
+    nextRootCardIds,
+    flowScopeKey,
+    centerRfNode,
+    neighborRfNodes,
+    fitSignature,
+    totalPreviewNodeCount: preview.nodes.length,
+  };
+}
+
+export function buildFlowFocusGraph(options: {
+  preview: PreviewGraph;
+  activeProjectId: string;
+  flowFocusNodeId: string;
+  layoutDirection: LayoutDirection;
+  dimsVersion: number;
+  measuredDims: Map<string, { width: number; height: number }>;
+  archEntranceTracker: ArchEntranceTracker | null;
+  isLiveGeneration: boolean;
+}): {
+  result: CanvasLayoutRunResult | null;
+  nextRootCardIds: Set<string>;
+  fallbackTriggered: boolean;
+} {
+  const prep = prepareFlowFocusGraph({
+    ...options,
+    layoutMode: "radial",
+  });
+  if (!prep) {
+    return {
+      result: null,
+      nextRootCardIds: new Set<string>(),
+      fallbackTriggered: true,
+    };
+  }
+
+  const { isSameScope, preservedRingSchedules } =
+    extractPreservedArchSchedules(
+      options.archEntranceTracker,
+      prep.flowScopeKey,
+      performance.now(),
+    );
+
+  const parallelEdges = annotateParallelEdges(
+    prep.projection.edges.map((edge) =>
+      buildFlowEdge(edge, { entranceKey: prep.flowScopeKey }),
+    ),
+  );
+
+  const laid = computeRadialLayout(
+    prep.centerRfNode,
+    prep.neighborRfNodes,
+    parallelEdges,
+    {
+      centerGapX: 110,
+      centerGapY: 88,
+      isLiveGeneration: options.isLiveGeneration,
+      ...(isSameScope ? { preservedRingSchedules } : {}),
+    },
+  );
+
+  return {
+    nextRootCardIds: prep.nextRootCardIds,
+    fallbackTriggered: false,
+    result: {
+      nodes: laid.nodes,
+      edges: laid.edges,
+      fitSignature: prep.fitSignature,
+      viewScopeKey: prep.flowScopeKey,
+      breadcrumbs: [],
+      activeRingCount: prep.projection.neighbors.length,
+      totalPreviewNodeCount: prep.totalPreviewNodeCount,
+      skipLayerDelays: true,
+      archEntranceCommit: {
+        scopeKey: prep.flowScopeKey,
+        ringSchedulesById: laid.ringSchedulesById,
+      },
+    },
+  };
+}
+
+export function buildFlowFocusTreeGraph(options: {
+  preview: PreviewGraph;
+  activeProjectId: string;
+  flowFocusNodeId: string;
+  layoutDirection: LayoutDirection;
+  dimsVersion: number;
+  measuredDims: Map<string, { width: number; height: number }>;
+}): {
+  initialNodes: CockpitFlowNode[];
+  nextEdges: CockpitFlowEdge[];
+  nextRootCardIds: Set<string>;
+  fallbackTriggered: boolean;
+  fitSignature: string;
+  viewScopeKey: string;
+  totalPreviewNodeCount: number;
+} {
+  const prep = prepareFlowFocusGraph({
+    ...options,
+    layoutMode: "tree",
+  });
+  if (!prep) {
+    return {
+      initialNodes: [],
+      nextEdges: [],
+      nextRootCardIds: new Set<string>(),
+      fallbackTriggered: true,
+      fitSignature: "",
+      viewScopeKey: "",
+      totalPreviewNodeCount: options.preview.nodes.length,
+    };
+  }
+
+  const focusId = prep.focusPreviewNode.id;
+  let incomingOnlyCount = 0;
+  let outgoingOnlyCount = 0;
+  for (const edge of prep.projection.edges) {
+    if (edge.bidirectional) continue;
+    if (edge.target === focusId) incomingOnlyCount += 1;
+    else if (edge.source === focusId) outgoingOnlyCount += 1;
+  }
+  const biAsIncoming = incomingOnlyCount === 0 && outgoingOnlyCount > 0;
+
+  const orientedEdges = prep.projection.edges.map((edge) => {
+    if (!edge.bidirectional) return edge;
+    const neighborId = edge.source === focusId ? edge.target : edge.source;
+    const nextSource = biAsIncoming ? neighborId : focusId;
+    const nextTarget = biAsIncoming ? focusId : neighborId;
+    if (edge.source === nextSource && edge.target === nextTarget) {
+      return edge;
+    }
+    return {
+      ...edge,
+      source: nextSource,
+      target: nextTarget,
+    };
+  });
+
+  const nextEdges = annotateParallelEdges(
+    orientedEdges.map((edge) =>
+      buildFlowEdge(edge, { entranceKey: prep.flowScopeKey }),
+    ),
+  );
+
+  return {
+    initialNodes: [prep.centerRfNode, ...prep.neighborRfNodes],
+    nextEdges,
+    nextRootCardIds: prep.nextRootCardIds,
+    fallbackTriggered: false,
+    fitSignature: prep.fitSignature,
+    viewScopeKey: prep.flowScopeKey,
+    totalPreviewNodeCount: prep.totalPreviewNodeCount,
   };
 }

@@ -1,13 +1,14 @@
 import type { Node } from "@xyflow/react";
 import {
+  ANCESTOR_NODE_HEIGHT,
+  ANCESTOR_NODE_WIDTH,
   DEFAULT_NODE_HEIGHT,
   DEFAULT_NODE_WIDTH,
-  MINI_SATELLITE_SIZE,
   ROOT_NODE_HEIGHT,
   ROOT_NODE_WIDTH,
 } from "@/constants/layout";
-import type { CockpitNodeData, EdgeRoutePoint } from "@/types/cockpit";
-import type { LocalBounds, SatellitePlacement, ViewportBounds } from "@/types/layout";
+import type { CockpitNodeData } from "@/types/cockpit";
+import type { LocalBounds, ViewportBounds } from "@/types/layout";
 
 export function resolveDimension(
   value: number | undefined,
@@ -77,127 +78,6 @@ export function computeForwardFanAngles(
   );
 }
 
-function pointOnRoundedContour(
-  angle: number,
-  a: number,
-  b: number,
-  exponent = 3.5,
-): EdgeRoutePoint {
-  const cosA = Math.cos(angle);
-  const sinA = Math.sin(angle);
-  const denom =
-    (Math.abs(cosA) / a) ** exponent + (Math.abs(sinA) / b) ** exponent;
-  const r = denom > 1e-12 ? denom ** (-1 / exponent) : a;
-  return {
-    x: r * cosA,
-    y: r * sinA,
-  };
-}
-
-export function computeSatelliteArcOffsets(
-  parentAngle: number,
-  parentWidth: number,
-  parentHeight: number,
-  count: number,
-  maxHalfSpan = Math.PI * 0.44,
-): SatellitePlacement[] {
-  if (count <= 0) return [];
-  const rx = parentWidth / 2 + 66;
-  const ry = parentHeight / 2 + 66;
-
-  if (count === 1) {
-    const pt = pointOnRoundedContour(parentAngle, rx, ry);
-    return [
-      {
-        dx: pt.x,
-        dy: pt.y,
-        phi: parentAngle,
-      },
-    ];
-  }
-
-  const halfSpan = Math.min(
-    maxHalfSpan,
-    Math.max(0.24, ((count - 1) * 48) / (2 * Math.min(rx, ry))),
-  );
-  const startAngle = parentAngle - halfSpan;
-  const endAngle = parentAngle + halfSpan;
-
-  const sampleSteps = 64;
-  const sampleAngles: number[] = [];
-  const samplePoints: EdgeRoutePoint[] = [];
-  const cumulativeLen: number[] = [0];
-
-  for (let s = 0; s <= sampleSteps; s += 1) {
-    const t = s / sampleSteps;
-    const phi = startAngle + (endAngle - startAngle) * t;
-    const pt = pointOnRoundedContour(phi, rx, ry);
-    sampleAngles.push(phi);
-    samplePoints.push(pt);
-    if (s > 0) {
-      const prev = samplePoints[s - 1];
-      cumulativeLen.push(
-        cumulativeLen[s - 1] + Math.hypot(pt.x - prev.x, pt.y - prev.y),
-      );
-    }
-  }
-
-  const totalLen = cumulativeLen[sampleSteps];
-  const placements: SatellitePlacement[] = [];
-
-  for (let i = 0; i < count; i += 1) {
-    const targetLen = (totalLen * i) / (count - 1);
-    let segIdx = 0;
-    while (
-      segIdx < sampleSteps - 1 &&
-      cumulativeLen[segIdx + 1] < targetLen
-    ) {
-      segIdx += 1;
-    }
-    const segStartLen = cumulativeLen[segIdx];
-    const segEndLen = cumulativeLen[segIdx + 1];
-    const segSpan = segEndLen - segStartLen;
-    const frac = segSpan > 1e-6 ? (targetLen - segStartLen) / segSpan : 0;
-    const phi =
-      sampleAngles[segIdx] +
-      (sampleAngles[segIdx + 1] - sampleAngles[segIdx]) * frac;
-    const pt = pointOnRoundedContour(phi, rx, ry);
-    placements.push({
-      dx: pt.x,
-      dy: pt.y,
-      phi,
-    });
-  }
-
-  return placements;
-}
-
-export function computeFlankSatelliteOffsets(
-  spineAngle: number,
-  parentWidth: number,
-  parentHeight: number,
-  count: number,
-): SatellitePlacement[] {
-  if (count <= 0) return [];
-  const leftCount = Math.ceil(count / 2);
-  const rightCount = count - leftCount;
-  const left = computeSatelliteArcOffsets(
-    spineAngle - Math.PI / 2,
-    parentWidth,
-    parentHeight,
-    leftCount,
-    Math.PI * 0.28,
-  );
-  const right = computeSatelliteArcOffsets(
-    spineAngle + Math.PI / 2,
-    parentWidth,
-    parentHeight,
-    rightCount,
-    Math.PI * 0.28,
-  );
-  return [...left, ...right];
-}
-
 export function computeArchitectureViewportBounds(
   nodes: Node[],
 ): ViewportBounds {
@@ -216,19 +96,18 @@ export function computeArchitectureViewportBounds(
   let maxY = Number.NEGATIVE_INFINITY;
 
   for (const node of nodes) {
-    const isSatellite = node.type === "miniSatellite";
     const data = node.data as Partial<CockpitNodeData> | undefined;
+    const isAncestor = Boolean(data?.isAncestor);
     const isRootCard =
-      !isSatellite &&
-      !data?.isAncestor &&
+      !isAncestor &&
       (!data?.node?.parentId || Boolean(data?.isFocusedSubtreeRoot));
-    const fallbackWidth = isSatellite
-      ? MINI_SATELLITE_SIZE
+    const fallbackWidth = isAncestor
+      ? ANCESTOR_NODE_WIDTH
       : isRootCard
         ? ROOT_NODE_WIDTH
         : DEFAULT_NODE_WIDTH;
-    const fallbackHeight = isSatellite
-      ? MINI_SATELLITE_SIZE
+    const fallbackHeight = isAncestor
+      ? ANCESTOR_NODE_HEIGHT
       : isRootCard
         ? ROOT_NODE_HEIGHT
         : DEFAULT_NODE_HEIGHT;

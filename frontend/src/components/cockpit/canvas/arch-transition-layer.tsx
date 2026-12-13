@@ -1,9 +1,12 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import type { RefObject } from "react";
 import { useReactFlow } from "@xyflow/react";
-import { Box, Check, X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { CockpitNodeCardContent } from "@/components/nodes/cockpit-node-card-content";
+import { DashedNodeBorder } from "@/components/nodes/dashed-node-border";
 import {
+  ANCESTOR_NODE_HEIGHT,
+  ANCESTOR_NODE_WIDTH,
   DEFAULT_NODE_HEIGHT,
   DEFAULT_NODE_WIDTH,
   ROOT_NODE_HEIGHT,
@@ -12,16 +15,15 @@ import {
 import { evaluateArchTransitionFrame } from "@/lib/canvas/arch-transition";
 import type {
   ArchTransitionFrame,
-  ArchTransitionNodeItem,
   ArchTransitionPlan,
 } from "@/lib/canvas/arch-transition";
 import {
   getCockpitCardFrameClasses,
-  getSatelliteFrameClasses,
-  getSatelliteInnerFillClasses,
+  getCockpitGhostBorderStrokeClass,
+  getDashedNodeBorderClassName,
 } from "@/lib/canvas/focus";
 import { cn } from "@/lib/utils";
-import type { CockpitFlowNode, MiniSatelliteFlowNode } from "@/types/canvas";
+import type { CockpitFlowNode } from "@/types/canvas";
 
 interface ArchTransitionLayerProps {
   plan: ArchTransitionPlan;
@@ -32,64 +34,70 @@ interface ArchTransitionLayerProps {
   onComplete: (plan: ArchTransitionPlan) => void;
 }
 
+interface EdgeDomRefs {
+  shaftEl: SVGPathElement | null;
+  arrowEl: SVGPathElement | null;
+}
+
 interface NodeDomRefs {
   boxEl: HTMLDivElement | null;
+  borderSvgEl: SVGSVGElement | null;
   fromContentEl: HTMLDivElement | null;
   toContentEl: HTMLDivElement | null;
-  iconEl: HTMLDivElement | null;
   fromClassName: string;
   toClassName: string;
   currentPhase: "from" | "to" | null;
 }
 
 function resolveItemFrameClass(
-  node: CockpitFlowNode | MiniSatelliteFlowNode | null,
+  node: CockpitFlowNode | null,
   fallback: string,
 ): string {
   if (!node) return fallback;
-  if (node.type === "cockpit") {
-    const {
-      node: graphNode,
-      isFocusedSubtreeRoot = false,
-      isAncestor = false,
-      ghostState,
-      highlighted = false,
-      selectionHighlighted = false,
-      isFocusTarget = false,
-    } = node.data;
-    const isRootCard =
-      (!isAncestor && !graphNode.parentId) || isFocusedSubtreeRoot;
-    return cn(
-      getCockpitCardFrameClasses({
-        isRootCard,
-        isAncestor,
-        selected: Boolean(node.selected),
-        isFocusTarget,
-        selectionHighlighted,
-        highlighted,
-        ghostState,
-      }),
-      "overflow-hidden text-base transition-colors duration-300",
-    );
-  }
-
+  const {
+    node: graphNode,
+    isFocusedSubtreeRoot = false,
+    isFlowFocusCenter = false,
+    isAncestor = false,
+    ghostState,
+    highlighted = false,
+    selectionHighlighted = false,
+    isFocusTarget = false,
+  } = node.data;
+  const isRootCard =
+    (!isAncestor && !graphNode.parentId) || isFocusedSubtreeRoot;
   return cn(
-    getSatelliteFrameClasses({
-      ghostState: node.data.ghostState,
-      isSelectionTarget: Boolean(node.data.isSelectionTarget),
-      selectionHighlighted: Boolean(node.data.selectionHighlighted),
-      highlighted: Boolean(node.data.highlighted),
-      subtleSelectionHighlighted: Boolean(node.data.subtleSelectionHighlighted),
-      subtleHighlighted: Boolean(node.data.subtleHighlighted),
+    getCockpitCardFrameClasses({
+      isRootCard,
+      isFlowFocusCenter,
+      isAncestor,
+      selected: Boolean(node.selected),
+      isFocusTarget,
+      selectionHighlighted,
+      highlighted,
+      ghostState,
     }),
-    "size-auto transition-colors duration-300",
+    "text-base transition-colors duration-300",
   );
+}
+
+function resolveItemBorderStrokeClass(
+  node: CockpitFlowNode | null,
+): string | null {
+  if (!node) return null;
+  return getCockpitGhostBorderStrokeClass(node.data.ghostState);
 }
 
 function resolveCardInteriorSize(node: CockpitFlowNode): {
   width: number;
   height: number;
 } {
+  if (node.data.isAncestor) {
+    return {
+      width: ANCESTOR_NODE_WIDTH - 2,
+      height: ANCESTOR_NODE_HEIGHT - 2,
+    };
+  }
   const isRootCard =
     (!node.data.isAncestor && !node.data.node.parentId) ||
     Boolean(node.data.isFocusedSubtreeRoot);
@@ -112,13 +120,15 @@ function renderCardReadOnlyContent(node: CockpitFlowNode) {
   const isTopRoot = !graphNode.parentId;
   const isRootCard = (!isAncestor && isTopRoot) || isFocusedSubtreeRoot;
   const showCountBadge = internalChildCount > 0;
-  const showStagedActions = ghostState !== null && Boolean(stagedChangeId);
+  const showStagedActions =
+    !isAncestor && ghostState !== null && Boolean(stagedChangeId);
 
   return (
     <CockpitNodeCardContent
       node={graphNode}
       isRootCard={isRootCard}
       isTopRoot={isTopRoot}
+      compactHeaderOnly={isAncestor}
       isRunning={isRunning}
       ghostState={ghostState}
       hasEndActions={showStagedActions}
@@ -145,64 +155,6 @@ function renderCardReadOnlyContent(node: CockpitFlowNode) {
   );
 }
 
-function resolveSatelliteInfo(item: ArchTransitionNodeItem): {
-  showIcon: boolean;
-  isOverflow: boolean;
-  overflowCount: number;
-  fillClass: string;
-} {
-  const satNode =
-    item.toNode?.type === "miniSatellite"
-      ? item.toNode
-      : item.fromNode?.type === "miniSatellite"
-        ? item.fromNode
-        : null;
-  const cardNode =
-    item.fromNode?.type === "cockpit"
-      ? item.fromNode
-      : item.toNode?.type === "cockpit"
-        ? item.toNode
-        : null;
-
-  if (satNode) {
-    const overflowCount = satNode.data.overflowCount ?? 0;
-    const isOverflow = overflowCount > 0;
-    return {
-      showIcon: true,
-      isOverflow,
-      overflowCount,
-      fillClass: getSatelliteInnerFillClasses({
-        isOverflow,
-        isSelectionTarget: Boolean(satNode.data.isSelectionTarget),
-        ghostState: satNode.data.ghostState,
-      }),
-    };
-  }
-
-  if (
-    cardNode &&
-    (item.kind === "card-to-satellite" || item.kind === "satellite-to-card")
-  ) {
-    return {
-      showIcon: true,
-      isOverflow: false,
-      overflowCount: 0,
-      fillClass: getSatelliteInnerFillClasses({
-        isOverflow: false,
-        isSelectionTarget: Boolean(cardNode.selected),
-        ghostState: cardNode.data.ghostState,
-      }),
-    };
-  }
-
-  return {
-    showIcon: false,
-    isOverflow: false,
-    overflowCount: 0,
-    fillClass: "",
-  };
-}
-
 export function ArchTransitionLayer({
   plan,
   latestFrameRef,
@@ -211,19 +163,28 @@ export function ArchTransitionLayer({
   const { setViewport } = useReactFlow();
   const worldRef = useRef<HTMLDivElement | null>(null);
   const nodeRefs = useRef<Map<string, NodeDomRefs>>(new Map());
-  const edgeRefs = useRef<Map<string, SVGPathElement | null>>(new Map());
+  const edgeRefs = useRef<Map<string, EdgeDomRefs>>(new Map());
 
   const itemClassesByKey = useMemo(() => {
     const map = new Map<
       string,
-      { fromClassName: string; toClassName: string }
+      {
+        fromClassName: string;
+        toClassName: string;
+        fromBorderStrokeClass: string | null;
+        toBorderStrokeClass: string | null;
+      }
     >();
     for (const item of plan.nodes) {
       const fromClass = resolveItemFrameClass(item.fromNode, "");
       const toClass = resolveItemFrameClass(item.toNode, fromClass);
+      const fromBorder = resolveItemBorderStrokeClass(item.fromNode);
+      const toBorder = resolveItemBorderStrokeClass(item.toNode);
       map.set(item.key, {
         fromClassName: fromClass || toClass,
         toClassName: toClass || fromClass,
+        fromBorderStrokeClass: item.fromNode ? fromBorder : toBorder,
+        toBorderStrokeClass: item.toNode ? toBorder : fromBorder,
       });
     }
     return map;
@@ -242,7 +203,8 @@ export function ArchTransitionLayer({
       void setViewport(frame.viewport, { duration: 0 });
 
       for (const ef of frame.edges) {
-        const pathEl = edgeRefs.current.get(ef.key);
+        const edgeEntry = edgeRefs.current.get(ef.key);
+        const pathEl = edgeEntry?.shaftEl;
         if (!pathEl) continue;
         pathEl.setAttribute("d", ef.d);
         pathEl.style.opacity = String(ef.opacity);
@@ -252,6 +214,17 @@ export function ArchTransitionLayer({
           pathEl.style.strokeDasharray = ef.strokeDasharray;
         } else {
           pathEl.style.removeProperty("stroke-dasharray");
+        }
+        const arrowEl = edgeEntry?.arrowEl;
+        if (arrowEl) {
+          if (ef.arrowD) {
+            arrowEl.setAttribute("d", ef.arrowD);
+            arrowEl.style.fill = ef.stroke;
+            arrowEl.style.opacity = String(ef.opacity);
+            arrowEl.style.display = "";
+          } else {
+            arrowEl.style.display = "none";
+          }
         }
       }
 
@@ -267,16 +240,23 @@ export function ArchTransitionLayer({
         if (refs.currentPhase !== nf.borderPhase && classes) {
           refs.currentPhase = nf.borderPhase;
           refs.boxEl.className = `absolute left-0 top-0 ${nf.borderPhase === "from" ? classes.fromClassName : classes.toClassName}`;
+          if (refs.borderSvgEl) {
+            const nextStroke =
+              nf.borderPhase === "from"
+                ? classes.fromBorderStrokeClass
+                : classes.toBorderStrokeClass;
+            refs.borderSvgEl.setAttribute(
+              "class",
+              getDashedNodeBorderClassName(nextStroke),
+            );
+            refs.borderSvgEl.style.display = nextStroke ? "" : "none";
+          }
         }
         if (refs.fromContentEl) {
           refs.fromContentEl.style.opacity = String(nf.fromContentOpacity);
         }
         if (refs.toContentEl) {
           refs.toContentEl.style.opacity = String(nf.toContentOpacity);
-        }
-        if (refs.iconEl) {
-          refs.iconEl.style.opacity = String(nf.iconOpacity);
-          refs.iconEl.style.transform = `scale(${nf.iconScale})`;
         }
       }
     };
@@ -313,14 +293,23 @@ export function ArchTransitionLayer({
     if (!entry) {
       entry = {
         boxEl: null,
+        borderSvgEl: null,
         fromContentEl: null,
         toContentEl: null,
-        iconEl: null,
         fromClassName: "",
         toClassName: "",
         currentPhase: null,
       };
       nodeRefs.current.set(key, entry);
+    }
+    return entry;
+  };
+
+  const getOrCreateEdgeDomRefs = (key: string): EdgeDomRefs => {
+    let entry = edgeRefs.current.get(key);
+    if (!entry) {
+      entry = { shaftEl: null, arrowEl: null };
+      edgeRefs.current.set(key, entry);
     }
     return entry;
   };
@@ -343,21 +332,32 @@ export function ArchTransitionLayer({
           height={1}
         >
           {plan.edges.map((edge) => (
-            <path
-              key={edge.key}
-              ref={(el) => {
-                edgeRefs.current.set(edge.key, el);
-              }}
-              fill="none"
-              strokeLinecap="round"
-            />
+            <g key={edge.key}>
+              <path
+                ref={(el) => {
+                  getOrCreateEdgeDomRefs(edge.key).shaftEl = el;
+                }}
+                fill="none"
+                strokeLinecap="round"
+              />
+              <path
+                ref={(el) => {
+                  getOrCreateEdgeDomRefs(edge.key).arrowEl = el;
+                }}
+                fill="none"
+                stroke="none"
+                style={{ display: "none" }}
+              />
+            </g>
           ))}
         </svg>
 
         {plan.nodes.map((item) => {
           const classes = itemClassesByKey.get(item.key);
           const resolvedFromClass = classes?.fromClassName ?? "";
-          const satInfo = resolveSatelliteInfo(item);
+          const hasDashedBorder = Boolean(
+            classes?.fromBorderStrokeClass || classes?.toBorderStrokeClass,
+          );
 
           return (
             <div
@@ -372,64 +372,42 @@ export function ArchTransitionLayer({
                 transform: `translate3d(${item.fromBox.cx - item.fromBox.width / 2}px, ${item.fromBox.cy - item.fromBox.height / 2}px, 0)`,
               }}
             >
-              {item.fromNode?.type === "cockpit" && (
-                <div
-                  ref={(el) => {
-                    getOrCreateDomRefs(item.key).fromContentEl = el;
-                  }}
-                  className="pointer-events-none absolute left-0 top-0 flex flex-col"
-                  style={
-                    item.kind === "card-to-card"
-                      ? {
-                          width: resolveCardInteriorSize(item.fromNode).width,
-                          height: "100%",
-                        }
-                      : resolveCardInteriorSize(item.fromNode)
-                  }
-                >
-                  {renderCardReadOnlyContent(item.fromNode)}
-                </div>
-              )}
+              <div className="pointer-events-none relative size-full overflow-hidden rounded-[calc(var(--radius-lg)-1px)]">
+                {item.fromNode && (
+                  <div
+                    ref={(el) => {
+                      getOrCreateDomRefs(item.key).fromContentEl = el;
+                    }}
+                    className="pointer-events-none absolute left-0 top-0 flex flex-col"
+                    style={resolveCardInteriorSize(item.fromNode)}
+                  >
+                    {renderCardReadOnlyContent(item.fromNode)}
+                  </div>
+                )}
 
-              {item.toNode?.type === "cockpit" && (
-                <div
-                  ref={(el) => {
-                    getOrCreateDomRefs(item.key).toContentEl = el;
-                  }}
-                  className="pointer-events-none absolute left-0 top-0 flex flex-col"
-                  style={
-                    item.kind === "card-to-card"
-                      ? {
-                          width: resolveCardInteriorSize(item.toNode).width,
-                          height: "100%",
-                          opacity: 0,
-                        }
-                      : {
-                          ...resolveCardInteriorSize(item.toNode),
-                          opacity: 0,
-                        }
-                  }
-                >
-                  {renderCardReadOnlyContent(item.toNode)}
-                </div>
-              )}
+                {item.toNode && (
+                  <div
+                    ref={(el) => {
+                      getOrCreateDomRefs(item.key).toContentEl = el;
+                    }}
+                    className="pointer-events-none absolute left-0 top-0 flex flex-col"
+                    style={{
+                      ...resolveCardInteriorSize(item.toNode),
+                      opacity: 0,
+                    }}
+                  >
+                    {renderCardReadOnlyContent(item.toNode)}
+                  </div>
+                )}
+              </div>
 
-              {satInfo.showIcon && (
-                <div
+              {hasDashedBorder && (
+                <DashedNodeBorder
                   ref={(el) => {
-                    getOrCreateDomRefs(item.key).iconEl = el;
+                    getOrCreateDomRefs(item.key).borderSvgEl = el;
                   }}
-                  className="pointer-events-none absolute inset-0 flex items-center justify-center"
-                  style={{ opacity: 0 }}
-                >
-                  <span className={satInfo.fillClass}>
-                    {satInfo.isOverflow ? (
-                      `+${satInfo.overflowCount}`
-                    ) : (
-                      <Box className="size-3.5" aria-hidden="true" />
-                    )}
-                  </span>
-                </div>
+                  strokeClassName={classes?.fromBorderStrokeClass ?? null}
+                />
               )}
             </div>
           );

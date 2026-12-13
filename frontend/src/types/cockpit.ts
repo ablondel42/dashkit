@@ -25,7 +25,7 @@ export type ReconciliationStatus =
   | "reverted"
   | "superseded";
 export type LayoutDirection = "DOWN" | "RIGHT";
-export type EdgeFilterMode = "all" | "hierarchy" | "relation";
+export type LayoutMode = "radial" | "tree";
 export type GhostDiffKind = "proposed" | "modified" | "deleted";
 export type WsConnectionStatus = "connecting" | "connected" | "disconnected";
 export type CockpitTab = "inspector" | "connections" | "review";
@@ -187,6 +187,7 @@ export interface CockpitNodeData extends Record<string, unknown> {
   directChildCount?: number;
   internalChildCount?: number;
   isFocusedSubtreeRoot?: boolean;
+  isFlowFocusCenter?: boolean;
   isAncestor?: boolean;
   parentFocusId?: string | null;
   parentFocusName?: string;
@@ -207,37 +208,18 @@ export interface CockpitNodeData extends Record<string, unknown> {
   entranceOffset?: EdgeRoutePoint;
 }
 
-export interface MiniSatelliteNodeData extends Record<string, unknown> {
-  parentId: string;
-  nodeId?: string;
-  overflowNodeIds?: string[];
-  label: string;
-  ghostState: GhostDiffKind | null;
-  overflowCount?: number;
-  hasChildren?: boolean;
-  highlighted?: boolean;
-  subtleHighlighted?: boolean;
-  selectionHighlighted?: boolean;
-  subtleSelectionHighlighted?: boolean;
-  isSelectionTarget?: boolean;
-  entranceKey?: string;
-  entranceReady?: boolean;
-  suppressEntrance?: boolean;
-  entranceDelayMs?: number;
-  entranceDurationMs?: number;
-  entranceOffset?: EdgeRoutePoint;
-}
-
 export interface CockpitEdgeData extends Record<string, unknown> {
   edge: GraphEdge;
   ghostState: GhostDiffKind | null;
   route?: EdgeRouteData | null;
-  edgeStyle?: "orthogonal" | "bezier" | "arc";
-  isSatellite?: boolean;
+  edgeStyle?: "orthogonal" | "straight";
+  bidirectional?: boolean;
+  parallelIndex?: number;
+  parallelCount?: number;
+  showArrowhead?: boolean;
+  showLabel?: boolean;
   highlighted?: boolean;
-  subtleHighlighted?: boolean;
   selectionHighlighted?: boolean;
-  subtleSelectionHighlighted?: boolean;
   entranceKey?: string;
   entranceReady?: boolean;
   suppressEntrance?: boolean;

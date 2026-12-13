@@ -32,6 +32,7 @@ interface UseArchTransitionOptions {
 
 interface ScopeSnapshot {
   projectId: string;
+  diagramView: DiagramViewId;
   scopeKey: string;
   breadcrumbs: ArchitectureBreadcrumb[];
   nodes: CockpitCanvasNode[];
@@ -76,12 +77,7 @@ export function useArchTransition({
   } | null>(null);
 
   useLayoutEffect(() => {
-    if (
-      diagramView !== "architecture" ||
-      !activeProjectId ||
-      !scopeKey ||
-      displayNodes.length === 0
-    ) {
+    if (!activeProjectId || !scopeKey || displayNodes.length === 0) {
       activeTransitionScopeKeyRef.current = null;
       activePlanRef.current = null;
       latestFrameRef.current = null;
@@ -89,10 +85,16 @@ export function useArchTransition({
       return;
     }
 
+    const expectedPrefix = `${activeProjectId}:${diagramView}:`;
+    if (!scopeKey.startsWith(expectedPrefix)) {
+      return;
+    }
+
     const prev = prevSnapshotRef.current;
     if (
       prev &&
       prev.projectId === activeProjectId &&
+      prev.diagramView === diagramView &&
       prev.scopeKey !== scopeKey &&
       prev.nodes.length > 0
     ) {
@@ -145,6 +147,7 @@ export function useArchTransition({
         activePlanRef.current = nextPlan;
         prevSnapshotRef.current = {
           projectId: activeProjectId,
+          diagramView,
           scopeKey,
           breadcrumbs,
           nodes: displayNodes,
@@ -162,6 +165,7 @@ export function useArchTransition({
     if (activePlanRef.current === null) {
       prevSnapshotRef.current = {
         projectId: activeProjectId,
+        diagramView,
         scopeKey,
         breadcrumbs,
         nodes: displayNodes,
@@ -199,20 +203,24 @@ export function useArchTransition({
     [activeTransitionScopeKeyRef, onCommitSettledScope],
   );
 
+  const expectedViewPrefix = activeProjectId
+    ? `${activeProjectId}:${diagramView}:`
+    : "";
+
   const effectivePlan =
     activePlan &&
-    diagramView === "architecture" &&
     activeProjectId &&
     scopeKey &&
     displayNodes.length > 0 &&
-    activePlan.toScopeKey === scopeKey
+    activePlan.toScopeKey === scopeKey &&
+    activePlan.toScopeKey.startsWith(expectedViewPrefix)
       ? activePlan
       : null;
 
   const effectiveSettledScope =
     settledScope &&
-    diagramView === "architecture" &&
-    settledScope.scopeKey === scopeKey
+    settledScope.scopeKey === scopeKey &&
+    settledScope.scopeKey.startsWith(expectedViewPrefix)
       ? settledScope
       : null;
 

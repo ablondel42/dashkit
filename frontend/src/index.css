@@ -81,7 +81,6 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
-  --selection-accent: oklch(0.623 0.214 259.815);
 }
 
 .dark {
@@ -116,7 +115,6 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
-  --selection-accent: oklch(0.707 0.165 254.624);
 }
 
 @layer base {
@@ -211,10 +209,6 @@
   --dashkit-scroll-fade-end-alpha: 0.35;
 }
 
-.react-flow .react-flow__node-miniSatellite {
-  cursor: default !important;
-}
-
 .dashkit-arch-transitioning .react-flow__nodes,
 .dashkit-arch-transitioning .react-flow__edges {
   opacity: 0 !important;
@@ -295,7 +289,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .dashkit-edge-sweep-root,
-  .dashkit-edge-sweep-satellite,
   .dashkit-root-border-pulse {
     animation: none;
     stroke-dasharray: none;

@@ -1,5 +1,6 @@
 import { ConnectionsPanel } from "@/components/cockpit/connections-panel";
 import { NodeInspector } from "@/components/cockpit/node-inspector";
+import { PanelChartMenu } from "@/components/cockpit/panel-chart-menu";
 import { ReviewDiffPanel } from "@/components/cockpit/review-diff-panel";
 import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
@@ -23,6 +24,9 @@ export function SidePanel() {
           <h2 className="text-sm font-semibold text-foreground">
             {TAB_TITLES[activeTab]}
           </h2>
+          <PanelChartMenu
+            view={activeTab === "connections" ? "graph" : "architecture"}
+          />
         </div>
       )}
 

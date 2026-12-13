@@ -2,48 +2,20 @@ import {
   computeForwardFanAngles,
   computeRadialRingAngles,
 } from "@/lib/layout/geometry";
-import type { DiagramViewId } from "@/types/cockpit";
 import type {
   ArchitectureBreadcrumb,
   ArchitectureProjection,
-  DiagramViewMeta,
+  FlowFocusProjection,
+  FlowOverviewProjection,
   PreviewEdge,
   PreviewGraph,
   PreviewNode,
 } from "@/types/layout";
 
-export const DIAGRAM_VIEWS: readonly DiagramViewMeta[] = [
-  {
-    id: "architecture",
-    label: "Components",
-    shortLabel: "Components",
-    description:
-      "Centered system overview with top-level components arranged radially",
-    supportsDirection: false,
-    supportsEdgeFilter: false,
-  },
-  {
-    id: "graph",
-    label: "Full Graph",
-    shortLabel: "Full Graph",
-    description:
-      "All components, nested subtrees, hierarchy tree, and detailed flows",
-    supportsDirection: true,
-    supportsEdgeFilter: true,
-  },
-];
-
-const DIAGRAM_VIEW_MAP = new Map<DiagramViewId, DiagramViewMeta>(
-  DIAGRAM_VIEWS.map((view) => [view.id, view]),
-);
-
-export function getDiagramViewMeta(id: DiagramViewId): DiagramViewMeta {
-  return DIAGRAM_VIEW_MAP.get(id) ?? DIAGRAM_VIEWS[0];
-}
-
 export function projectArchitectureGraph(
   preview: PreviewGraph,
   focusNodeId?: string | null,
+  expandedAll = false,
 ): ArchitectureProjection {
   const systemNode =
     preview.nodes.find((node) => !node.parentId) ??
@@ -193,53 +165,227 @@ export function projectArchitectureGraph(
     return descendants.size;
   };
 
+  const depthCache = new Map<string, number>();
+  const visitingDepth = new Set<string>();
+  const computeSubtreeDepth = (rootId: string): number => {
+    const cached = depthCache.get(rootId);
+    if (cached !== undefined) return cached;
+    if (visitingDepth.has(rootId)) return 0;
+    visitingDepth.add(rootId);
+    let maxChildDepth = -1;
+    for (const child of childrenByParent.get(rootId) ?? []) {
+      const childDepth = computeSubtreeDepth(child.id);
+      if (childDepth > maxChildDepth) {
+        maxChildDepth = childDepth;
+      }
+    }
+    visitingDepth.delete(rootId);
+    const result = maxChildDepth + 1;
+    depthCache.set(rootId, result);
+    return result;
+  };
+
+  const rankChildrenByDepth = (kids: readonly PreviewNode[]): PreviewNode[] =>
+    kids
+      .map((node, index) => ({
+        node,
+        index,
+        depth: computeSubtreeDepth(node.id),
+        descendants: countStrictDescendants(node.id),
+      }))
+      .sort((a, b) => {
+        if (b.depth !== a.depth) return b.depth - a.depth;
+        if (b.descendants !== a.descendants) return b.descendants - a.descendants;
+        return a.index - b.index;
+      })
+      .map((item) => item.node);
+
+  const orderRadialRingChildren = (
+    kids: readonly PreviewNode[],
+  ): PreviewNode[] => {
+    const sorted = rankChildrenByDepth(kids);
+    const n = sorted.length;
+    if (n <= 2) return sorted;
+    const orderIndices: number[] = [0];
+    const used = new Set<number>([0]);
+    const bottomIdx = Math.floor(n / 2);
+    if (!used.has(bottomIdx)) {
+      orderIndices.push(bottomIdx);
+      used.add(bottomIdx);
+    }
+    for (let offset = 1; orderIndices.length < n; offset += 1) {
+      const rightIdx = offset % n;
+      const leftIdx = (n - offset) % n;
+      if (!used.has(rightIdx)) {
+        orderIndices.push(rightIdx);
+        used.add(rightIdx);
+      }
+      if (orderIndices.length < n && !used.has(leftIdx)) {
+        orderIndices.push(leftIdx);
+        used.add(leftIdx);
+      }
+    }
+    const slots = new Array<PreviewNode>(n);
+    sorted.forEach((node, rank) => {
+      slots[orderIndices[rank]] = node;
+    });
+    return slots;
+  };
+
+  const orderForwardFanChildren = (
+    kids: readonly PreviewNode[],
+    currentDir: number,
+  ): PreviewNode[] => {
+    const sorted = rankChildrenByDepth(kids);
+    const n = sorted.length;
+    if (n <= 1) return sorted;
+    const cosD = Math.cos(currentDir);
+    const sinD = Math.sin(currentDir);
+    const preferHigherIndex = sinD < 0 ? cosD < 0 : cosD > 0;
+    const centerIdx =
+      n % 2 === 1
+        ? (n - 1) / 2
+        : preferHigherIndex
+          ? n / 2
+          : n / 2 - 1;
+    const indices: number[] = [centerIdx];
+    for (let step = 1; indices.length < n; step += 1) {
+      const first = preferHigherIndex ? centerIdx - step : centerIdx + step;
+      const second = preferHigherIndex ? centerIdx + step : centerIdx - step;
+      if (first >= 0 && first < n) {
+        indices.push(first);
+      }
+      if (indices.length < n && second >= 0 && second < n) {
+        indices.push(second);
+      }
+    }
+    const slots = new Array<PreviewNode>(n);
+    sorted.forEach((node, rank) => {
+      slots[indices[rank]] = node;
+    });
+    return slots;
+  };
+
+  if (expandedAll && systemNode) {
+    const directChildCountById = new Map<string, number>();
+    const internalChildCountById = new Map<string, number>();
+    const containers: PreviewNode[] = [];
+    const edges: PreviewEdge[] = [];
+
+    const rootKids = orderRadialRingChildren(
+      childrenByParent.get(systemNode.id) ?? [],
+    );
+    directChildCountById.set(systemNode.id, rootKids.length);
+    internalChildCountById.set(
+      systemNode.id,
+      countStrictDescendants(systemNode.id),
+    );
+
+    const visited = new Set<string>([systemNode.id]);
+    const bfsQueue: PreviewNode[] = [systemNode];
+    for (let i = 0; i < bfsQueue.length; i += 1) {
+      const parent = bfsQueue[i];
+      const rawKids = childrenByParent.get(parent.id) ?? [];
+      const kids =
+        parent.id === systemNode.id
+          ? rootKids
+          : orderForwardFanChildren(rawKids, -Math.PI / 2);
+      for (const child of kids) {
+        if (visited.has(child.id)) continue;
+        visited.add(child.id);
+        const grandKids = childrenByParent.get(child.id) ?? [];
+        directChildCountById.set(child.id, grandKids.length);
+        internalChildCountById.set(child.id, countStrictDescendants(child.id));
+        containers.push(child);
+        const existingEdge = hierarchyEdgeByPair.get(`${parent.id}->${child.id}`);
+        if (existingEdge) {
+          edges.push(existingEdge);
+        } else {
+          edges.push({
+            id: `arch-hier-${parent.id}-${child.id}`,
+            source: parent.id,
+            target: child.id,
+            label: "",
+            kind: "hierarchy",
+            ghostState: child.ghostState,
+          });
+        }
+        bfsQueue.push(child);
+      }
+    }
+
+    return {
+      systemNode,
+      focusNode: systemNode,
+      isSubtree: false,
+      isExpandedAll: true,
+      fallbackTriggered: false,
+      breadcrumbs: [
+        {
+          id: systemNode.id,
+          name: systemNode.name,
+          kind: systemNode.kind,
+        },
+      ],
+      ancestors: [],
+      ancestorEdges: [],
+      directionAngle: null,
+      containers,
+      rootHasChildren: rootKids.length > 0,
+      directChildCountById,
+      internalChildCountById,
+      edges,
+    };
+  }
+
   const directChildCountById = new Map<string, number>();
   const internalChildCountById = new Map<string, number>();
-  const directChildrenById = new Map<string, PreviewNode[]>();
-  const satelliteEdgesByParentId = new Map<string, PreviewEdge[]>();
+
+  let directionAngle: number | null = null;
+  if (isSubtree && focusNode) {
+    let currentDir: number | null = null;
+    for (let i = 0; i < breadcrumbs.length - 1; i += 1) {
+      const parentCrumb = breadcrumbs[i];
+      const childCrumb = breadcrumbs[i + 1];
+      const rawSiblings = childrenByParent.get(parentCrumb.id) ?? [];
+      const siblings: PreviewNode[] =
+        currentDir === null
+          ? orderRadialRingChildren(rawSiblings)
+          : orderForwardFanChildren(rawSiblings, currentDir);
+      const angles: number[] =
+        currentDir === null
+          ? computeRadialRingAngles(siblings.length)
+          : computeForwardFanAngles(currentDir, siblings.length);
+      const childIdx = siblings.findIndex((item) => item.id === childCrumb.id);
+      currentDir =
+        childIdx >= 0 && childIdx < angles.length
+          ? angles[childIdx]
+          : (currentDir ?? -Math.PI / 2);
+    }
+    directionAngle = currentDir ?? -Math.PI / 2;
+  }
+
+  const orderedChildren =
+    isSubtree && directionAngle !== null
+      ? orderForwardFanChildren(allChildren, directionAngle)
+      : orderRadialRingChildren(allChildren);
 
   if (focusNode) {
-    directChildCountById.set(focusNode.id, allChildren.length);
+    directChildCountById.set(focusNode.id, orderedChildren.length);
     internalChildCountById.set(
       focusNode.id,
       countStrictDescendants(focusNode.id),
     );
   }
 
-  for (const child of allChildren) {
+  for (const child of orderedChildren) {
     const subChildren = childrenByParent.get(child.id) ?? [];
     directChildCountById.set(child.id, subChildren.length);
     internalChildCountById.set(child.id, countStrictDescendants(child.id));
-    if (subChildren.length > 0) {
-      for (const subChild of subChildren) {
-        directChildCountById.set(
-          subChild.id,
-          (childrenByParent.get(subChild.id) ?? []).length,
-        );
-      }
-      directChildrenById.set(child.id, subChildren);
-      satelliteEdgesByParentId.set(
-        child.id,
-        subChildren.map((subChild) => {
-          const existing = hierarchyEdgeByPair.get(
-            `${child.id}->${subChild.id}`,
-          );
-          if (existing) return existing;
-          return {
-            id: `arch-sat-hier-${child.id}-${subChild.id}`,
-            source: child.id,
-            target: subChild.id,
-            label: "",
-            kind: "hierarchy",
-            ghostState: subChild.ghostState,
-          };
-        }),
-      );
-    }
   }
 
-  const rootHasChildren = allChildren.length > 0;
-  const containers = allChildren;
+  const rootHasChildren = orderedChildren.length > 0;
+  const containers = orderedChildren;
 
   const edges: PreviewEdge[] = [];
   if (focusNode) {
@@ -264,9 +410,6 @@ export function projectArchitectureGraph(
 
   const ancestors: PreviewNode[] = [];
   const ancestorEdges: PreviewEdge[] = [];
-  const ancestorSiblingsById = new Map<string, PreviewNode[]>();
-  const ancestorSatelliteEdgesById = new Map<string, PreviewEdge[]>();
-  let directionAngle: number | null = null;
 
   if (isSubtree && focusNode) {
     for (const crumb of breadcrumbs.slice(0, -1)) {
@@ -295,75 +438,18 @@ export function projectArchitectureGraph(
       }
     }
 
-    for (let i = 0; i < ancestors.length; i += 1) {
-      const anc = ancestors[i];
-      const activeChild = chain[i + 1];
+    for (const anc of ancestors) {
       const rawChildren = childrenByParent.get(anc.id) ?? [];
       directChildCountById.set(anc.id, rawChildren.length);
       internalChildCountById.set(anc.id, countStrictDescendants(anc.id));
-
-      const activeIdx = rawChildren.findIndex((c) => c.id === activeChild.id);
-      const orderedSiblings: PreviewNode[] = [];
-      if (activeIdx >= 0) {
-        for (let offset = 1; offset < rawChildren.length; offset += 1) {
-          orderedSiblings.push(
-            rawChildren[(activeIdx + offset) % rawChildren.length],
-          );
-        }
-      } else {
-        orderedSiblings.push(
-          ...rawChildren.filter((c) => c.id !== activeChild.id),
-        );
-      }
-
-      if (orderedSiblings.length > 0) {
-        for (const sib of orderedSiblings) {
-          directChildCountById.set(
-            sib.id,
-            (childrenByParent.get(sib.id) ?? []).length,
-          );
-        }
-        ancestorSiblingsById.set(anc.id, orderedSiblings);
-        ancestorSatelliteEdgesById.set(
-          anc.id,
-          orderedSiblings.map((sib) => {
-            const existing = hierarchyEdgeByPair.get(`${anc.id}->${sib.id}`);
-            if (existing) return existing;
-            return {
-              id: `arch-anc-sat-hier-${anc.id}-${sib.id}`,
-              source: anc.id,
-              target: sib.id,
-              label: "",
-              kind: "hierarchy",
-              ghostState: sib.ghostState,
-            };
-          }),
-        );
-      }
     }
-
-    let currentDir: number | null = null;
-    for (let i = 0; i < breadcrumbs.length - 1; i += 1) {
-      const parentCrumb = breadcrumbs[i];
-      const childCrumb = breadcrumbs[i + 1];
-      const siblings = childrenByParent.get(parentCrumb.id) ?? [];
-      const angles: number[] =
-        currentDir === null
-          ? computeRadialRingAngles(siblings.length)
-          : computeForwardFanAngles(currentDir, siblings.length);
-      const childIdx = siblings.findIndex((item) => item.id === childCrumb.id);
-      currentDir =
-        childIdx >= 0 && childIdx < angles.length
-          ? angles[childIdx]
-          : (currentDir ?? -Math.PI / 2);
-    }
-    directionAngle = currentDir ?? -Math.PI / 2;
   }
 
   return {
     systemNode,
     focusNode,
     isSubtree,
+    isExpandedAll: false,
     fallbackTriggered,
     breadcrumbs,
     ancestors,
@@ -373,10 +459,161 @@ export function projectArchitectureGraph(
     rootHasChildren,
     directChildCountById,
     internalChildCountById,
-    directChildrenById,
-    satelliteEdgesByParentId,
-    ancestorSiblingsById,
-    ancestorSatelliteEdgesById,
     edges,
+  };
+}
+
+function collectValidFlowEdges(
+  preview: PreviewGraph,
+  nodeById: ReadonlyMap<string, PreviewNode>,
+): PreviewEdge[] {
+  return preview.edges.filter(
+    (edge) =>
+      edge.kind === "relation" &&
+      edge.source !== edge.target &&
+      nodeById.has(edge.source) &&
+      nodeById.has(edge.target),
+  );
+}
+
+function mergeBidirectionalFlowEdges(edges: PreviewEdge[]): PreviewEdge[] {
+  const buckets = new Map<
+    string,
+    { minId: string; forward: PreviewEdge[]; backward: PreviewEdge[] }
+  >();
+
+  for (const edge of edges) {
+    const minId = edge.source < edge.target ? edge.source : edge.target;
+    const maxId = edge.source < edge.target ? edge.target : edge.source;
+    const key = `${minId}|${maxId}|${edge.ghostState ?? ""}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = { minId, forward: [], backward: [] };
+      buckets.set(key, bucket);
+    }
+    if (edge.source === minId) {
+      bucket.forward.push(edge);
+    } else {
+      bucket.backward.push(edge);
+    }
+  }
+
+  const merged: PreviewEdge[] = [];
+  for (const bucket of buckets.values()) {
+    const pairCount = Math.min(bucket.forward.length, bucket.backward.length);
+    for (let i = 0; i < pairCount; i += 1) {
+      const fwd = bucket.forward[i];
+      const bwd = bucket.backward[i];
+      const [idA, idB] = fwd.id < bwd.id ? [fwd.id, bwd.id] : [bwd.id, fwd.id];
+      const l1 = fwd.label.trim();
+      const l2 = bwd.label.trim();
+      const label =
+        l1 && l2 ? (l1 === l2 ? l1 : `${l1} ⇄ ${l2}`) : l1 || l2;
+      merged.push({
+        ...fwd,
+        id: `bi:${idA}:${idB}`,
+        source: fwd.source,
+        target: fwd.target,
+        label,
+        bidirectional: true,
+      });
+    }
+    for (let i = pairCount; i < bucket.forward.length; i += 1) {
+      merged.push(bucket.forward[i]);
+    }
+    for (let i = pairCount; i < bucket.backward.length; i += 1) {
+      merged.push(bucket.backward[i]);
+    }
+  }
+
+  return merged;
+}
+
+export function projectFlowOverviewGraph(
+  preview: PreviewGraph,
+): FlowOverviewProjection {
+  const nodeById = new Map<string, PreviewNode>();
+  for (const node of preview.nodes) {
+    nodeById.set(node.id, node);
+  }
+  const rawEdges = collectValidFlowEdges(preview, nodeById);
+  const edges = mergeBidirectionalFlowEdges(rawEdges);
+  const connectedIds = new Set<string>();
+  for (const edge of edges) {
+    connectedIds.add(edge.source);
+    connectedIds.add(edge.target);
+  }
+  return {
+    nodes: preview.nodes.filter((node) => connectedIds.has(node.id)),
+    edges,
+  };
+}
+
+export function projectFlowFocusGraph(
+  preview: PreviewGraph,
+  focusNodeId: string,
+): FlowFocusProjection {
+  const nodeById = new Map<string, PreviewNode>();
+  for (const node of preview.nodes) {
+    nodeById.set(node.id, node);
+  }
+  const focusNode = nodeById.get(focusNodeId) ?? null;
+  const validFlowEdges = collectValidFlowEdges(preview, nodeById);
+  const incidentEdges = focusNode
+    ? validFlowEdges.filter(
+        (edge) => edge.source === focusNodeId || edge.target === focusNodeId,
+      )
+    : [];
+
+  if (!focusNode || incidentEdges.length === 0) {
+    return {
+      focusNode: null,
+      neighbors: [],
+      edges: [],
+      fallbackTriggered: true,
+    };
+  }
+
+  const incomingSet = new Set<string>();
+  const outgoingSet = new Set<string>();
+  for (const edge of incidentEdges) {
+    if (edge.target === focusNodeId) {
+      incomingSet.add(edge.source);
+    }
+    if (edge.source === focusNodeId) {
+      outgoingSet.add(edge.target);
+    }
+  }
+
+  const incomingOnly: PreviewNode[] = [];
+  const bidirectional: PreviewNode[] = [];
+  const outgoingOnly: PreviewNode[] = [];
+  for (const node of preview.nodes) {
+    if (node.id === focusNodeId) continue;
+    const isIncoming = incomingSet.has(node.id);
+    const isOutgoing = outgoingSet.has(node.id);
+    if (!isIncoming && !isOutgoing) continue;
+    if (isIncoming && isOutgoing) {
+      bidirectional.push(node);
+    } else if (isOutgoing) {
+      outgoingOnly.push(node);
+    } else {
+      incomingOnly.push(node);
+    }
+  }
+
+  const biTopCount = Math.ceil(bidirectional.length / 2);
+  const neighbors = [
+    ...bidirectional.slice(0, biTopCount),
+    ...outgoingOnly,
+    ...bidirectional.slice(biTopCount),
+    ...incomingOnly,
+  ];
+
+  return {
+    focusNode,
+    neighbors,
+    edges: mergeBidirectionalFlowEdges(incidentEdges),
+    fallbackTriggered: false,
   };
 }

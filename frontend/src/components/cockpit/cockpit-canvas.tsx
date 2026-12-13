@@ -10,11 +10,11 @@ import { ArchTransitionLayer } from "@/components/cockpit/canvas/arch-transition
 import { CanvasControls } from "@/components/cockpit/canvas/canvas-controls";
 import {
   CanvasEmptyState,
+  EmptyFlowGraphOverlay,
   EmptyProjectCanvasOverlay,
 } from "@/components/cockpit/canvas/canvas-empty-state";
 import { RoutedEdge } from "@/components/edges/routed-edge";
 import { CockpitNode } from "@/components/nodes/cockpit-node";
-import { MiniSatelliteNode } from "@/components/nodes/mini-satellite-node";
 import { useTheme } from "@/components/theme/theme-provider";
 import { CANVAS_FIT_VIEW_OPTIONS } from "@/constants/layout";
 import { useArchTransition } from "@/hooks/use-arch-transition";
@@ -33,7 +33,6 @@ import type { CanvasFocusState } from "@/types/canvas";
 
 const nodeTypes = {
   cockpit: CockpitNode,
-  miniSatellite: MiniSatelliteNode,
 };
 
 const edgeTypes = {
@@ -58,8 +57,32 @@ function CockpitCanvasInner() {
   const architectureFocusNodeId = useCockpitStore(
     (state) => state.architectureFocusNodeId,
   );
-  const layoutDirection = useCockpitStore((state) => state.layoutDirection);
-  const edgeFilter = useCockpitStore((state) => state.edgeFilter);
+  const architectureExpandedAll = useCockpitStore(
+    (state) => state.architectureExpandedAll,
+  );
+  const flowFocusNodeId = useCockpitStore((state) => state.flowFocusNodeId);
+  const componentsLayoutMode = useCockpitStore(
+    (state) => state.componentsLayoutMode,
+  );
+  const componentsLayoutDirection = useCockpitStore(
+    (state) => state.componentsLayoutDirection,
+  );
+  const flowLayoutMode = useCockpitStore((state) => state.flowLayoutMode);
+  const flowLayoutDirection = useCockpitStore(
+    (state) => state.flowLayoutDirection,
+  );
+  const activeLayoutMode =
+    diagramView === "architecture" ? componentsLayoutMode : flowLayoutMode;
+  const activeLayoutDirection =
+    diagramView === "architecture"
+      ? componentsLayoutDirection
+      : flowLayoutDirection;
+  const showFlowArrowheads = useCockpitStore(
+    (state) => state.showFlowArrowheads,
+  );
+  const showFlowEdgeLabels = useCockpitStore(
+    (state) => state.showFlowEdgeLabels,
+  );
   const runningNodeIds = useCockpitStore((state) => state.runningNodeIds);
 
   const createProject = useCockpitStore((state) => state.createProject);
@@ -70,21 +93,32 @@ function CockpitCanvasInner() {
   const setArchitectureFocusNodeId = useCockpitStore(
     (state) => state.setArchitectureFocusNodeId,
   );
+  const setArchitectureExpandedAll = useCockpitStore(
+    (state) => state.setArchitectureExpandedAll,
+  );
+  const setFlowFocusNodeId = useCockpitStore(
+    (state) => state.setFlowFocusNodeId,
+  );
+  const setDiagramView = useCockpitStore((state) => state.setDiagramView);
   const setActiveTab = useCockpitStore((state) => state.setActiveTab);
   const requestExpandNodePanels = useCockpitStore(
     (state) => state.requestExpandNodePanels,
   );
-  const toggleCollapseNode = useCockpitStore(
-    (state) => state.toggleCollapseNode,
-  );
 
   const activeTransitionScopeKeyRef = useRef<string | null>(null);
 
+  const modeSegment = `${activeLayoutMode}:${
+    activeLayoutMode === "tree" ? activeLayoutDirection : "radial"
+  }`;
   const canvasScopeKey = activeProjectId
-    ? `${activeProjectId}:${diagramView}:${
+    ? `${activeProjectId}:${diagramView}:${modeSegment}:${
         diagramView === "architecture"
-          ? (architectureFocusNodeId ?? "__root__")
-          : "all"
+          ? architectureExpandedAll
+            ? "__expanded__"
+            : (architectureFocusNodeId ?? "__root__")
+          : flowFocusNodeId
+            ? `focus:${flowFocusNodeId}`
+            : "all"
       }`
     : "";
 
@@ -92,7 +126,10 @@ function CockpitCanvasInner() {
     useGenerationSnapshot({
       activeProjectId,
       diagramView,
-      architectureFocusNodeId,
+      architectureFocusNodeId:
+        diagramView === "architecture"
+          ? architectureFocusNodeId
+          : flowFocusNodeId,
       projectStaged,
       runningNodeIds,
     });
@@ -113,11 +150,14 @@ function CockpitCanvasInner() {
     pendingFinalGenerationWaveRef,
     diagramView,
     architectureFocusNodeId,
-    layoutDirection,
-    edgeFilter,
+    architectureExpandedAll,
+    flowFocusNodeId,
+    layoutMode: activeLayoutMode,
+    layoutDirection: activeLayoutDirection,
     canvasScopeKey,
     activeTransitionScopeKeyRef,
     setArchitectureFocusNodeId,
+    setFlowFocusNodeId,
   });
 
   const {
@@ -136,9 +176,12 @@ function CockpitCanvasInner() {
     breadcrumbs: layoutState.breadcrumbs,
     setSelectedNodeId,
     setArchitectureFocusNodeId,
+    architectureExpandedAll,
+    setArchitectureExpandedAll,
+    flowFocusNodeId,
+    setFlowFocusNodeId,
     setActiveTab,
     requestExpandNodePanels,
-    toggleCollapseNode,
   });
 
   const focusState = useMemo((): CanvasFocusState => {
@@ -157,21 +200,12 @@ function CockpitCanvasInner() {
         : null;
 
     return {
-      selection: collectNodeFocusNeighborhood(
-        selectedFocusNodeId,
-        layoutState,
-        diagramView,
-      ),
-      hover: collectNodeFocusNeighborhood(
-        hoveredNodeId,
-        layoutState,
-        diagramView,
-      ),
+      selection: collectNodeFocusNeighborhood(selectedFocusNodeId, layoutState),
+      hover: collectNodeFocusNeighborhood(hoveredNodeId, layoutState),
     };
   }, [
     layoutState,
     activeProjectId,
-    diagramView,
     hoveredNodeId,
     selectedNodeId,
     canvasFocusNodeId,
@@ -203,8 +237,17 @@ function CockpitCanvasInner() {
     return decorateDisplayEdges(layoutState.edges, {
       focusState,
       isArchEntranceReady,
+      showFlowArrowheads,
+      showFlowEdgeLabels,
     });
-  }, [layoutState, activeProjectId, focusState, isArchEntranceReady]);
+  }, [
+    layoutState,
+    activeProjectId,
+    focusState,
+    isArchEntranceReady,
+    showFlowArrowheads,
+    showFlowEdgeLabels,
+  ]);
 
   const isLiveGeneration = useMemo(
     () => Object.values(runningNodeIds).some(Boolean),
@@ -265,6 +308,8 @@ function CockpitCanvasInner() {
       focusState,
       isArchEntranceReady,
       settledEdgeIds,
+      showFlowArrowheads,
+      showFlowEdgeLabels,
     });
   }, [
     layoutState,
@@ -272,12 +317,26 @@ function CockpitCanvasInner() {
     focusState,
     isArchEntranceReady,
     settledScope,
+    showFlowArrowheads,
+    showFlowEdgeLabels,
   ]);
 
   const isProjectEmpty =
     activeProjectId !== null &&
     layoutState.projectId === activeProjectId &&
+    layoutState.totalPreviewNodeCount === 0;
+
+  const isFlowGraphEmpty =
+    activeProjectId !== null &&
+    diagramView === "graph" &&
+    layoutState.projectId === activeProjectId &&
+    layoutState.totalPreviewNodeCount > 0 &&
     displayNodes.length === 0;
+
+  const handleSwitchToComponents = () => {
+    setActiveTab("inspector");
+    setDiagramView("architecture");
+  };
 
   return (
     <div
@@ -310,14 +369,14 @@ function CockpitCanvasInner() {
             onNodeMouseLeave={handleNodeMouseLeave}
             onSelectionChange={handleSelectionChange}
             onPaneClick={handlePaneClick}
-            minZoom={0.25}
+            minZoom={0.08}
             zoomOnDoubleClick={false}
             nodesDraggable={false}
             nodesConnectable={false}
             edgesFocusable={false}
             edgesReconnectable={false}
             deleteKeyCode={null}
-            fitView={diagramView !== "architecture"}
+            fitView={false}
             fitViewOptions={CANVAS_FIT_VIEW_OPTIONS}
             proOptions={{ hideAttribution: true }}
           >
@@ -331,6 +390,11 @@ function CockpitCanvasInner() {
           </ReactFlow>
           {isProjectEmpty && (
             <EmptyProjectCanvasOverlay onGetStarted={requestFocusPrompt} />
+          )}
+          {isFlowGraphEmpty && (
+            <EmptyFlowGraphOverlay
+              onSwitchToComponents={handleSwitchToComponents}
+            />
           )}
           {activePlan && (
             <ArchTransitionLayer

@@ -17,9 +17,20 @@ export function NodeInspectorEditor({
   node,
   nodes,
 }: NodeInspectorEditorProps) {
+  const diagramView = useCockpitStore((state) => state.diagramView);
+  const architectureFocusNodeId = useCockpitStore(
+    (state) => state.architectureFocusNodeId,
+  );
+  const architectureExpandedAll = useCockpitStore(
+    (state) => state.architectureExpandedAll,
+  );
+  const setDiagramView = useCockpitStore((state) => state.setDiagramView);
   const setSelectedNodeId = useCockpitStore((state) => state.setSelectedNodeId);
   const setArchitectureFocusNodeId = useCockpitStore(
     (state) => state.setArchitectureFocusNodeId,
+  );
+  const setArchitectureExpandedAll = useCockpitStore(
+    (state) => state.setArchitectureExpandedAll,
   );
 
   const handleSelectNode = (
@@ -27,11 +38,19 @@ export function NodeInspectorEditor({
     hasChildren: boolean,
     isExpanding: boolean,
   ): void => {
+    if (diagramView !== "architecture") {
+      setDiagramView("architecture");
+    }
+
     const plan = resolveExplorerFocusPlan(targetNode, hasChildren, isExpanding);
     setArchitectureFocusNodeId(plan.architectureFocusNodeId);
     setSelectedNodeId(plan.selectedNodeId, {
       focusCanvas: plan.focusCanvas,
     });
+  };
+
+  const handleToggleAll = (expanded: boolean): void => {
+    setArchitectureExpandedAll(expanded);
   };
 
   return (
@@ -51,7 +70,10 @@ export function NodeInspectorEditor({
               key={projectKey}
               nodes={nodes}
               selectedNodeId={node.id}
+              focusedNodeId={architectureFocusNodeId}
+              expandedAll={architectureExpandedAll}
               onSelectNode={handleSelectNode}
+              onToggleAll={handleToggleAll}
             />
           </div>
         </div>

@@ -17,9 +17,12 @@ interface UseCanvasInteractionsOptions {
     options?: { focusCanvas?: boolean },
   ) => void;
   setArchitectureFocusNodeId: (nodeId: string | null) => void;
+  architectureExpandedAll: boolean;
+  setArchitectureExpandedAll: (expanded: boolean) => void;
+  flowFocusNodeId: string | null;
+  setFlowFocusNodeId: (nodeId: string | null) => void;
   setActiveTab: (tab: CockpitTab) => void;
   requestExpandNodePanels: () => void;
-  toggleCollapseNode: (nodeId: string) => Promise<void>;
 }
 
 export function useCanvasInteractions({
@@ -30,9 +33,12 @@ export function useCanvasInteractions({
   breadcrumbs,
   setSelectedNodeId,
   setArchitectureFocusNodeId,
+  architectureExpandedAll,
+  setArchitectureExpandedAll,
+  flowFocusNodeId,
+  setFlowFocusNodeId,
   setActiveTab,
   requestExpandNodePanels,
-  toggleCollapseNode,
 }: UseCanvasInteractionsOptions): {
   hoveredNodeId: string | null;
   handleNodeClick: NodeMouseHandler<CockpitCanvasNode>;
@@ -99,79 +105,68 @@ export function useCanvasInteractions({
       const { activeTab, selectedNodeId: currentSelectedId } =
         useCockpitStore.getState();
       if (activeTab === "review") {
-        setActiveTab("inspector");
+        setActiveTab(diagramView === "graph" ? "connections" : "inspector");
       }
 
       if (diagramView === "architecture") {
-        if (node.type === "miniSatellite") {
+        if (node.data.isAncestor) {
+          const targetFocusId = node.data.node.parentId
+            ? node.data.node.id
+            : null;
           setHoveredNode(null);
-          if (node.data.nodeId && node.data.hasChildren) {
-            setArchitectureFocusNodeId(node.data.nodeId);
-            setSelectedNodeId(node.data.nodeId, { focusCanvas: true });
-          } else if (
-            !node.data.nodeId &&
-            node.data.parentId === (breadcrumbs[0]?.id ?? null)
-          ) {
-            setArchitectureFocusNodeId(null);
-            setSelectedNodeId(null);
-          } else {
-            const targetSelectId = node.data.nodeId ?? node.data.parentId;
-            setArchitectureFocusNodeId(node.data.parentId);
-            setSelectedNodeId(targetSelectId, { focusCanvas: true });
-          }
-          scheduleNodePanelsOpen(node);
-          return;
-        }
-
-        if (node.type === "cockpit") {
-          if (node.data.isAncestor) {
-            const targetFocusId = node.data.node.parentId
-              ? node.data.node.id
-              : null;
+          setArchitectureFocusNodeId(targetFocusId);
+          setSelectedNodeId(targetFocusId, {
+            focusCanvas: targetFocusId !== null,
+          });
+        } else if (!node.data.node.parentId) {
+          setSelectedNodeId(null);
+        } else if (node.data.isFocusedSubtreeRoot) {
+          if (currentSelectedId === node.id) {
+            const targetParentId = node.data.parentFocusId ?? null;
             setHoveredNode(null);
-            setArchitectureFocusNodeId(targetFocusId);
-            setSelectedNodeId(targetFocusId, {
-              focusCanvas: targetFocusId !== null,
+            setArchitectureFocusNodeId(targetParentId);
+            setSelectedNodeId(targetParentId, {
+              focusCanvas: targetParentId !== null,
             });
-          } else if (!node.data.node.parentId) {
-            setSelectedNodeId(null);
-          } else if (node.data.isFocusedSubtreeRoot) {
-            if (currentSelectedId === node.id) {
-              const targetParentId = node.data.parentFocusId ?? null;
-              setHoveredNode(null);
-              setArchitectureFocusNodeId(targetParentId);
-              setSelectedNodeId(targetParentId, {
-                focusCanvas: targetParentId !== null,
-              });
-            } else {
-              setSelectedNodeId(node.id, { focusCanvas: true });
-            }
-          } else if ((node.data.internalChildCount ?? 0) > 0) {
-            setHoveredNode(null);
-            setArchitectureFocusNodeId(node.id);
-            setSelectedNodeId(node.id, { focusCanvas: true });
           } else {
             setSelectedNodeId(node.id, { focusCanvas: true });
           }
-          scheduleNodePanelsOpen(node);
-          return;
+        } else if ((node.data.internalChildCount ?? 0) > 0) {
+          setHoveredNode(null);
+          setArchitectureFocusNodeId(node.id);
+          setSelectedNodeId(node.id, { focusCanvas: true });
+        } else {
+          setSelectedNodeId(node.id, { focusCanvas: true });
         }
+        scheduleNodePanelsOpen(node);
+        return;
       }
 
-      const targetNodeId =
-        node.type === "miniSatellite"
-          ? (node.data.nodeId ?? node.data.parentId)
-          : node.id;
-      setSelectedNodeId(targetNodeId, { focusCanvas: true });
+      if (diagramView === "graph") {
+        if (flowFocusNodeId === node.id) {
+          setHoveredNode(null);
+          setFlowFocusNodeId(null);
+          setSelectedNodeId(null);
+        } else {
+          setHoveredNode(null);
+          setFlowFocusNodeId(node.id);
+          setSelectedNodeId(node.id, { focusCanvas: true });
+        }
+        scheduleNodePanelsOpen(node);
+        return;
+      }
+
+      setSelectedNodeId(node.id, { focusCanvas: true });
       scheduleNodePanelsOpen(node);
     },
     [
-      breadcrumbs,
       clearPendingPanelsExpand,
       diagramView,
+      flowFocusNodeId,
       scheduleNodePanelsOpen,
       setActiveTab,
       setArchitectureFocusNodeId,
+      setFlowFocusNodeId,
       setSelectedNodeId,
     ],
   );
@@ -180,10 +175,17 @@ export function useCanvasInteractions({
     ({ nodes }: OnSelectionChangeParams) => {
       if (nodes.length === 1) {
         const picked = nodes[0] as CockpitCanvasNode | undefined;
-        if (!picked || picked.type === "miniSatellite") return;
-        if (diagramView === "architecture") {
+        if (!picked) return;
+        const {
+          diagramView: currentDiagramView,
+          flowFocusNodeId: currentFlowFocusNodeId,
+          selectedNodeId: currentSelectedNodeId,
+          activeTab: currentActiveTab,
+        } = useCockpitStore.getState();
+
+        if (currentDiagramView === "architecture") {
           if (!picked.data.node.parentId && !picked.data.isAncestor) {
-            if (useCockpitStore.getState().selectedNodeId !== null) {
+            if (currentSelectedNodeId !== null) {
               setSelectedNodeId(null);
             }
             return;
@@ -192,57 +194,51 @@ export function useCanvasInteractions({
             return;
           }
         }
-        if (picked.id !== useCockpitStore.getState().selectedNodeId) {
-          const { activeTab } = useCockpitStore.getState();
+        if (currentDiagramView === "graph") {
+          if (
+            currentFlowFocusNodeId !== null ||
+            picked.data.diagramView !== "graph"
+          ) {
+            return;
+          }
+        }
+        if (picked.id !== currentSelectedNodeId) {
           setSelectedNodeId(picked.id, {
             focusCanvas: true,
           });
-          if (activeTab === "review") {
-            setActiveTab("inspector");
+          if (currentActiveTab === "review") {
+            setActiveTab(
+              currentDiagramView === "graph" ? "connections" : "inspector",
+            );
           }
           scheduleNodePanelsOpen(picked);
         }
       }
     },
-    [diagramView, scheduleNodePanelsOpen, setActiveTab, setSelectedNodeId],
+    [scheduleNodePanelsOpen, setActiveTab, setSelectedNodeId],
   );
 
   const handleNodeDoubleClick: NodeMouseHandler<CockpitCanvasNode> =
-    useCallback(
-      (event, node) => {
-        if (diagramView === "architecture") {
-          return;
-        }
-        if (node.type !== "cockpit") return;
-        if (event.target instanceof Element && event.target.closest("button")) {
-          return;
-        }
-        clearPendingPanelsExpand();
-
-        if (!node.data.node.parentId) {
-          return;
-        }
-
-        if (node.data.node.collapsed && node.data.ghostState !== "proposed") {
-          void toggleCollapseNode(node.id);
-        }
-      },
-      [clearPendingPanelsExpand, diagramView, toggleCollapseNode],
-    );
+    useCallback(() => {}, []);
 
   const handlePaneClick = useCallback(() => {
     clearPendingPanelsExpand();
+    if (diagramView === "graph" && flowFocusNodeId !== null) {
+      setFlowFocusNodeId(null);
+    }
     setSelectedNodeId(null);
     setHoveredNode(null);
-  }, [clearPendingPanelsExpand, setSelectedNodeId]);
+  }, [
+    clearPendingPanelsExpand,
+    diagramView,
+    flowFocusNodeId,
+    setFlowFocusNodeId,
+    setSelectedNodeId,
+  ]);
 
   const handleNodeMouseEnter: NodeMouseHandler<CockpitCanvasNode> = useCallback(
     (_event, node) => {
-      const hoverId =
-        node.type === "miniSatellite"
-          ? (node.data.nodeId ?? node.id)
-          : node.id;
-      setHoveredNode({ scopeKey: canvasScopeKey, id: hoverId });
+      setHoveredNode({ scopeKey: canvasScopeKey, id: node.id });
     },
     [canvasScopeKey],
   );
@@ -268,10 +264,17 @@ export function useCanvasInteractions({
   );
 
   useEffect(() => {
-    if (!showSubtreeBreadcrumbs) return;
+    const canEscapeSubtree =
+      showSubtreeBreadcrumbs && breadcrumbs.length > 1;
+    const canEscapeExpanded =
+      diagramView === "architecture" && architectureExpandedAll;
+    const canEscapeFlowFocus =
+      diagramView === "graph" && flowFocusNodeId !== null;
+    if (!canEscapeSubtree && !canEscapeExpanded && !canEscapeFlowFocus) return;
 
-    const parentBreadcrumb = breadcrumbs[breadcrumbs.length - 2];
-    if (!parentBreadcrumb) return;
+    const parentBreadcrumb = canEscapeSubtree
+      ? breadcrumbs[breadcrumbs.length - 2]
+      : null;
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -288,14 +291,35 @@ export function useCanvasInteractions({
       if (document.querySelector('[role="dialog"], [role="menu"]')) {
         return;
       }
-      handleNavigateBreadcrumb(parentBreadcrumb.id, breadcrumbs.length === 2);
+      if (canEscapeFlowFocus) {
+        setFlowFocusNodeId(null);
+        setSelectedNodeId(null);
+        return;
+      }
+      if (canEscapeExpanded) {
+        setArchitectureExpandedAll(false);
+        return;
+      }
+      if (parentBreadcrumb) {
+        handleNavigateBreadcrumb(parentBreadcrumb.id, breadcrumbs.length === 2);
+      }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [showSubtreeBreadcrumbs, breadcrumbs, handleNavigateBreadcrumb]);
+  }, [
+    architectureExpandedAll,
+    breadcrumbs,
+    diagramView,
+    flowFocusNodeId,
+    handleNavigateBreadcrumb,
+    setArchitectureExpandedAll,
+    setFlowFocusNodeId,
+    setSelectedNodeId,
+    showSubtreeBreadcrumbs,
+  ]);
 
   const hoveredNodeId =
     hoveredNode?.scopeKey === canvasScopeKey ? hoveredNode.id : null;

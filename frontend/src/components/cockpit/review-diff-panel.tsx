@@ -43,6 +43,7 @@ export function ReviewDiffPanel() {
   const setArchitectureFocusNodeId = useCockpitStore(
     (state) => state.setArchitectureFocusNodeId,
   );
+  const setDiagramView = useCockpitStore((state) => state.setDiagramView);
 
   const [updatingIds, setUpdatingIds] = useState<Record<string, boolean>>({});
   const [isApplying, setIsApplying] = useState(false);
@@ -232,6 +233,9 @@ export function ReviewDiffPanel() {
         hasPreviewChildren,
         effectiveExpanding,
       );
+      if (useCockpitStore.getState().diagramView !== "architecture") {
+        setDiagramView("architecture");
+      }
       setArchitectureFocusNodeId(plan.architectureFocusNodeId);
       setSelectedNodeId(plan.selectedNodeId, {
         focusCanvas: plan.focusCanvas,
@@ -242,6 +246,7 @@ export function ReviewDiffPanel() {
       previewNodeById,
       previewParentHasChildren,
       setArchitectureFocusNodeId,
+      setDiagramView,
       setSelectedNodeId,
     ],
   );

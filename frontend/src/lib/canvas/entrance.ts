@@ -5,9 +5,9 @@ import type {
   ArchEntranceTracker,
   CockpitCanvasNode,
 } from "@/types/canvas";
-import type { SatelliteEntranceSchedule, ViewportBounds } from "@/types/layout";
+import type { NodeEntranceSchedule, ViewportBounds } from "@/types/layout";
 
-const SETTLED_ENTRANCE_SCHEDULE: SatelliteEntranceSchedule = {
+const SETTLED_ENTRANCE_SCHEDULE: NodeEntranceSchedule = {
   nodeDelayMs: 0,
   nodeDurationMs: 180,
 };
@@ -18,33 +18,18 @@ export function extractPreservedArchSchedules(
   nowMs: number,
 ): {
   isSameScope: boolean;
-  parentRemainingVisibleMsById: Map<string, number>;
-  preservedRingSchedules: Map<string, SatelliteEntranceSchedule>;
-  preservedSatelliteSchedules: Map<string, SatelliteEntranceSchedule>;
+  preservedRingSchedules: Map<string, NodeEntranceSchedule>;
 } {
   const isSameScope = tracker !== null && tracker.scopeKey === scopeKey;
-  const parentRemainingVisibleMsById = new Map<string, number>();
-  const preservedRingSchedules = new Map<string, SatelliteEntranceSchedule>();
-  const preservedSatelliteSchedules = new Map<
-    string,
-    SatelliteEntranceSchedule
-  >();
+  const preservedRingSchedules = new Map<string, NodeEntranceSchedule>();
 
   if (!isSameScope) {
     return {
       isSameScope,
-      parentRemainingVisibleMsById,
       preservedRingSchedules,
-      preservedSatelliteSchedules,
     };
   }
 
-  for (const [parentId, visibleAtMs] of tracker.parentVisibleAtById) {
-    parentRemainingVisibleMsById.set(
-      parentId,
-      Math.max(0, Math.round(visibleAtMs - nowMs)),
-    );
-  }
   for (const [ringId, entry] of tracker.ringEntriesById) {
     preservedRingSchedules.set(
       ringId,
@@ -53,25 +38,15 @@ export function extractPreservedArchSchedules(
         : SETTLED_ENTRANCE_SCHEDULE,
     );
   }
-  for (const [satId, entry] of tracker.satelliteEntriesById) {
-    preservedSatelliteSchedules.set(
-      satId,
-      nowMs < entry.completedAtMs + 150
-        ? entry.schedule
-        : SETTLED_ENTRANCE_SCHEDULE,
-    );
-  }
 
   return {
     isSameScope,
-    parentRemainingVisibleMsById,
     preservedRingSchedules,
-    preservedSatelliteSchedules,
   };
 }
 
 function buildEntranceEntryMap(
-  schedulesById: Map<string, SatelliteEntranceSchedule>,
+  schedulesById: Map<string, NodeEntranceSchedule>,
   nowMs: number,
   existingById?: Map<string, ArchEntranceEntry>,
 ): Map<string, ArchEntranceEntry> {
@@ -93,19 +68,9 @@ export function createArchEntranceTracker(
   commit: ArchEntranceCommit,
   nowMs: number,
 ): ArchEntranceTracker {
-  const nextParentVisibleAtById = new Map<string, number>();
-  for (const [parentId, durationMs] of commit.parentVisibleDurationById) {
-    nextParentVisibleAtById.set(parentId, nowMs + durationMs);
-  }
-
   return {
     scopeKey: commit.scopeKey,
-    parentVisibleAtById: nextParentVisibleAtById,
     ringEntriesById: buildEntranceEntryMap(commit.ringSchedulesById, nowMs),
-    satelliteEntriesById: buildEntranceEntryMap(
-      commit.satelliteSchedulesById,
-      nowMs,
-    ),
   };
 }
 
@@ -114,27 +79,12 @@ export function mergeArchEntranceTracker(
   commit: ArchEntranceCommit,
   nowMs: number,
 ): ArchEntranceTracker {
-  const nextParentVisibleAtById = new Map<string, number>();
-  for (const [parentId, durationMs] of commit.parentVisibleDurationById) {
-    const existingVisibleAt = prev.parentVisibleAtById.get(parentId);
-    nextParentVisibleAtById.set(
-      parentId,
-      existingVisibleAt !== undefined ? existingVisibleAt : nowMs + durationMs,
-    );
-  }
-
   return {
     scopeKey: commit.scopeKey,
-    parentVisibleAtById: nextParentVisibleAtById,
     ringEntriesById: buildEntranceEntryMap(
       commit.ringSchedulesById,
       nowMs,
       prev.ringEntriesById,
-    ),
-    satelliteEntriesById: buildEntranceEntryMap(
-      commit.satelliteSchedulesById,
-      nowMs,
-      prev.satelliteEntriesById,
     ),
   };
 }
@@ -173,10 +123,6 @@ export function preserveInitializedNodeMeasurements(
       return node;
     }
 
-    const measured = { width, height };
-    if (node.type === "miniSatellite") {
-      return { ...node, measured };
-    }
-    return { ...node, measured };
+    return { ...node, measured: { width, height } };
   });
 }

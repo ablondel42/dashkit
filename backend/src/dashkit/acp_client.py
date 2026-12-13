@@ -1,9 +1,9 @@
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from acp import Client
 from acp.schema import (
     AgentMessageChunk,
     AgentThoughtChunk,
@@ -213,7 +213,7 @@ def _args_subset_match(left: dict[str, Any], right: dict[str, Any]) -> bool:
 
 
 def _find_best_tool_match(
-    candidates: list[tuple[int, str, dict[str, Any], ToolCallStatus]],
+    candidates: Sequence[tuple[int, str, dict[str, Any], ToolCallStatus]],
     canonical_name: str,
     comp_args: dict[str, Any],
     status: ToolCallStatus,
@@ -248,7 +248,7 @@ def _upsert_tool_call(entry: PromptEntry, record: ToolCallRecord) -> ToolCallRec
     return record
 
 
-class DashkitACPClient(Client):
+class DashkitACPClient:
     def __init__(self, project_id: str, ws_hub: WebSocketHub) -> None:
         self.project_id = project_id
         self.ws_hub = ws_hub
@@ -297,7 +297,7 @@ class DashkitACPClient(Client):
     ) -> _PendingMcpToolResult | None:
         canonical_name = _canonical_tool_name(name)
         comp_args = _comparable_args(input_args)
-        candidates = [
+        candidates: list[tuple[int, str, dict[str, Any], ToolCallStatus]] = [
             (idx, item.canonical_name, item.args, item.status)
             for idx, item in enumerate(self._pending_mcp_results)
         ]
@@ -318,7 +318,7 @@ class DashkitACPClient(Client):
             return
         canonical_name = _canonical_tool_name(tool_name)
         comp_args = _comparable_args(arguments)
-        candidates = [
+        candidates: list[tuple[int, str, dict[str, Any], ToolCallStatus]] = [
             (idx, _canonical_tool_name(tc.name), _comparable_args(tc.input), tc.status)
             for idx, tc in enumerate(entry.tool_calls)
             if tc.status in ("completed", "error") and tc.output is None

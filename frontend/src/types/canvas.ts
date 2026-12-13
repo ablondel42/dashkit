@@ -1,24 +1,13 @@
 import type { Edge, Node } from "@xyflow/react";
-import type {
-  CockpitEdgeData,
-  CockpitNodeData,
-  MiniSatelliteNodeData,
-} from "@/types/cockpit";
+import type { CockpitEdgeData, CockpitNodeData } from "@/types/cockpit";
 import type {
   ArchitectureBreadcrumb,
-  SatelliteEntranceSchedule,
+  NodeEntranceSchedule,
 } from "@/types/layout";
 
 export type CockpitFlowNode = Node<CockpitNodeData, "cockpit">;
 
-export type MiniSatelliteFlowNode = Node<
-  MiniSatelliteNodeData,
-  "miniSatellite"
->;
-
-export type CockpitCanvasNode =
-  | CockpitFlowNode
-  | MiniSatelliteFlowNode;
+export type CockpitCanvasNode = CockpitFlowNode;
 
 export type CockpitFlowEdge = Edge<CockpitEdgeData, "routed">;
 
@@ -26,8 +15,6 @@ export interface FocusNeighborhood {
   targetId: string | null;
   highlightedNodeIds: Set<string>;
   highlightedEdgeIds: Set<string>;
-  subtleHighlightedNodeIds: Set<string>;
-  subtleHighlightedEdgeIds: Set<string>;
 }
 
 export interface CanvasFocusState {
@@ -40,27 +27,24 @@ export interface CanvasLayoutState {
   scopeKey: string | null;
   breadcrumbs: ArchitectureBreadcrumb[];
   activeRingCount: number;
+  totalPreviewNodeCount: number;
   nodes: CockpitCanvasNode[];
   edges: CockpitFlowEdge[];
 }
 
 export interface ArchEntranceEntry {
-  schedule: SatelliteEntranceSchedule;
+  schedule: NodeEntranceSchedule;
   completedAtMs: number;
 }
 
 export interface ArchEntranceTracker {
   scopeKey: string;
-  parentVisibleAtById: Map<string, number>;
   ringEntriesById: Map<string, ArchEntranceEntry>;
-  satelliteEntriesById: Map<string, ArchEntranceEntry>;
 }
 
 export interface ArchEntranceCommit {
   scopeKey: string;
-  parentVisibleDurationById: Map<string, number>;
-  ringSchedulesById: Map<string, SatelliteEntranceSchedule>;
-  satelliteSchedulesById: Map<string, SatelliteEntranceSchedule>;
+  ringSchedulesById: Map<string, NodeEntranceSchedule>;
 }
 
 export interface CanvasLayoutRunResult {
@@ -70,6 +54,7 @@ export interface CanvasLayoutRunResult {
   viewScopeKey: string;
   breadcrumbs: ArchitectureBreadcrumb[];
   activeRingCount: number;
+  totalPreviewNodeCount: number;
   skipLayerDelays?: boolean;
   archEntranceCommit: ArchEntranceCommit | null;
 }

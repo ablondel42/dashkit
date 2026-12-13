@@ -590,9 +590,12 @@ async def test_acp_client_correlates_mcp_tool_outputs_on_success_and_error() -> 
 def test_mcp_tool_schemas_enforce_allowed_enum_labels() -> None:
     tools_by_name = {tool.name: tool for tool in mcp_server.server._tool_manager.list_tools()}
 
-    create_props = tools_by_name["stage_create_node"].parameters["properties"]
+    create_tool = tools_by_name["stage_create_node"]
+    create_props = create_tool.parameters["properties"]
     assert create_props["kind"]["default"] == "component"
     assert create_props["kind"]["enum"] == ["component"]
+    assert "layout region or module owner" in (create_tool.description or "")
+    assert "C4 categories" not in (create_props["kind"].get("description") or "")
 
     expected_containers = ["frontend", "service", "database", "queue", "external"]
     create_container_enum = next(
@@ -602,7 +605,9 @@ def test_mcp_tool_schemas_enforce_allowed_enum_labels() -> None:
     )
     assert create_container_enum == expected_containers
 
-    update_props = tools_by_name["stage_update_node"].parameters["properties"]
+    update_tool = tools_by_name["stage_update_node"]
+    update_props = update_tool.parameters["properties"]
+    assert "reparent or move" in (update_tool.description or "")
     update_container_enum = next(
         branch["enum"]
         for branch in update_props["container_type"]["anyOf"]
@@ -615,6 +620,10 @@ def test_mcp_tool_schemas_enforce_allowed_enum_labels() -> None:
     assert connect_props["kind"]["default"] == "relation"
     assert connect_props["kind"]["enum"] == ["hierarchy", "relation"]
     assert "subcomponents and leaf nodes" in (connect_tool.description or "")
+    assert "pure layout wrappers" in (connect_tool.description or "")
+
+    plan_tool = tools_by_name["save_plan"]
+    assert "indented parent -> child" in (plan_tool.description or "")
 
 
 async def test_e2e_mcp_server_reports_tool_success_and_failure_outputs(

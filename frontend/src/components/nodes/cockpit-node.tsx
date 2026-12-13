@@ -2,24 +2,19 @@ import { memo, useState } from "react";
 import type { CSSProperties, MouseEvent } from "react";
 import { Handle, Position } from "@xyflow/react";
 import type { NodeProps } from "@xyflow/react";
-import {
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Loader2,
-  X,
-} from "lucide-react";
+import { Check, Loader2, X } from "lucide-react";
 import { BaseNode } from "@/components/base/base-node";
 import { CockpitNodeCardContent } from "@/components/nodes/cockpit-node-card-content";
-import { getCockpitCardFrameClasses } from "@/lib/canvas/focus";
+import { DashedNodeBorder } from "@/components/nodes/dashed-node-border";
+import {
+  getCockpitCardFrameClasses,
+  getCockpitGhostBorderStrokeClass,
+} from "@/lib/canvas/focus";
 import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
 import type { CockpitFlowNode } from "@/types/canvas";
 
 function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
-  const toggleCollapseNode = useCockpitStore(
-    (state) => state.toggleCollapseNode,
-  );
   const setSelectedNodeId = useCockpitStore((state) => state.setSelectedNodeId);
   const setArchitectureFocusNodeId = useCockpitStore(
     (state) => state.setArchitectureFocusNodeId,
@@ -38,11 +33,10 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
     directChildCount = 0,
     internalChildCount = 0,
     isFocusedSubtreeRoot = false,
+    isFlowFocusCenter = false,
     isAncestor = false,
     parentFocusId = null,
     parentFocusName,
-    hiddenDescendantCount,
-    hasChildren = false,
     isRunning,
     ghostState,
     stagedChangeId = null,
@@ -83,11 +77,8 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
     internalChildCount > 0;
   const showArchAncestorJump =
     diagramView === "architecture" && isAncestor && internalChildCount > 0;
-  const showCollapseControl =
-    diagramView !== "architecture" &&
-    !isTopRoot &&
-    (hasChildren || node.collapsed || hiddenDescendantCount > 0);
   const showStagedActions = ghostState !== null && Boolean(stagedChangeId);
+  const ghostBorderStrokeClass = getCockpitGhostBorderStrokeClass(ghostState);
   const countTooltip =
     directChildCount > 0 && directChildCount !== internalChildCount
       ? `${directChildCount} direct, ${internalChildCount} total nodes`
@@ -97,13 +88,6 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
     layoutDirection === "DOWN" ? Position.Top : Position.Left;
   const sourcePosition =
     layoutDirection === "DOWN" ? Position.Bottom : Position.Right;
-
-  const handleToggleCollapse = (event: MouseEvent<HTMLButtonElement>) => {
-    event.stopPropagation();
-    if (event.detail > 1) return;
-    if (ghostState === "proposed") return;
-    void toggleCollapseNode(node.id);
-  };
 
   const handleDrillDown = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
@@ -178,6 +162,7 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
           className={cn(
             getCockpitCardFrameClasses({
               isRootCard,
+              isFlowFocusCenter,
               isAncestor,
               selected: Boolean(selected),
               isFocusTarget,
@@ -185,16 +170,17 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
               highlighted,
               ghostState,
             }),
-            isRootCard ? "h-51 w-88" : "h-34 w-70",
+            isAncestor ? "h-11 w-70" : isRootCard ? "h-51 w-88" : "h-34 w-70",
           )}
         >
           <CockpitNodeCardContent
             node={node}
             isRootCard={isRootCard}
             isTopRoot={isTopRoot}
+            compactHeaderOnly={isAncestor}
             isRunning={isRunning}
             ghostState={ghostState}
-            hasEndActions={showStagedActions}
+            hasEndActions={!isAncestor && showStagedActions}
             headerActions={
               <>
                 {showRootNodeCount && (
@@ -245,41 +231,10 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
                     <span>{internalChildCount}</span>
                   </button>
                 )}
-
-                {showCollapseControl && (
-                  <button
-                    type="button"
-                    onClick={handleToggleCollapse}
-                    onDoubleClick={handleStopDoubleClick}
-                    disabled={ghostState === "proposed"}
-                    aria-label={
-                      node.collapsed ? "Expand subtree" : "Collapse subtree"
-                    }
-                    title={
-                      node.collapsed ? "Expand subtree" : "Collapse subtree"
-                    }
-                    className={cn(
-                      "nodrag nopan inline-flex h-5 items-center gap-0.5 rounded-md border border-border bg-muted/70 px-1 text-[10px] font-medium text-muted-foreground transition-colors",
-                      ghostState !== "proposed" &&
-                        "cursor-pointer hover:bg-accent hover:text-accent-foreground",
-                      ghostState === "proposed" &&
-                        "cursor-not-allowed opacity-50",
-                    )}
-                  >
-                    {node.collapsed ? (
-                      <ChevronRight className="size-3" />
-                    ) : (
-                      <ChevronDown className="size-3" />
-                    )}
-                    {node.collapsed && hiddenDescendantCount > 0 && (
-                      <span>+{hiddenDescendantCount}</span>
-                    )}
-                  </button>
-                )}
               </>
             }
             footerActions={
-              showStagedActions ? (
+              !isAncestor && showStagedActions ? (
                 <div className="ml-auto flex shrink-0 items-center gap-1">
                   <button
                     type="button"
@@ -319,6 +274,9 @@ function CockpitNodeInner({ data, selected }: NodeProps<CockpitFlowNode>) {
               ) : undefined
             }
           />
+          {ghostBorderStrokeClass && (
+            <DashedNodeBorder strokeClassName={ghostBorderStrokeClass} />
+          )}
         </BaseNode>
       </div>
 

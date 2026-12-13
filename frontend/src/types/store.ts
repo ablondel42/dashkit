@@ -4,8 +4,8 @@ import type {
   CockpitTab,
   CreateProjectInput,
   DiagramViewId,
-  EdgeFilterMode,
   LayoutDirection,
+  LayoutMode,
   Project,
   ProjectSummary,
   QuestionAnswer,
@@ -43,8 +43,14 @@ export interface CockpitState {
   panelToggleRequest: PanelToggleRequest | null;
   diagramView: DiagramViewId;
   architectureFocusNodeId: string | null;
-  layoutDirection: LayoutDirection;
-  edgeFilter: EdgeFilterMode;
+  architectureExpandedAll: boolean;
+  flowFocusNodeId: string | null;
+  showFlowArrowheads: boolean;
+  showFlowEdgeLabels: boolean;
+  componentsLayoutMode: LayoutMode;
+  componentsLayoutDirection: LayoutDirection;
+  flowLayoutMode: LayoutMode;
+  flowLayoutDirection: LayoutDirection;
   runningNodeIds: Record<string, boolean>;
   clearedContextMarkers: Record<string, string>;
 
@@ -94,8 +100,14 @@ export interface CockpitState {
   requestTogglePanel: (panel: WorkspacePanelId) => void;
   setDiagramView: (view: DiagramViewId) => void;
   setArchitectureFocusNodeId: (nodeId: string | null) => void;
-  setLayoutDirection: (direction: LayoutDirection) => void;
-  setEdgeFilter: (mode: EdgeFilterMode) => void;
+  setArchitectureExpandedAll: (expanded: boolean) => void;
+  setFlowFocusNodeId: (nodeId: string | null) => void;
+  setShowFlowArrowheads: (show: boolean) => void;
+  setShowFlowEdgeLabels: (show: boolean) => void;
+  setComponentsLayoutMode: (mode: LayoutMode) => void;
+  setComponentsLayoutDirection: (direction: LayoutDirection) => void;
+  setFlowLayoutMode: (mode: LayoutMode) => void;
+  setFlowLayoutDirection: (direction: LayoutDirection) => void;
   clearError: () => void;
   disconnect: () => void;
 }

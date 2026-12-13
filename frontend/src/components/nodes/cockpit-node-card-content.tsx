@@ -14,6 +14,7 @@ interface CockpitNodeCardContentProps {
   node: GraphNode;
   isRootCard: boolean;
   isTopRoot: boolean;
+  compactHeaderOnly?: boolean;
   isRunning?: boolean;
   ghostState: GhostDiffKind | null;
   hasEndActions?: boolean;
@@ -25,6 +26,7 @@ export function CockpitNodeCardContent({
   node,
   isRootCard,
   isTopRoot,
+  compactHeaderOnly = false,
   isRunning = false,
   ghostState,
   hasEndActions = false,
@@ -37,8 +39,12 @@ export function CockpitNodeCardContent({
     <>
       <BaseNodeHeader
         className={cn(
-          "mb-0 shrink-0 gap-2 border-b border-border/60",
-          isRootCard ? "px-4 py-3.5" : "px-3 py-2.5",
+          compactHeaderOnly
+            ? "mb-0 flex h-full shrink-0 items-center gap-2 px-3 py-2"
+            : cn(
+                "mb-0 shrink-0 gap-2 border-b border-border/60",
+                isRootCard ? "px-4 py-3.5" : "px-3 py-2.5",
+              ),
         )}
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -102,44 +108,46 @@ export function CockpitNodeCardContent({
         </div>
       </BaseNodeHeader>
 
-      <BaseNodeContent
-        className={cn(
-          "flex min-h-0 flex-1 flex-col justify-between overflow-hidden",
-          isRootCard ? "gap-3 px-4 py-3.5" : "gap-2 px-3 py-2.5",
-        )}
-      >
-        {hasDescription ? (
-          <p
-            className={cn(
-              isRootCard
-                ? "line-clamp-4 text-[13px] leading-relaxed"
-                : "line-clamp-2 text-xs leading-relaxed",
-              "min-h-0 text-muted-foreground",
-            )}
-          >
-            {node.description}
-          </p>
-        ) : (
-          <span
-            className="text-[11px] italic text-muted-foreground/50"
-            aria-hidden="true"
-          >
-            No description yet
-          </span>
-        )}
+      {!compactHeaderOnly && (
+        <BaseNodeContent
+          className={cn(
+            "flex min-h-0 flex-1 flex-col justify-between overflow-hidden",
+            isRootCard ? "gap-3 px-4 py-3.5" : "gap-2 px-3 py-2.5",
+          )}
+        >
+          {hasDescription ? (
+            <p
+              className={cn(
+                isRootCard
+                  ? "line-clamp-4 text-[13px] leading-relaxed"
+                  : "line-clamp-2 text-xs leading-relaxed",
+                "min-h-0 text-muted-foreground",
+              )}
+            >
+              {node.description}
+            </p>
+          ) : (
+            <span
+              className="text-[11px] italic text-muted-foreground/50"
+              aria-hidden="true"
+            >
+              No description yet
+            </span>
+          )}
 
-        {(node.tags.length > 0 || footerActions) && (
-          <div className="flex h-5 shrink-0 items-center justify-between gap-2">
-            <SingleLineTags
-              tags={node.tags}
-              isExpandedWidth={isRootCard}
-              hasEndActions={hasEndActions}
-              className="min-w-0 flex-1"
-            />
-            {footerActions}
-          </div>
-        )}
-      </BaseNodeContent>
+          {(node.tags.length > 0 || footerActions) && (
+            <div className="flex h-5 shrink-0 items-center justify-between gap-2">
+              <SingleLineTags
+                tags={node.tags}
+                isExpandedWidth={isRootCard}
+                hasEndActions={hasEndActions}
+                className="min-w-0 flex-1"
+              />
+              {footerActions}
+            </div>
+          )}
+        </BaseNodeContent>
+      )}
     </>
   );
 }

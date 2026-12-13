@@ -1,4 +1,4 @@
-import { Loader2, Plus } from "lucide-react";
+import { GraphPath, Loader2, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 const SUB_NODE_RECTS: ReadonlyArray<readonly [number, number]> = [
@@ -168,6 +168,42 @@ export function EmptyProjectCanvasOverlay({
           </p>
         </div>
         <GetStartedPromptButton onGetStarted={onGetStarted} />
+      </div>
+    </div>
+  );
+}
+
+interface EmptyFlowGraphOverlayProps {
+  onSwitchToComponents: () => void;
+}
+
+export function EmptyFlowGraphOverlay({
+  onSwitchToComponents,
+}: EmptyFlowGraphOverlayProps) {
+  return (
+    <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6">
+      <div className="pointer-events-auto flex max-w-xs flex-col items-center gap-3 rounded-xl border border-border/80 bg-card/90 p-5 text-center shadow-xs backdrop-blur-xs">
+        <span className="flex size-10 items-center justify-center rounded-lg border border-border bg-muted/50 text-muted-foreground">
+          <GraphPath className="size-5" />
+        </span>
+        <div className="space-y-1">
+          <p className="text-xs font-medium text-foreground">
+            No flow connections yet
+          </p>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Switch to Components to browse the hierarchy, or ask the agent to
+            connect data flows.
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          className="cursor-pointer text-xs"
+          onClick={onSwitchToComponents}
+        >
+          <span>View Components</span>
+        </Button>
       </div>
     </div>
   );

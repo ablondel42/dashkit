@@ -2,7 +2,7 @@ import asyncio
 import json
 import os
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 from acp import PROTOCOL_VERSION, Agent, Client, run_agent
@@ -53,7 +53,7 @@ def _extract_mcp_text(result: Any) -> str:
     return "\n".join(parts)
 
 
-class MockACPAgent(Agent):
+class MockACPAgent:
     def __init__(self) -> None:
         self._conn: Client | None = None
         self._sessions: dict[str, _MockSession] = {}
@@ -592,7 +592,7 @@ class MockACPAgent(Agent):
 
 
 def main() -> None:
-    asyncio.run(run_agent(MockACPAgent()))
+    asyncio.run(run_agent(cast(Agent, MockACPAgent())))
 
 
 if __name__ == "__main__":

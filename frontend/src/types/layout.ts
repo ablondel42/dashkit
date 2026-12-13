@@ -2,12 +2,10 @@ import type { Edge, Node, Position } from "@xyflow/react";
 import type {
   CockpitEdgeData,
   CockpitNodeData,
-  DiagramViewId,
   GhostDiffKind,
   GraphEdge,
   GraphNode,
   LayoutDirection,
-  MiniSatelliteNodeData,
   NodeKind,
 } from "@/types/cockpit";
 
@@ -18,6 +16,7 @@ export interface PreviewNode extends GraphNode {
 
 export interface PreviewEdge extends GraphEdge {
   ghostState: GhostDiffKind | null;
+  bidirectional?: boolean;
 }
 
 export interface PreviewGraph {
@@ -55,12 +54,6 @@ export interface FloatingEdgeParams {
   targetPos: Position;
 }
 
-export interface SatellitePlacement {
-  dx: number;
-  dy: number;
-  phi: number;
-}
-
 export interface LocalBounds {
   minX: number;
   maxX: number;
@@ -75,43 +68,27 @@ export interface ViewportBounds {
   height: number;
 }
 
-export interface SatelliteEntranceSchedule {
+export interface NodeEntranceSchedule {
   nodeDelayMs: number;
   nodeDurationMs: number;
 }
 
 export interface RadialLayoutOptions<
-  TSatNode extends Node<MiniSatelliteNodeData> = Node<
-    MiniSatelliteNodeData,
-    "miniSatellite"
-  >,
   TNode extends Node<CockpitNodeData> = Node<CockpitNodeData>,
 > {
-  satellitesByParentId?: Map<string, TSatNode[]>;
   ancestorNodes?: TNode[];
   directionAngle?: number | null;
-  parentRemainingVisibleMsById?: Map<string, number>;
-  preservedRingSchedules?: Map<string, SatelliteEntranceSchedule>;
-  preservedSatelliteSchedules?: Map<string, SatelliteEntranceSchedule>;
+  preservedRingSchedules?: Map<string, NodeEntranceSchedule>;
   isLiveGeneration?: boolean;
+  centerGapX?: number;
+  centerGapY?: number;
 }
 
 export interface RadialLayoutResult<
   TNode extends Node = Node<CockpitNodeData>,
   TEdge extends Edge<CockpitEdgeData> = Edge<CockpitEdgeData>,
 > extends ElkLayoutResult<TNode, TEdge> {
-  parentVisibleDurationById: Map<string, number>;
-  ringSchedulesById: Map<string, SatelliteEntranceSchedule>;
-  satelliteSchedulesById: Map<string, SatelliteEntranceSchedule>;
-}
-
-export interface DiagramViewMeta {
-  id: DiagramViewId;
-  label: string;
-  shortLabel: string;
-  description: string;
-  supportsDirection: boolean;
-  supportsEdgeFilter: boolean;
+  ringSchedulesById: Map<string, NodeEntranceSchedule>;
 }
 
 export interface ArchitectureBreadcrumb {
@@ -124,6 +101,7 @@ export interface ArchitectureProjection {
   systemNode: PreviewNode | null;
   focusNode: PreviewNode | null;
   isSubtree: boolean;
+  isExpandedAll: boolean;
   fallbackTriggered: boolean;
   breadcrumbs: ArchitectureBreadcrumb[];
   ancestors: PreviewNode[];
@@ -133,9 +111,17 @@ export interface ArchitectureProjection {
   rootHasChildren: boolean;
   directChildCountById: Map<string, number>;
   internalChildCountById: Map<string, number>;
-  directChildrenById: Map<string, PreviewNode[]>;
-  satelliteEdgesByParentId: Map<string, PreviewEdge[]>;
-  ancestorSiblingsById: Map<string, PreviewNode[]>;
-  ancestorSatelliteEdgesById: Map<string, PreviewEdge[]>;
   edges: PreviewEdge[];
+}
+
+export interface FlowOverviewProjection {
+  nodes: PreviewNode[];
+  edges: PreviewEdge[];
+}
+
+export interface FlowFocusProjection {
+  focusNode: PreviewNode | null;
+  neighbors: PreviewNode[];
+  edges: PreviewEdge[];
+  fallbackTriggered: boolean;
 }

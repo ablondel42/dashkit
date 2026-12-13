@@ -67,6 +67,8 @@ export function createProjectActions(
         runningNodeIds: {},
         canvasFocusNodeId: null,
         architectureFocusNodeId: null,
+        architectureExpandedAll: false,
+        flowFocusNodeId: null,
       });
 
       try {
@@ -79,6 +81,8 @@ export function createProjectActions(
           selectedNodeId: resolveSelectedNodeId(project, state.selectedNodeId),
           canvasFocusNodeId: null,
           architectureFocusNodeId: null,
+          architectureExpandedAll: false,
+          flowFocusNodeId: null,
           runningNodeIds: deriveRunningNodeIds(project.promptHistory),
           loading: false,
           error: null,
@@ -107,6 +111,8 @@ export function createProjectActions(
           selectedNodeId: resolveSelectedNodeId(project, null),
           canvasFocusNodeId: null,
           architectureFocusNodeId: null,
+          architectureExpandedAll: false,
+          flowFocusNodeId: null,
           runningNodeIds: {},
           loading: false,
           error: null,
@@ -140,6 +146,10 @@ export function createProjectActions(
           architectureFocusNodeId: isActive
             ? null
             : state.architectureFocusNodeId,
+          architectureExpandedAll: isActive
+            ? false
+            : state.architectureExpandedAll,
+          flowFocusNodeId: isActive ? null : state.flowFocusNodeId,
         }));
         if (isActive && remaining.length > 0) {
           await get().selectProject(remaining[0].id);

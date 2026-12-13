@@ -38,10 +38,7 @@ _OptionalConciseNodeName = Annotated[
 _CreatedNodeKind = Annotated[
     Literal["component"],
     Field(
-        description=(
-            "Node kind. Always 'component' (use container_type for C4 categories: "
-            "frontend, service, database, queue, or external)."
-        ),
+        description="Node kind. Always 'component'.",
         json_schema_extra={"enum": ["component"]},
     ),
 ]
@@ -49,8 +46,8 @@ _OptionalContainerType = Annotated[
     ContainerType | None,
     Field(
         description=(
-            "Optional C4 container category: frontend (web/mobile/desktop), service, database, "
-            "queue, or external."
+            "Optional coarse category metadata: frontend, service, database, queue, or external. "
+            "Never use this to flatten ownership hierarchy."
         )
     ),
 ]
@@ -161,17 +158,21 @@ class _ReportingMCPServer(MCPServer):
 server = _ReportingMCPServer(
     name="dashkit",
     instructions=(
-        "Graph architecture tools for Dashkit. Read the current projected graph with "
-        "get_graph. Always keep component names concise and scannable (2-4 words max, "
-        "putting technologies and details in description or tags). Propose changes via "
-        "stage_* (kind='component', container_type one of frontend, service, database, "
-        "queue, or external), wire relation (Flow) edges directly to functional "
-        "subcomponents and leaf nodes as well as top-level containers, and remove stale "
-        "preview items via unstage_changes. In read-only Plan/Grill mode, stage_* tools are "
-        "disabled — use ask_question and save_plan. In interactive Reconciliation mode on "
-        "committed graphs, stage live preview diffs with stage_*, align ambiguities via "
-        "ask_question, refine via unstage_changes, and publish the diff summary via "
-        "save_reconciliation."
+        "Graph architecture tools for Dashkit. Read the current projected graph with get_graph. "
+        "Keep component names concise and scannable (2-4 words max, putting technologies and "
+        "details in description or tags). Model parent_id as real module/layout ownership at "
+        "natural depth (typically 3-5 levels: e.g. Root -> App Shell -> Main Workspace -> Views "
+        "-> Sections -> Widgets, with cross-cutting non-UI modules and an optional External "
+        "Services branch as siblings under root). Keep container_type optional metadata only. "
+        "Reparent existing nodes or subtrees via stage_update_node(node_id=..., parent_id=...) "
+        "instead of deleting and recreating. Wire directed producer->consumer relation (Flow) "
+        "edges directly to functional subcomponents and leaf nodes without redundant roll-ups "
+        "onto pure layout wrappers unless stateful. Remove stale preview items via "
+        "unstage_changes. In read-only Plan/Grill mode, stage_* tools are disabled — use "
+        "ask_question and save_plan (opening with an indented parent -> child hierarchy tree). "
+        "In interactive Reconciliation mode on committed graphs, stage live preview diffs with "
+        "stage_*, align ambiguities via ask_question, refine via unstage_changes, and publish "
+        "the diff summary via save_reconciliation."
     ),
 )
 
@@ -227,10 +228,11 @@ async def get_graph() -> str:
 @server.tool(
     description=(
         "Stage creation of a new component node (and optional parent hierarchy link). Always "
-        "use kind='component', and classify nodes via optional container_type (frontend, "
-        "service, database, queue, or external). On an empty graph, omit parent_id to create "
-        "the root component; once a root exists, omit parent_id to attach under the focused "
-        "node (or root) or pass an explicit parent_id."
+        "use kind='component'. Set parent_id to the node's real layout region or module owner "
+        "at any depth rather than flattening peer components directly under root. On an empty "
+        "graph, omit parent_id to create the root component; once a root exists, omit parent_id "
+        "to attach under the focused node (or root) or pass an explicit parent_id. Optional "
+        "container_type is metadata only."
     )
 )
 async def stage_create_node(
@@ -277,8 +279,10 @@ async def stage_create_node(
 
 @server.tool(
     description=(
-        "Stage updates to an existing committed or staged node's metadata. "
-        "Optional container_type: frontend, service, database, queue, or external."
+        "Stage updates to an existing committed or staged node's metadata or hierarchy parent. "
+        "Pass parent_id to reparent or move an existing node or subtree cleanly without deleting "
+        "and recreating it. Optional container_type: frontend, service, database, queue, or "
+        "external."
     )
 )
 async def stage_update_node(
@@ -337,9 +341,9 @@ async def stage_delete_node(
         "Stage a directed hierarchy or relation edge between two nodes. "
         "Relation edges must follow Producer -> Consumer data/event flow "
         "(source_id -> target_id); stage both directions for genuinely two-way links. "
-        "Also wire relation edges directly to functional subcomponents and leaf nodes "
-        "(not only their parent containers) so every subcomponent shows what sends data "
-        "to or from it, without speculative cross-wiring onto unrelated nodes."
+        "Wire relation edges directly at the true producer/consumer level down to functional "
+        "subcomponents and leaf nodes, and skip redundant roll-ups onto pure layout wrappers "
+        "unless the wrapper itself consumes state or enforces guards."
     )
 )
 async def stage_connect_nodes(
@@ -515,7 +519,9 @@ async def ask_question(questions: list[_QuestionInput]) -> str:
 @server.tool(
     description=(
         "Save or update the Markdown architecture plan in Plan mode so the user can review "
-        "it and click Proceed to stage the architecture."
+        "it and click Proceed to stage the architecture. Begin markdown with an explicit "
+        "indented parent -> child component hierarchy tree at full ownership depth before "
+        "component specs and flows."
     )
 )
 async def save_plan(title: str, markdown: str) -> str:

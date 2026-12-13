@@ -39,6 +39,7 @@ export function CockpitWorkspace() {
   const setRightPanelOpen = useCockpitStore((state) => state.setRightPanelOpen);
   const activeTab = useCockpitStore((state) => state.activeTab);
   const setActiveTab = useCockpitStore((state) => state.setActiveTab);
+  const setDiagramView = useCockpitStore((state) => state.setDiagramView);
 
   const horizontalLayout = useDefaultLayout({
     id: "dashkit-workspace-horizontal-v2",
@@ -184,21 +185,32 @@ export function CockpitWorkspace() {
 
   const handleActivityBarSelect = useCallback(
     (tab: CockpitTab) => {
+      const syncViewForTab = (nextTab: CockpitTab) => {
+        if (nextTab === "inspector") {
+          setDiagramView("architecture");
+        } else if (nextTab === "connections") {
+          setDiagramView("graph");
+        }
+      };
+
       const panel = leftPanelRef.current;
       if (!panel) {
         setActiveTab(tab);
+        syncViewForTab(tab);
         return;
       }
       if (panel.isCollapsed()) {
         setActiveTab(tab);
+        syncViewForTab(tab);
         panel.expand();
       } else if (activeTab === tab) {
         panel.collapse();
       } else {
         setActiveTab(tab);
+        syncViewForTab(tab);
       }
     },
-    [activeTab, leftPanelRef, setActiveTab],
+    [activeTab, leftPanelRef, setActiveTab, setDiagramView],
   );
 
   return (

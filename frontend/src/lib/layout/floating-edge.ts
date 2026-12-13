@@ -1,9 +1,11 @@
 import { Position } from "@xyflow/react";
 import type { InternalNode } from "@xyflow/react";
 import {
+  ANCESTOR_NODE_HEIGHT,
+  ANCESTOR_NODE_WIDTH,
   DEFAULT_NODE_HEIGHT,
   DEFAULT_NODE_WIDTH,
-  MINI_SATELLITE_SIZE,
+  GRAPH_NODE_CORNER_RADIUS,
   ROOT_NODE_HEIGHT,
   ROOT_NODE_WIDTH,
 } from "@/constants/layout";
@@ -15,29 +17,91 @@ function getInternalNodeDimensions(node: InternalNode): {
   width: number;
   height: number;
 } {
-  if (node.type === "miniSatellite") {
-    return {
-      width: resolveDimension(
-        node.measured?.width ?? node.width,
-        MINI_SATELLITE_SIZE,
-      ),
-      height: resolveDimension(
-        node.measured?.height ?? node.height,
-        MINI_SATELLITE_SIZE,
-      ),
-    };
-  }
   const data = node.data as Partial<CockpitNodeData> | undefined;
+  const isAncestor = Boolean(data?.isAncestor);
   const isRootCard =
-    !data?.node?.parentId || Boolean(data?.isFocusedSubtreeRoot);
-  const fallbackWidth = isRootCard ? ROOT_NODE_WIDTH : DEFAULT_NODE_WIDTH;
-  const fallbackHeight = isRootCard ? ROOT_NODE_HEIGHT : DEFAULT_NODE_HEIGHT;
+    !isAncestor &&
+    (!data?.node?.parentId || Boolean(data?.isFocusedSubtreeRoot));
+  const fallbackWidth = isAncestor
+    ? ANCESTOR_NODE_WIDTH
+    : isRootCard
+      ? ROOT_NODE_WIDTH
+      : DEFAULT_NODE_WIDTH;
+  const fallbackHeight = isAncestor
+    ? ANCESTOR_NODE_HEIGHT
+    : isRootCard
+      ? ROOT_NODE_HEIGHT
+      : DEFAULT_NODE_HEIGHT;
   return {
     width: resolveDimension(node.measured?.width ?? node.width, fallbackWidth),
     height: resolveDimension(
       node.measured?.height ?? node.height,
       fallbackHeight,
     ),
+  };
+}
+
+export function getOffsetRoundedRectBorderPoint(
+  centerX: number,
+  centerY: number,
+  width: number,
+  height: number,
+  radius: number,
+  offsetX: number,
+  offsetY: number,
+  dirX: number,
+  dirY: number,
+): EdgeRoutePoint {
+  const halfW = width / 2;
+  const halfH = height / 2;
+  const dist = Math.hypot(dirX, dirY);
+  if (dist < 1e-6) {
+    return { x: centerX, y: centerY };
+  }
+
+  const vx = dirX / dist;
+  const vy = dirY / dist;
+  const maxOx = Math.max(0, halfW - 1);
+  const maxOy = Math.max(0, halfH - 1);
+  const ox = Math.max(-maxOx, Math.min(maxOx, offsetX));
+  const oy = Math.max(-maxOy, Math.min(maxOy, offsetY));
+
+  const tx =
+    vx > 1e-6
+      ? (halfW - ox) / vx
+      : vx < -1e-6
+        ? (-halfW - ox) / vx
+        : Number.POSITIVE_INFINITY;
+  const ty =
+    vy > 1e-6
+      ? (halfH - oy) / vy
+      : vy < -1e-6
+        ? (-halfH - oy) / vy
+        : Number.POSITIVE_INFINITY;
+  const tRect = Math.max(0, Math.min(tx, ty));
+  const r = Math.min(Math.max(0, radius), halfW, halfH);
+
+  if (r > 0) {
+    const px = ox + vx * tRect;
+    const py = oy + vy * tRect;
+    if (Math.abs(px) > halfW - r && Math.abs(py) > halfH - r) {
+      const cx = Math.sign(px) * (halfW - r);
+      const cy = Math.sign(py) * (halfH - r);
+      const fx = ox - cx;
+      const fy = oy - cy;
+      const b = fx * vx + fy * vy;
+      const c = fx * fx + fy * fy - r * r;
+      const tCorner = Math.max(0, -b + Math.sqrt(Math.max(0, b * b - c)));
+      return {
+        x: centerX + ox + vx * tCorner,
+        y: centerY + oy + vy * tCorner,
+      };
+    }
+  }
+
+  return {
+    x: centerX + ox + vx * tRect,
+    y: centerY + oy + vy * tRect,
   };
 }
 
@@ -50,66 +114,118 @@ export function getRoundedRectBorderPoint(
   toCenterX: number,
   toCenterY: number,
 ): EdgeRoutePoint {
-  const halfW = fromWidth / 2;
-  const halfH = fromHeight / 2;
-  const dx = toCenterX - fromCenterX;
-  const dy = toCenterY - fromCenterY;
+  return getOffsetRoundedRectBorderPoint(
+    fromCenterX,
+    fromCenterY,
+    fromWidth,
+    fromHeight,
+    fromRadius,
+    0,
+    0,
+    toCenterX - fromCenterX,
+    toCenterY - fromCenterY,
+  );
+}
+
+export interface StraightBox {
+  cx: number;
+  cy: number;
+  width: number;
+  height: number;
+  cornerRadius: number;
+}
+
+export function computeParallelStraightEndpoints(params: {
+  srcBox: StraightBox;
+  dstBox: StraightBox;
+  sourceId: string;
+  targetId: string;
+  parallelIndex?: number;
+  parallelCount?: number;
+}): {
+  sx: number;
+  sy: number;
+  tx: number;
+  ty: number;
+  ux: number;
+  uy: number;
+} {
+  const {
+    srcBox,
+    dstBox,
+    sourceId,
+    targetId,
+    parallelIndex = 0,
+    parallelCount = 1,
+  } = params;
+  const dx = dstBox.cx - srcBox.cx;
+  const dy = dstBox.cy - srcBox.cy;
   const dist = Math.hypot(dx, dy);
   if (dist < 1e-6) {
-    return { x: fromCenterX, y: fromCenterY };
+    return {
+      sx: srcBox.cx,
+      sy: srcBox.cy,
+      tx: dstBox.cx,
+      ty: dstBox.cy,
+      ux: 1,
+      uy: 0,
+    };
   }
 
   const ux = dx / dist;
   const uy = dy / dist;
-  const ax = Math.abs(ux);
-  const ay = Math.abs(uy);
-  const tRect = Math.min(
-    ax > 1e-6 ? halfW / ax : Number.POSITIVE_INFINITY,
-    ay > 1e-6 ? halfH / ay : Number.POSITIVE_INFINITY,
-  );
-  const r = Math.min(Math.max(0, fromRadius), halfW, halfH);
+  const count = Math.max(1, parallelCount);
+  let offset = 0;
 
-  if (r > 0) {
-    const px = ax * tRect;
-    const py = ay * tRect;
-    const cx = halfW - r;
-    const cy = halfH - r;
-
-    if (px > cx && py > cy) {
-      const b = ax * cx + ay * cy;
-      const c = cx * cx + cy * cy - r * r;
-      const tCorner = b + Math.sqrt(Math.max(0, b * b - c));
-      return {
-        x: fromCenterX + ux * tCorner,
-        y: fromCenterY + uy * tCorner,
-      };
-    }
+  if (count > 1) {
+    const canonicalSign = sourceId < targetId ? 1 : -1;
+    const spacing = count === 2 ? 22 : 16;
+    const rawOffset = (parallelIndex - (count - 1) / 2) * spacing;
+    const maxOffset = Math.max(
+      0,
+      Math.min(srcBox.width, srcBox.height, dstBox.width, dstBox.height) / 2 -
+        Math.max(srcBox.cornerRadius, dstBox.cornerRadius) -
+        10,
+    );
+    offset = Math.max(-maxOffset, Math.min(maxOffset, rawOffset)) * canonicalSign;
   }
 
-  return {
-    x: fromCenterX + ux * tRect,
-    y: fromCenterY + uy * tRect,
-  };
-}
+  const nx = -uy;
+  const ny = ux;
+  const ox = nx * offset;
+  const oy = ny * offset;
 
-function getNodeBorderIntersection(
-  fromNode: InternalNode,
-  toNode: InternalNode,
-): EdgeRoutePoint {
-  const { width: fromW, height: fromH } = getInternalNodeDimensions(fromNode);
-  const { width: toW, height: toH } = getInternalNodeDimensions(toNode);
-  const fromPos = fromNode.internals.positionAbsolute;
-  const toPos = toNode.internals.positionAbsolute;
-
-  return getRoundedRectBorderPoint(
-    fromPos.x + fromW / 2,
-    fromPos.y + fromH / 2,
-    fromW,
-    fromH,
-    fromNode.type === "miniSatellite" ? 10 : 0,
-    toPos.x + toW / 2,
-    toPos.y + toH / 2,
+  const sPt = getOffsetRoundedRectBorderPoint(
+    srcBox.cx,
+    srcBox.cy,
+    srcBox.width,
+    srcBox.height,
+    srcBox.cornerRadius,
+    ox,
+    oy,
+    ux,
+    uy,
   );
+  const tPt = getOffsetRoundedRectBorderPoint(
+    dstBox.cx,
+    dstBox.cy,
+    dstBox.width,
+    dstBox.height,
+    dstBox.cornerRadius,
+    ox,
+    oy,
+    -ux,
+    -uy,
+  );
+
+  return {
+    sx: sPt.x,
+    sy: sPt.y,
+    tx: tPt.x,
+    ty: tPt.y,
+    ux,
+    uy,
+  };
 }
 
 function getClosestBorderPosition(
@@ -141,19 +257,102 @@ function getClosestBorderPosition(
   return closest;
 }
 
+export function computeParallelStraightLabelPoint(params: {
+  sx: number;
+  sy: number;
+  tx: number;
+  ty: number;
+  sourceId: string;
+  targetId: string;
+  parallelIndex?: number;
+  parallelCount?: number;
+}): EdgeRoutePoint {
+  const {
+    sx,
+    sy,
+    tx,
+    ty,
+    sourceId,
+    targetId,
+    parallelIndex = 0,
+    parallelCount = 1,
+  } = params;
+  const dx = tx - sx;
+  const dy = ty - sy;
+  const len = Math.hypot(dx, dy);
+  if (parallelCount <= 1 || len < 1e-6) {
+    return { x: (sx + tx) / 2, y: (sy + ty) / 2 };
+  }
+
+  const isForward = sourceId < targetId;
+  const ux = dx / len;
+  const uy = dy / len;
+  const ucx = isForward ? ux : -ux;
+  const ucy = isForward ? uy : -uy;
+  const ncx = -ucy;
+  const ncy = ucx;
+
+  const slot = parallelIndex - (parallelCount - 1) / 2;
+  const staggerSign = ucy * ncy >= 0 ? 1 : -1;
+  const maxStagger = parallelCount === 2 ? 0.22 : 0.28;
+  const step = (2 * maxStagger) / (parallelCount - 1);
+  const tCanonical = 0.5 + slot * step * staggerSign;
+  const rawT = isForward ? tCanonical : 1 - tCanonical;
+  const padT = Math.min(0.32, 26 / len);
+  const t = Math.max(padT, Math.min(1 - padT, rawT));
+  const outward = (slot === 0 ? 0 : Math.sign(slot)) * 7 * Math.abs(ncy);
+
+  return {
+    x: sx + dx * t + ncx * outward,
+    y: sy + dy * t + ncy * outward,
+  };
+}
+
+export function getParallelFloatingEdgeParams(
+  source: InternalNode,
+  target: InternalNode,
+  parallelIndex = 0,
+  parallelCount = 1,
+): FloatingEdgeParams {
+  const { width: srcW, height: srcH } = getInternalNodeDimensions(source);
+  const { width: dstW, height: dstH } = getInternalNodeDimensions(target);
+  const srcPos = source.internals.positionAbsolute;
+  const dstPos = target.internals.positionAbsolute;
+
+  const { sx, sy, tx, ty } = computeParallelStraightEndpoints({
+    srcBox: {
+      cx: srcPos.x + srcW / 2,
+      cy: srcPos.y + srcH / 2,
+      width: srcW,
+      height: srcH,
+      cornerRadius: GRAPH_NODE_CORNER_RADIUS,
+    },
+    dstBox: {
+      cx: dstPos.x + dstW / 2,
+      cy: dstPos.y + dstH / 2,
+      width: dstW,
+      height: dstH,
+      cornerRadius: GRAPH_NODE_CORNER_RADIUS,
+    },
+    sourceId: source.id,
+    targetId: target.id,
+    parallelIndex,
+    parallelCount,
+  });
+
+  return {
+    sx,
+    sy,
+    tx,
+    ty,
+    sourcePos: getClosestBorderPosition(source, { x: sx, y: sy }),
+    targetPos: getClosestBorderPosition(target, { x: tx, y: ty }),
+  };
+}
+
 export function getFloatingEdgeParams(
   source: InternalNode,
   target: InternalNode,
 ): FloatingEdgeParams {
-  const sourcePoint = getNodeBorderIntersection(source, target);
-  const targetPoint = getNodeBorderIntersection(target, source);
-
-  return {
-    sx: sourcePoint.x,
-    sy: sourcePoint.y,
-    tx: targetPoint.x,
-    ty: targetPoint.y,
-    sourcePos: getClosestBorderPosition(source, sourcePoint),
-    targetPos: getClosestBorderPosition(target, targetPoint),
-  };
+  return getParallelFloatingEdgeParams(source, target, 0, 1);
 }

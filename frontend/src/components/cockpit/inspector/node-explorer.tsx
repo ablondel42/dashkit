@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, ChevronsDownUp, ChevronsUpDown } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -12,22 +12,21 @@ import type { PreviewNode } from "@/types/layout";
 interface NodeExplorerProps {
   nodes: PreviewNode[];
   selectedNodeId: string;
+  focusedNodeId: string | null;
+  expandedAll: boolean;
   onSelectNode: (
     node: PreviewNode,
     hasChildren: boolean,
     isExpanding: boolean,
   ) => void;
-}
-
-interface NodeExplorerBulkCommand {
-  open: boolean;
-  seq: number;
-  includeRoots: boolean;
+  onToggleAll?: (expanded: boolean) => void;
 }
 
 interface NodeExplorerTree {
   roots: PreviewNode[];
   childrenByParent: Map<string, PreviewNode[]>;
+  parentById: Map<string, string>;
+  branchIds: Set<string>;
   activeCount: number;
   hasRootBranches: boolean;
   hasNestedBranches: boolean;
@@ -47,11 +46,13 @@ function buildNodeExplorerTree(nodes: PreviewNode[]): NodeExplorerTree {
   }
 
   const childrenByParent = new Map<string, PreviewNode[]>();
+  const parentById = new Map<string, string>();
   const roots: PreviewNode[] = [];
 
   for (const node of activeNodes) {
     const parentId = node.parentId?.trim() || null;
     if (parentId && parentId !== node.id && activeById.has(parentId)) {
+      parentById.set(node.id, parentId);
       const bucket = childrenByParent.get(parentId);
       if (bucket) {
         bucket.push(node);
@@ -63,8 +64,12 @@ function buildNodeExplorerTree(nodes: PreviewNode[]): NodeExplorerTree {
     }
   }
 
-  for (const bucket of childrenByParent.values()) {
+  const branchIds = new Set<string>();
+  for (const [parentId, bucket] of childrenByParent) {
     bucket.sort(compareNodesByName);
+    if (bucket.length > 0) {
+      branchIds.add(parentId);
+    }
   }
 
   roots.sort((left, right) => {
@@ -103,10 +108,49 @@ function buildNodeExplorerTree(nodes: PreviewNode[]): NodeExplorerTree {
   return {
     roots,
     childrenByParent,
+    parentById,
+    branchIds,
     activeCount: activeNodes.length,
     hasRootBranches,
     hasNestedBranches,
   };
+}
+
+function computeSyncedExpandedIds(
+  tree: NodeExplorerTree,
+  focusedNodeId: string | null,
+  selectedNodeId: string,
+  expandedAll: boolean,
+): Set<string> {
+  if (expandedAll) {
+    return new Set(tree.branchIds);
+  }
+
+  const expanded = new Set<string>();
+  for (const root of tree.roots) {
+    if (tree.branchIds.has(root.id)) {
+      expanded.add(root.id);
+    }
+  }
+
+  const addPath = (startId: string | null, includeStart: boolean): void => {
+    if (!startId) return;
+    const visited = new Set<string>();
+    let currentId: string | undefined = includeStart
+      ? startId
+      : tree.parentById.get(startId);
+    while (currentId && !visited.has(currentId)) {
+      visited.add(currentId);
+      if (tree.branchIds.has(currentId)) {
+        expanded.add(currentId);
+      }
+      currentId = tree.parentById.get(currentId);
+    }
+  };
+
+  addPath(focusedNodeId, true);
+  addPath(selectedNodeId, false);
+  return expanded;
 }
 
 interface NodeExplorerItemProps {
@@ -115,7 +159,8 @@ interface NodeExplorerItemProps {
   visited: ReadonlySet<string>;
   childrenByParent: Map<string, PreviewNode[]>;
   selectedNodeId: string;
-  bulkCommand: NodeExplorerBulkCommand | null;
+  expandedIds: ReadonlySet<string>;
+  onToggleNode: (nodeId: string, nextOpen: boolean) => void;
   onSelectNode: (
     node: PreviewNode,
     hasChildren: boolean,
@@ -129,30 +174,28 @@ function NodeExplorerItem({
   visited,
   childrenByParent,
   selectedNodeId,
-  bulkCommand,
+  expandedIds,
+  onToggleNode,
   onSelectNode,
 }: NodeExplorerItemProps) {
-  const [localToggle, setLocalToggle] = useState<{
-    seq: number;
-    open: boolean;
-  }>({ seq: 0, open: depth === 0 });
+  const leafRef = useRef<HTMLButtonElement | null>(null);
+  const branchRef = useRef<HTMLButtonElement | null>(null);
 
   const children = (childrenByParent.get(node.id) ?? []).filter(
     (child) => !visited.has(child.id),
   );
   const hasChildren = children.length > 0;
   const isSelected = node.id === selectedNodeId;
+  const open = expandedIds.has(node.id);
 
-  const commandSeq = bulkCommand?.seq ?? 0;
-  let open = depth === 0;
-  if (localToggle.seq === commandSeq) {
-    open = localToggle.open;
-  } else if (bulkCommand) {
-    open = depth === 0 ? (bulkCommand.includeRoots ? bulkCommand.open : true) : bulkCommand.open;
-  }
+  useEffect(() => {
+    if (!isSelected) return;
+    const targetEl = hasChildren ? branchRef.current : leafRef.current;
+    targetEl?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [hasChildren, isSelected]);
 
   const handleOpenChange = (nextOpen: boolean): void => {
-    setLocalToggle({ seq: commandSeq, open: nextOpen });
+    onToggleNode(node.id, nextOpen);
   };
 
   const handleSelect = (): void => {
@@ -165,6 +208,7 @@ function NodeExplorerItem({
   if (!hasChildren) {
     return (
       <button
+        ref={leafRef}
         type="button"
         onClick={handleSelect}
         title={`Select ${node.name}`}
@@ -189,8 +233,13 @@ function NodeExplorerItem({
   }
 
   return (
-    <Collapsible open={open} onOpenChange={handleOpenChange} className="space-y-0.5">
+    <Collapsible
+      open={open}
+      onOpenChange={handleOpenChange}
+      className="space-y-0.5"
+    >
       <CollapsibleTrigger
+        ref={branchRef}
         onClick={handleSelect}
         aria-label={`Select and toggle ${node.name} children`}
         title={open ? `Collapse ${node.name}` : `Expand ${node.name}`}
@@ -230,7 +279,8 @@ function NodeExplorerItem({
                 visited={nextVisited}
                 childrenByParent={childrenByParent}
                 selectedNodeId={selectedNodeId}
-                bulkCommand={bulkCommand}
+                expandedIds={expandedIds}
+                onToggleNode={onToggleNode}
                 onSelectNode={onSelectNode}
               />
             ))}
@@ -244,40 +294,70 @@ function NodeExplorerItem({
 export function NodeExplorer({
   nodes,
   selectedNodeId,
+  focusedNodeId,
+  expandedAll,
   onSelectNode,
+  onToggleAll,
 }: NodeExplorerProps) {
   const tree = useMemo(() => buildNodeExplorerTree(nodes), [nodes]);
-  const [nestedExpanded, setNestedExpanded] = useState(false);
-  const [rootsExpanded, setRootsExpanded] = useState(true);
-  const [bulkCommand, setBulkCommand] =
-    useState<NodeExplorerBulkCommand | null>(null);
+  const syncKey = `${expandedAll ? "all" : "focus"}:${focusedNodeId ?? ""}:${selectedNodeId}`;
+  const [manualOverride, setManualOverride] = useState<{
+    syncKey: string;
+    expandedIds: Set<string>;
+  } | null>(null);
+
+  const syncedExpandedIds = useMemo(
+    () =>
+      computeSyncedExpandedIds(
+        tree,
+        focusedNodeId,
+        selectedNodeId,
+        expandedAll,
+      ),
+    [tree, focusedNodeId, selectedNodeId, expandedAll],
+  );
+
+  const expandedIds =
+    manualOverride?.syncKey === syncKey
+      ? manualOverride.expandedIds
+      : syncedExpandedIds;
 
   const hasExpandableBranches = tree.hasNestedBranches || tree.hasRootBranches;
   const isExpanded = tree.hasNestedBranches
-    ? nestedExpanded
+    ? expandedAll
     : tree.hasRootBranches
-      ? rootsExpanded
+      ? tree.roots.some((root) => expandedIds.has(root.id))
       : false;
+
+  const handleToggleNode = (nodeId: string, nextOpen: boolean): void => {
+    const next = new Set(expandedIds);
+    if (nextOpen) {
+      next.add(nodeId);
+    } else {
+      next.delete(nodeId);
+    }
+    setManualOverride({ syncKey, expandedIds: next });
+  };
 
   const handleToggleAll = (): void => {
     if (!hasExpandableBranches) return;
     if (tree.hasNestedBranches) {
-      const nextOpen = !nestedExpanded;
-      setNestedExpanded(nextOpen);
-      setBulkCommand((prev) => ({
-        open: nextOpen,
-        seq: (prev?.seq ?? 0) + 1,
-        includeRoots: false,
-      }));
+      setManualOverride(null);
+      onToggleAll?.(!expandedAll);
       return;
     }
-    const nextOpen = !rootsExpanded;
-    setRootsExpanded(nextOpen);
-    setBulkCommand((prev) => ({
-      open: nextOpen,
-      seq: (prev?.seq ?? 0) + 1,
-      includeRoots: true,
-    }));
+    const next = new Set(expandedIds);
+    const nextRootOpen = !tree.roots.some((root) => expandedIds.has(root.id));
+    for (const root of tree.roots) {
+      if (!tree.branchIds.has(root.id)) continue;
+      if (nextRootOpen) {
+        next.add(root.id);
+      } else {
+        next.delete(root.id);
+      }
+    }
+    setManualOverride({ syncKey, expandedIds: next });
+    onToggleAll?.(false);
   };
 
   return (
@@ -338,7 +418,8 @@ export function NodeExplorer({
               visited={new Set()}
               childrenByParent={tree.childrenByParent}
               selectedNodeId={selectedNodeId}
-              bulkCommand={bulkCommand}
+              expandedIds={expandedIds}
+              onToggleNode={handleToggleNode}
               onSelectNode={onSelectNode}
             />
           ))}
