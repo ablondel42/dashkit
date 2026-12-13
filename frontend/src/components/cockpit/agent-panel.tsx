@@ -1,5 +1,3 @@
-/** Right-hand collapsible Agent chat panel built on shadcn AI Elements Chat primitives. */
-
 import {
   memo,
   useCallback,
@@ -97,7 +95,6 @@ interface AgentMessageListProps {
   onRevertReconciliation: (reconciliationId: string) => void;
 }
 
-/** Memoized chat thread viewport isolated from composer input state updates. */
 const AgentMessageList = memo(function AgentMessageList({
   history,
   projectName,
@@ -205,7 +202,6 @@ interface AgentPanelBodyProps {
   wsStatus: WsConnectionStatus;
 }
 
-/** Render the active project's unified chat thread and target-aware InputGroup composer. */
 function AgentPanelBody({
   projectName,
   planMode,
@@ -534,7 +530,6 @@ function AgentPanelBody({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* Chat Thread Viewport */}
       <div className="min-h-0 flex-1 overflow-hidden">
         <AgentMessageList
           history={history}
@@ -556,7 +551,6 @@ function AgentPanelBody({
         />
       </div>
 
-      {/* Pinned Bottom InputGroup Composer */}
       <div className="shrink-0 space-y-2 bg-card p-4">
         {storeError && (
           <div className="flex items-start gap-1.5 rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
@@ -686,7 +680,6 @@ function AgentPanelBody({
   );
 }
 
-/** Right-hand chat-style Agent panel for project/node prompting and live turn activity. */
 export function AgentPanel() {
   const wsStatus = useCockpitStore((state) => state.wsStatus);
   const activeProject = useCockpitStore((state) => state.activeProject);

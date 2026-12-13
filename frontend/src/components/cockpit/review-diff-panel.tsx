@@ -1,5 +1,3 @@
-/** Pre-canvas staging review panel with graph diffs and apply/discard controls. */
-
 import { useCallback, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -21,10 +19,6 @@ import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
 import type { ApplyFeedback } from "@/types/review";
 
-/**
- * Review diff panel for inspecting staged MCP graph proposals,
- * accepting/rejecting individual items, and applying or discarding changes.
- */
 export function ReviewDiffPanel() {
   const projectNodes = useCockpitStore((state) => state.activeProject?.nodes);
   const projectStaged = useCockpitStore(
@@ -203,9 +197,7 @@ export function ReviewDiffPanel() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* Header Controls */}
       <div className="shrink-0 space-y-3 border-b border-border px-4 py-3">
-        {/* Summary Counts */}
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           <Badge
             variant="outline"
@@ -231,7 +223,6 @@ export function ReviewDiffPanel() {
           </Badge>
         </div>
 
-        {/* Bulk Apply / Discard Buttons */}
         <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
@@ -300,7 +291,6 @@ export function ReviewDiffPanel() {
         )}
       </div>
 
-      {/* Diff List or Empty State */}
       {nodeChanges.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
           <div className="flex size-10 items-center justify-center rounded-full border border-border bg-muted/50 text-muted-foreground">

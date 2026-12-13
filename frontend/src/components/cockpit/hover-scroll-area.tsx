@@ -1,5 +1,3 @@
-/** Custom scroll area and hover-revealed scrollbar with 1s pointer-leave fade-out. */
-
 import type { CSSProperties, Ref, UIEventHandler } from "react";
 import { ScrollArea as ScrollAreaPrimitive } from "@base-ui/react/scroll-area";
 import { cn } from "@/lib/utils";
@@ -30,7 +28,6 @@ const PROGRESSIVE_BLUR_LAYERS: readonly CSSProperties[] = [
   },
 ];
 
-/** Render a Base UI scrollbar that fades in on hover when content overflows and fades out over 1s on leave. */
 export function HoverScrollBar({
   className,
   orientation = "vertical",
@@ -55,7 +52,6 @@ export function HoverScrollBar({
   );
 }
 
-/** Render a bottom overflow blur overlay controlled by its direct parent scroll-area root. */
 export function HoverScrollBottomBlur({ className }: { className?: string }) {
   return (
     <div
@@ -73,7 +69,6 @@ export function HoverScrollBottomBlur({ className }: { className?: string }) {
   );
 }
 
-/** Render a Base UI scroll area using HoverScrollBar and ResizeObserver-tracked content overflow. */
 export function HoverScrollArea({
   className,
   children,

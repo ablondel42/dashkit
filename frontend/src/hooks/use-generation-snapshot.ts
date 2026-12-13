@@ -1,5 +1,3 @@
-/** Hook that coalesces live-generation staged graph bursts into smooth visual waves. */
-
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import {
@@ -16,7 +14,6 @@ interface UseGenerationSnapshotOptions {
   runningNodeIds: Record<string, boolean>;
 }
 
-/** Return throttled staged changes during active agent turns alongside wave refs. */
 export function useGenerationSnapshot({
   activeProjectId,
   diagramView,

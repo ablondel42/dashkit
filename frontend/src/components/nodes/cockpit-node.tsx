@@ -1,5 +1,3 @@
-/** Custom memoized React Flow node card for Dashkit system and component nodes. */
-
 import { memo, useState } from "react";
 import type { CSSProperties, MouseEvent } from "react";
 import { Handle, Position } from "@xyflow/react";

@@ -1,5 +1,3 @@
-/** Custom rounded orthogonal, floating Bezier, and quadratic arc edge component with clean endpoints. */
-
 import { memo } from "react";
 import {
   getBezierPath,

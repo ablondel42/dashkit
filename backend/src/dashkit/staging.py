@@ -1,5 +1,3 @@
-"""Pure staging engine for projecting, queuing, and applying proposed graph changes."""
-
 from typing import Any
 from uuid import uuid4
 
@@ -29,7 +27,6 @@ from dashkit.store import (
 
 
 def _new_change_id() -> str:
-    """Generate a unique identifier for a staged change entry."""
     return f"chg-{uuid4().hex[:10]}"
 
 
@@ -39,7 +36,6 @@ def _apply_node_create(
     nodes_by_id: dict[str, GraphNode],
     change: StagedChange,
 ) -> bool:
-    """Apply a single create_node staged change to mutable graph state."""
     if change.target_id in nodes_by_id:
         return False
     raw = dict(change.payload)
@@ -74,7 +70,6 @@ def _apply_node_update(
     edges: list[GraphEdge],
     change: StagedChange,
 ) -> bool:
-    """Apply a single update_node staged change to mutable graph state."""
     node = nodes_by_id.get(change.target_id)
     if node is None:
         return False
@@ -143,7 +138,6 @@ def _apply_node_delete(
     removed_edge_ids: set[str],
     change: StagedChange,
 ) -> bool:
-    """Apply a delete_node staged change, cascade-deleting its subtree without reparenting."""
     if change.target_id not in nodes_by_id:
         return False
 
@@ -167,7 +161,6 @@ def _apply_edge_create(
     edges: list[GraphEdge],
     change: StagedChange,
 ) -> bool:
-    """Apply a single create_edge staged change if endpoints exist and edge is unique."""
     raw = dict(change.payload)
     raw["id"] = change.target_id
     try:
@@ -200,7 +193,6 @@ def _apply_edge_delete(
     removed_edge_ids: set[str],
     change: StagedChange,
 ) -> bool:
-    """Apply a single delete_edge staged change, clearing parent_id on hierarchy removal."""
     target_edge = next((e for e in edges if e.id == change.target_id), None)
     if target_edge is not None:
         edges[:] = [e for e in edges if e.id != change.target_id]
@@ -216,7 +208,6 @@ def _replay_changes(
     project: Project,
     changes: list[StagedChange],
 ) -> tuple[str, list[GraphNode], list[GraphEdge], list[str], list[str]]:
-    """Replay eligible staged changes chronologically onto a copy of project state."""
     nodes = [n.model_copy(deep=True) for n in project.nodes]
     edges = [e.model_copy(deep=True) for e in project.edges]
     nodes_by_id = {n.id: n for n in nodes}
@@ -242,14 +233,12 @@ def _replay_changes(
 
 
 def compute_projected_graph(project: Project) -> tuple[list[GraphNode], list[GraphEdge]]:
-    """Compute the projected graph of committed items plus all non-rejected staged changes."""
     active_changes = [c for c in project.staged_changes if c.status != "rejected"]
     _, nodes, edges, _, _ = _replay_changes(project, active_changes)
     return nodes, edges
 
 
 def _all_known_edge_ids(project: Project, projected_edges: list[GraphEdge]) -> set[str]:
-    """Collect edge IDs across committed, projected, and staged queues to prevent collisions."""
     ids = {e.id for e in project.edges}
     ids.update(e.id for e in projected_edges)
     ids.update(c.target_id for c in project.staged_changes if c.op == "create_edge")
@@ -262,7 +251,6 @@ def _stage_create_node(
     proj_nodes: list[GraphNode],
     proj_edges: list[GraphEdge],
 ) -> list[StagedChange]:
-    """Validate and stage a create_node mutation plus its auto-linked hierarchy edge."""
     proj_nodes_by_id = {n.id: n for n in proj_nodes}
     raw: dict[str, Any] = dict(req.payload)
     raw.setdefault("createdBy", "agent")
@@ -362,7 +350,6 @@ def _stage_update_node(
     req: StageChangeRequest,
     proj_nodes: list[GraphNode],
 ) -> list[StagedChange]:
-    """Validate and stage an update_node mutation with a captured before snapshot."""
     proj_nodes_by_id = {n.id: n for n in proj_nodes}
     target_id = req.target_id or req.payload.get("id")
     if not isinstance(target_id, str) or not target_id.strip():
@@ -414,7 +401,6 @@ def _stage_delete_node(
     proj_nodes: list[GraphNode],
     proj_edges: list[GraphEdge],
 ) -> list[StagedChange]:
-    """Validate and stage a delete_node mutation along with incident edge removals."""
     proj_nodes_by_id = {n.id: n for n in proj_nodes}
     target_id = req.target_id or req.payload.get("id")
     if not isinstance(target_id, str) or not target_id.strip():
@@ -474,7 +460,6 @@ def _stage_create_edge(
     proj_nodes: list[GraphNode],
     proj_edges: list[GraphEdge],
 ) -> list[StagedChange]:
-    """Validate and stage a deduplicated create_edge mutation against projected nodes."""
     proj_nodes_by_id = {n.id: n for n in proj_nodes}
     raw = dict(req.payload)
     if req.target_id is not None and "id" not in raw:
@@ -532,7 +517,6 @@ def _stage_delete_edge(
     req: StageChangeRequest,
     proj_edges: list[GraphEdge],
 ) -> list[StagedChange]:
-    """Validate and stage a delete_edge mutation against the projected edge list."""
     target_id = req.target_id or req.payload.get("id")
     if not isinstance(target_id, str) or not target_id.strip():
         raise ValueError("delete_edge requires targetId")
@@ -555,7 +539,6 @@ def _stage_delete_edge(
 
 
 def stage_change(project: Project, req: StageChangeRequest) -> list[StagedChange]:
-    """Validate a proposed mutation against the projected graph and append to staging."""
     proj_nodes, proj_edges = compute_projected_graph(project)
     if req.op == "create_node":
         return _stage_create_node(project, req, proj_nodes, proj_edges)
@@ -571,7 +554,6 @@ def stage_change(project: Project, req: StageChangeRequest) -> list[StagedChange
 
 
 def set_change_status(project: Project, change_id: str, status: StagedStatus) -> Project:
-    """Update the review status of a staged change in-place."""
     change = next((c for c in project.staged_changes if c.id == change_id), None)
     if change is None:
         raise EntityNotFoundError(f"Staged change '{change_id}' not found")
@@ -580,7 +562,6 @@ def set_change_status(project: Project, change_id: str, status: StagedStatus) ->
 
 
 def _read_payload_parent_id(payload: dict[str, Any]) -> str | None:
-    """Read an optional non-empty camelCase or snake_case parentId from a staged payload."""
     raw = payload.get("parentId") if "parentId" in payload else payload.get("parent_id")
     return raw if isinstance(raw, str) and raw else None
 
@@ -589,7 +570,6 @@ def apply_single_staged_change(
     project: Project,
     change_id: str,
 ) -> tuple[Project, list[str], list[str]]:
-    """Commit one staged change with uncommitted ancestors, updates, and applicable edges."""
     target_idx = -1
     target: StagedChange | None = None
     for idx, change in enumerate(project.staged_changes):
@@ -623,7 +603,6 @@ def apply_single_staged_change(
         include_all_updates: bool = True,
         up_to_index: int | None = None,
     ) -> None:
-        """Schedule an uncommitted node's create and update changes for dependency resolution."""
         if not node_id or node_id in committed_node_ids:
             return
         key = (node_id, include_all_updates, None if include_all_updates else up_to_index)
@@ -736,7 +715,6 @@ def apply_staged_changes(
     project: Project,
     mode: ApplyMode = "all_non_rejected",
 ) -> tuple[Project, list[str], list[str]]:
-    """Apply eligible staged changes to committed state and clean up processed/rejected items."""
     if mode == "accepted_only":
         eligible = [c for c in project.staged_changes if c.status == "accepted"]
     else:
@@ -756,13 +734,11 @@ def apply_staged_changes(
 
 
 def discard_staged_changes(project: Project) -> Project:
-    """Clear all queued staged changes without mutating committed graph state."""
     project.staged_changes = []
     return project
 
 
 def unstage_changes(project: Project, change_ids: list[str]) -> list[str]:
-    """Remove specified staged changes (plus dependent staged entries) from staging."""
     requested = {cid.strip() for cid in change_ids if isinstance(cid, str) and cid.strip()}
     if not requested or not project.staged_changes:
         return []

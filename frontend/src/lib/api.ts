@@ -1,5 +1,3 @@
-/** Typed REST API helpers and reconnecting WebSocket client for Dashkit. */
-
 import type {
   ApplyStagedResponse,
   CreateProjectInput,
@@ -17,7 +15,6 @@ const DEFAULT_HEARTBEAT_INTERVAL_MS = 25_000;
 const DEFAULT_INITIAL_RECONNECT_DELAY_MS = 500;
 const DEFAULT_MAX_RECONNECT_DELAY_MS = 10_000;
 
-/** Error thrown when a Dashkit REST API request returns a non-OK status. */
 class ApiError extends Error {
   readonly status: number;
   readonly detail: string;
@@ -85,13 +82,11 @@ function projectPath(projectId: string): string {
   return `/api/projects/${encodeURIComponent(projectId)}`;
 }
 
-/** List all project summaries. */
 export async function listProjects(): Promise<ProjectSummary[]> {
   const data = await requestJson<{ projects: ProjectSummary[] }>("/api/projects");
   return data.projects;
 }
 
-/** Create a new project with an initialized system root node. */
 export function createProject(
   input: CreateProjectInput = {},
 ): Promise<Project> {
@@ -101,12 +96,10 @@ export function createProject(
   });
 }
 
-/** Fetch a full project including nodes, edges, staging, and prompt history. */
 export function getProject(projectId: string): Promise<Project> {
   return requestJson<Project>(projectPath(projectId));
 }
 
-/** Delete a project by ID. */
 export function deleteProject(
   projectId: string,
 ): Promise<DeleteProjectResponse> {
@@ -115,7 +108,6 @@ export function deleteProject(
   });
 }
 
-/** Patch fields on an existing node inside a project. */
 export function updateNode(
   projectId: string,
   nodeId: string,
@@ -130,7 +122,6 @@ export function updateNode(
   );
 }
 
-/** Set the review status of a single staged change. */
 export function setStagedChangeStatus(
   projectId: string,
   changeId: string,
@@ -145,7 +136,6 @@ export function setStagedChangeStatus(
   );
 }
 
-/** Immediately accept and commit one staged change along with required dependencies. */
 export function acceptStagedChange(
   projectId: string,
   changeId: string,
@@ -158,7 +148,6 @@ export function acceptStagedChange(
   );
 }
 
-/** Apply all non-rejected staged changes to the committed project graph. */
 export function applyStagedChanges(
   projectId: string,
 ): Promise<ApplyStagedResponse> {
@@ -171,14 +160,12 @@ export function applyStagedChanges(
   );
 }
 
-/** Discard all staged changes for a project. */
 export function discardStagedChanges(projectId: string): Promise<Project> {
   return requestJson<Project>(`${projectPath(projectId)}/staging/discard`, {
     method: "POST",
   });
 }
 
-/** Revert committed graph, staging, and prompt history back to before entryId ran. */
 export function revertPrompt(
   projectId: string,
   entryId: string,
@@ -191,7 +178,6 @@ export function revertPrompt(
   );
 }
 
-/** Switch a node onto a fresh isolated ACP session without clearing chat history. */
 export function clearNodeContext(
   projectId: string,
   nodeId: string,
@@ -204,14 +190,12 @@ export function clearNodeContext(
   );
 }
 
-/** Exit sticky Plan mode for a project and cancel any active draft plan. */
 export function exitPlanMode(projectId: string): Promise<Project> {
   return requestJson<Project>(`${projectPath(projectId)}/plan/exit`, {
     method: "POST",
   });
 }
 
-/** Commit non-rejected staged diffs for an active reconciliation and exit mode. */
 export function applyReconciliation(
   projectId: string,
   reconciliationId: string,
@@ -224,7 +208,6 @@ export function applyReconciliation(
   );
 }
 
-/** Restore pre-reconciliation graph/staging state and mark the reconciliation reverted. */
 export function revertReconciliation(
   projectId: string,
   reconciliationId: string,
@@ -246,7 +229,6 @@ interface CockpitSocketOptions {
   maxReconnectDelayMs?: number;
 }
 
-/** Build the WebSocket URL for a project relative to window.location. */
 function buildProjectWsUrl(projectId: string): string {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   return `${protocol}//${window.location.host}/ws/projects/${encodeURIComponent(projectId)}`;
@@ -260,7 +242,6 @@ function isWsServerEvent(value: unknown): value is WsServerEvent {
   );
 }
 
-/** Reconnecting WebSocket client with heartbeat pings and exponential backoff. */
 export class CockpitSocket {
   private readonly projectId: string;
   private readonly onEvent: (event: WsServerEvent) => void;
@@ -290,7 +271,6 @@ export class CockpitSocket {
     this.connect();
   }
 
-  /** Open or re-open the WebSocket connection if not already active. */
   connect(): void {
     if (this.closed) return;
     if (
@@ -323,7 +303,6 @@ export class CockpitSocket {
           this.onEvent(parsed);
         }
       } catch {
-        // Ignore malformed JSON frames.
       }
     };
 
@@ -343,7 +322,6 @@ export class CockpitSocket {
     };
   }
 
-  /** Send a typed client command when the socket is open. */
   send(command: WsClientCommand): boolean {
     if (this.closed || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
       return false;
@@ -352,7 +330,6 @@ export class CockpitSocket {
     return true;
   }
 
-  /** Permanently close the socket and cancel pending timers. */
   close(): void {
     this.closed = true;
     this.stopHeartbeat();

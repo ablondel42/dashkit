@@ -1,5 +1,3 @@
-/** Shared hook projecting the currently selected canvas node, preview metadata, and prompt history. */
-
 import { useMemo } from "react";
 import { buildPreviewGraph } from "@/lib/layout/preview";
 import { useCockpitStore } from "@/store/useCockpitStore";
@@ -23,7 +21,6 @@ interface SelectedNodeState {
   isRunning: boolean;
 }
 
-/** Derive the selected node (committed or staged-proposed) without subscribing to promptHistory streaming. */
 export function useSelectedNode(): SelectedNodeState {
   const projectNodes = useCockpitStore((state) => state.activeProject?.nodes);
   const projectEdges = useCockpitStore((state) => state.activeProject?.edges);
@@ -81,7 +78,6 @@ export function useSelectedNode(): SelectedNodeState {
   };
 }
 
-/** Resolve latest live context usage for an ACP scope respecting clear/revert cutoffs. */
 export function selectScopeContextUsage(
   history: PromptEntry[] | undefined,
   scope: string | null,
@@ -110,7 +106,6 @@ export function selectScopeContextUsage(
   return null;
 }
 
-/** Subscribe strictly to the active ACP session's latest context usage for one scope. */
 export function useScopeContextUsage(
   scope: string | null,
 ): SessionContextUsage | null {

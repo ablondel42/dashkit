@@ -1,5 +1,3 @@
-/** Pure shared interior header, description, and tag-row renderer for component cards. */
-
 import type { ReactNode } from "react";
 import { Box, Layers, Loader2 } from "lucide-react";
 import {
@@ -23,7 +21,6 @@ interface CockpitNodeCardContentProps {
   footerActions?: ReactNode;
 }
 
-/** Render the header, description, and tags interior of a component card. */
 export function CockpitNodeCardContent({
   node,
   isRootCard,

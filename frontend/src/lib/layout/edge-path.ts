@@ -1,8 +1,5 @@
-/** SVG path builders for rounded orthogonal polylines and subtle quadratic arcs. */
-
 import type { EdgeRoutePoint } from "@/types/cockpit";
 
-/** Build an SVG path with rounded quadratic corners along orthogonal route points. */
 export function buildRoundedOrthogonalPath(
   points: EdgeRoutePoint[],
   radius = 10,
@@ -47,7 +44,6 @@ export function buildRoundedOrthogonalPath(
   return parts.join(" ");
 }
 
-/** Build a symmetric quadratic Bezier arc between two endpoints with zero axis inflection. */
 export function buildQuadraticArcPath(
   sx: number,
   sy: number,

@@ -1,5 +1,3 @@
-/** Pure staged-diff projection building ghost preview nodes and edges. */
-
 import {
   isContainerType,
   readParentIdField,
@@ -10,7 +8,6 @@ import {
 import type { GraphEdge, GraphNode, StagedChange } from "@/types/cockpit";
 import type { PreviewEdge, PreviewGraph, PreviewNode } from "@/types/layout";
 
-/** Build a proposed GraphNode from a staged create_node change payload. */
 function buildProposedNode(change: StagedChange): GraphNode {
   const payload = change.payload;
   const id = readString(payload.id) ?? change.targetId;
@@ -46,7 +43,6 @@ function buildProposedNode(change: StagedChange): GraphNode {
   };
 }
 
-/** Apply a staged update_node payload patch onto an existing preview node. */
 function applyNodePatch(
   node: PreviewNode,
   payload: Record<string, unknown>,
@@ -95,7 +91,6 @@ function applyNodePatch(
   return next;
 }
 
-/** Compare ISO-8601 creation timestamps ascending while preserving sub-millisecond order. */
 function compareCreatedAt(left: string, right: string): number {
   const leftMs = Date.parse(left);
   const rightMs = Date.parse(right);
@@ -107,13 +102,11 @@ function compareCreatedAt(left: string, right: string): number {
   return leftBare < rightBare ? -1 : leftBare > rightBare ? 1 : 0;
 }
 
-/** Classify a preview node into root (0), legacy un-timestamped (1), or timestamped (2). */
 function getNodeSortGroup(node: PreviewNode): number {
   if (!node.parentId || node.kind === "system") return 0;
   return node.createdAt ? 2 : 1;
 }
 
-/** Preserve existing first-seen node ordering in a session while appending unseen node IDs. */
 export function stabilizePreviewNodeOrder(
   preview: PreviewGraph,
   orderById: Map<string, number>,
@@ -132,7 +125,6 @@ export function stabilizePreviewNodeOrder(
   };
 }
 
-/** Project committed nodes and edges with non-rejected staged diff overlays. */
 export function buildPreviewGraph(
   nodes: GraphNode[],
   edges: GraphEdge[],

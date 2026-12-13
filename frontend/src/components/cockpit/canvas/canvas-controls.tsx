@@ -1,12 +1,9 @@
-/** React Flow zoom and adaptive fit-view controls for the cockpit canvas. */
-
 import { ControlButton, Controls } from "@xyflow/react";
 
 interface CanvasControlsProps {
   onFitView: () => void;
 }
 
-/** Render React Flow zoom controls paired with Dashkit's custom fit-view action. */
 export function CanvasControls({ onFitView }: CanvasControlsProps) {
   return (
     <Controls showInteractive={false} showFitView={false}>

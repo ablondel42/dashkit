@@ -1,5 +1,3 @@
-"""ACP subprocess and session lifecycle manager for Dashkit projects and nodes."""
-
 import asyncio
 import json
 import logging
@@ -55,7 +53,6 @@ _MD_HEADING_RE = re.compile(r"^#{1,6}\s+(.+)$", re.MULTILINE)
 
 
 def parse_slash_commands(raw_prompt: str) -> tuple[list[str], str]:
-    """Extract leading /plan and /grill-me commands and return (commands, body_text)."""
     commands: list[str] = []
     cursor = raw_prompt.strip()
     while cursor:
@@ -70,7 +67,6 @@ def parse_slash_commands(raw_prompt: str) -> tuple[list[str], str]:
 
 
 def _looks_like_markdown_plan(text: str) -> tuple[bool, str | None]:
-    """Heuristic detecting unstructured Markdown plans when save_plan was omitted."""
     stripped = text.strip()
     if not stripped or stripped.endswith("?"):
         return (False, None)
@@ -85,7 +81,6 @@ def _looks_like_markdown_plan(text: str) -> tuple[bool, str | None]:
 
 
 def parse_acp_command(raw: str | None) -> list[str]:
-    """Parse DASHKIT_ACP_CMD from JSON list or shell string, falling back to default."""
     if not raw or not raw.strip():
         return list(_DEFAULT_ACP_CMD)
     stripped = raw.strip()
@@ -105,7 +100,6 @@ def parse_acp_command(raw: str | None) -> list[str]:
 
 
 def _find_node_for_prompt(project: Project, node_id: str) -> tuple[GraphNode | None, bool]:
-    """Resolve a committed or projected node for prompting and report whether it is proposed."""
     committed = next((n for n in project.nodes if n.id == node_id), None)
     proj_nodes, _ = compute_projected_graph(project)
     projected = next((n for n in proj_nodes if n.id == node_id), None)
@@ -120,7 +114,6 @@ def _build_fallback_reconciliation_content(
     staged_changes: list[StagedChange],
     response_text: str,
 ) -> tuple[str, str, str]:
-    """Synthesize a fallback reconciliation title, summary, and Markdown diff."""
     count = len(staged_changes)
     title = f"Proposed Architecture Changes ({count})"
     lines = [f"Staged {count} preview change{'s' if count == 1 else ''}:", ""]
@@ -152,7 +145,6 @@ def build_prompt_envelope(
     active_reconciliation: ReconciliationDocument | None = None,
     context_notes: list[str] | None = None,
 ) -> str:
-    """Build a structured graph-context prompt envelope instructing mode-appropriate MCP usage."""
     view = "graph" if diagram_view == "graph" else "architecture"
     proj_nodes, proj_edges = compute_projected_graph(project)
     nodes_by_id = {n.id: n for n in proj_nodes}
@@ -461,7 +453,6 @@ def build_prompt_envelope(
 
 
 async def _drain_stderr(stream: asyncio.StreamReader | None, label: str) -> None:
-    """Continuously drain subprocess stderr so pipe buffers never deadlock the child."""
     if stream is None:
         return
     try:
@@ -478,8 +469,6 @@ async def _drain_stderr(stream: asyncio.StreamReader | None, label: str) -> None
 
 @dataclass
 class _ManagedSession:
-    """Runtime handle for a single spawned ACP subprocess and session."""
-
     project_id: str
     scope: str
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -493,8 +482,6 @@ class _ManagedSession:
 
 
 class SessionManager:
-    """Manage ACP agent subprocesses, scoped sessions, prompt turns, and graceful teardown."""
-
     def __init__(
         self,
         store: ProjectStore,
@@ -504,7 +491,6 @@ class SessionManager:
         api_base_url: str | None = None,
         acp_cmd: list[str] | None = None,
     ) -> None:
-        """Initialize the ACP session manager bound to store, ws_hub, and loopback token."""
         self.store = store
         self.ws_hub = ws_hub
         self.internal_token = internal_token
@@ -522,11 +508,9 @@ class SessionManager:
         self._active_tasks: set[asyncio.Task[Any]] = set()
 
     def get_active_source_node(self, project_id: str) -> str | None:
-        """Return the node ID currently prompting a project's shared session, if any."""
         return self._active_source_nodes.get(project_id)
 
     def has_running_turn(self, project_id: str) -> bool:
-        """Return True if any prompt turn is active or queued for the project."""
         if self._active_project_turns.get(project_id, 0) > 0:
             return True
         if project_id in self._active_source_nodes:
@@ -538,7 +522,6 @@ class SessionManager:
         )
 
     def is_node_prompt_running(self, project_id: str, node_id: str) -> bool:
-        """Return True if an ACP prompt turn is currently active for the given node."""
         if self._active_source_nodes.get(project_id) == node_id:
             return True
         return any(
@@ -547,13 +530,11 @@ class SessionManager:
         )
 
     def _workspace_dir(self, project_id: str) -> Path:
-        """Ensure and return the isolated empty scratch workspace for a project."""
         workspace = self.store.data_dir / "workspaces" / project_id
         workspace.mkdir(parents=True, exist_ok=True)
         return workspace
 
     def _get_or_create_slot(self, project_id: str, scope: str) -> _ManagedSession:
-        """Return the session slot for (project_id, scope), creating one if needed."""
         key = (project_id, scope)
         slot = self._sessions.get(key)
         if slot is None:
@@ -562,7 +543,6 @@ class SessionManager:
         return slot
 
     def _build_mcp_server_spec(self, project_id: str, scope: str) -> McpServerStdio:
-        """Construct the McpServerStdio descriptor injected into ACP new_session."""
         env_vars = [
             EnvVariable(name="DASHKIT_API_URL", value=self.api_base_url),
             EnvVariable(name="DASHKIT_PROJECT_ID", value=project_id),
@@ -583,7 +563,6 @@ class SessionManager:
         project_id: str,
         scope: str | None,
     ) -> _ManagedSession | None:
-        """Locate the session slot with an active ACP turn matching scope (or project fallback)."""
         target = self._sessions.get((project_id, scope)) if scope else None
         if target is not None and target.client is not None and target.client.has_active_turn():
             return target
@@ -609,7 +588,6 @@ class SessionManager:
         status: ToolCallStatus,
         output: str | None,
     ) -> bool:
-        """Route a reported MCP tool output/error to the active ACP session client."""
         target = self._find_active_client_slot(project_id, scope)
         if target is None or target.client is None:
             return False
@@ -622,7 +600,6 @@ class SessionManager:
         scope: str | None,
         raw_questions: list[AskQuestionPayload],
     ) -> list[QuestionItem]:
-        """Attach structured clarifying questions to the active Plan/Grill turn and broadcast."""
         if not raw_questions:
             raise ValueError("ask_question requires at least one question")
         target = self._find_active_client_slot(project_id, scope)
@@ -675,7 +652,6 @@ class SessionManager:
         *,
         entry_override: PromptEntry | None = None,
     ) -> PlanDocument:
-        """Persist a new draft Markdown plan revision, supersede prior drafts, and broadcast."""
         cleaned_title = title.strip()
         cleaned_markdown = markdown.strip()
         if not cleaned_title or not cleaned_markdown:
@@ -742,7 +718,6 @@ class SessionManager:
         summary: str = "",
         entry_override: PromptEntry | None = None,
     ) -> ReconciliationDocument:
-        """Persist a reconciliation diff summary, supersede prior pending ones, and broadcast."""
         cleaned_title = title.strip()
         cleaned_markdown = markdown.strip()
         cleaned_summary = summary.strip()
@@ -808,7 +783,6 @@ class SessionManager:
         return doc
 
     async def _reap_session(self, session: _ManagedSession) -> None:
-        """Deterministically close an ACP connection and terminate its subprocess."""
         conn = session.conn
         proc = session.process
         stderr_task = session.stderr_task
@@ -848,7 +822,6 @@ class SessionManager:
                 await stderr_task
 
     async def _ensure_session_started(self, session: _ManagedSession) -> None:
-        """Spawn, initialize, and open an ACP session if not already running."""
         if (
             session.conn is not None
             and session.process is not None
@@ -912,7 +885,6 @@ class SessionManager:
         sync_node_prompt: bool = False,
         save_checkpoint: bool = False,
     ) -> Project:
-        """Upsert a PromptEntry (and optionally save checkpoint / sync node.prompt) under lock."""
         async with self.store.get_lock(project_id):
             project = self.store.load_unlocked(project_id)
             if save_checkpoint:
@@ -962,7 +934,6 @@ class SessionManager:
         bool,
         bool,
     ]:
-        """Atomically checkpoint, apply mode/answer/approval updates, and append PromptEntry."""
         async with self.store.get_lock(project_id):
             project = self.store.load_unlocked(project_id)
             if node_id is not None:
@@ -1039,7 +1010,6 @@ class SessionManager:
                 commands=commands,
             )
 
-            # Save pre-prompt checkpoint BEFORE transitioning mode/answers/baseline/notes.
             self.store.save_prompt_checkpoint_unlocked(project, entry.id)
 
             started_fresh_reconciliation = False
@@ -1136,7 +1106,6 @@ class SessionManager:
         question_answers: list[QuestionAnswer] | None = None,
         approved_plan: PlanDocument | None = None,
     ) -> PromptEntry:
-        """Execute a full ACP prompt turn, streaming events and persisting prompt history."""
         cleaned_prompt = prompt_text.strip()
         if not cleaned_prompt:
             raise ValueError("Prompt text cannot be empty")
@@ -1416,7 +1385,6 @@ class SessionManager:
                 self._active_project_turns.pop(project_id, None)
 
     async def handle_prompt_send(self, project_id: str, message: dict[str, Any]) -> None:
-        """Validate a WebSocket prompt.send command and launch the turn asynchronously."""
         raw_node_id = message.get("nodeId")
         if raw_node_id is None:
             resolved_node_id: str | None = None
@@ -1473,7 +1441,6 @@ class SessionManager:
             return
 
         async def _runner() -> None:
-            """Execute the prompt turn and broadcast validation errors if startup fails."""
             try:
                 await self.run_prompt_turn(
                     project_id,
@@ -1499,7 +1466,6 @@ class SessionManager:
         task.add_done_callback(self._active_tasks.discard)
 
     async def handle_plan_proceed(self, project_id: str, message: dict[str, Any]) -> None:
-        """Approve the active draft plan, exit Plan mode, and trigger execution."""
         raw_plan_id = message.get("planId")
         if not isinstance(raw_plan_id, str) or not raw_plan_id.strip():
             await self.ws_hub.broadcast(
@@ -1560,7 +1526,6 @@ class SessionManager:
             return
 
         async def _runner() -> None:
-            """Execute the approved plan turn and broadcast startup errors if any."""
             try:
                 await self.run_prompt_turn(
                     project_id,
@@ -1585,7 +1550,6 @@ class SessionManager:
         task.add_done_callback(self._active_tasks.discard)
 
     async def handle_prompt_cancel(self, project_id: str, message: dict[str, Any]) -> None:
-        """Send an ACP cancel notification to matching active session(s) for a project."""
         raw_node_id = message.get("nodeId")
         nid = raw_node_id.strip() if isinstance(raw_node_id, str) and raw_node_id.strip() else None
         raw_isolated = message.get("isolatedSession")
@@ -1615,13 +1579,11 @@ class SessionManager:
                     )
 
     async def reset_node_session(self, project_id: str, node_id: str) -> None:
-        """Terminate and remove the isolated ACP session for node_id if currently open."""
         session = self._sessions.pop((project_id, f"node:{node_id}"), None)
         if session is not None:
             await self._reap_session(session)
 
     async def close_project_sessions(self, project_id: str) -> None:
-        """Terminate and remove all active ACP sessions belonging to a deleted project."""
         keys = [key for key in self._sessions if key[0] == project_id]
         self._active_source_nodes.pop(project_id, None)
         for key in keys:
@@ -1630,7 +1592,6 @@ class SessionManager:
                 await self._reap_session(session)
 
     async def shutdown(self) -> None:
-        """Cancel all running prompt tasks and cleanly terminate every ACP subprocess."""
         tasks = list(self._active_tasks)
         for task in tasks:
             task.cancel()

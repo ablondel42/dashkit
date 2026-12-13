@@ -1,5 +1,3 @@
-/** Floating canvas project switcher dropdown and project creation dialog. */
-
 import { useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
 import {
@@ -32,7 +30,6 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
 
-/** Floating top-left canvas dropdown to switch, create, or delete architecture projects. */
 export function ProjectSelector() {
   const projects = useCockpitStore((state) => state.projects);
   const activeProjectId = useCockpitStore(

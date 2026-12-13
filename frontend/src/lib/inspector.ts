@@ -1,5 +1,3 @@
-/** Pure helpers for inspector draft diffs, tag merging, prompt formatting, and subtree counts. */
-
 import { readTrimmedString } from "@/lib/payload";
 import type {
   PromptStatus,
@@ -158,14 +156,12 @@ const FALLBACK_TOOL_VERBS: Record<ToolCallStatus, string> = {
   denied: "Denied",
 };
 
-/** Consecutive run of identically named MCP tool calls in chronological order. */
 export interface ToolCallGroup {
   key: string;
   name: string;
   items: ToolCallRecord[];
 }
 
-/** Compact title and plain-text summary extracted from a Markdown agent response. */
 export interface ResponsePreview {
   title: string;
   summary: string;
@@ -174,7 +170,6 @@ export interface ResponsePreview {
 const MAX_RESPONSE_SUMMARY_CHARS = 420;
 const SHORT_LEAD_PARAGRAPH_CHARS = 120;
 
-/** Clean inline Markdown syntax into readable plain text while preserving identifiers. */
 function stripInlineMarkdown(text: string): string {
   return text
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
@@ -189,7 +184,6 @@ function stripInlineMarkdown(text: string): string {
     .trim();
 }
 
-/** Trim plain summary text cleanly on a word boundary within maxLength characters. */
 function clampSummaryText(text: string, maxLength = MAX_RESPONSE_SUMMARY_CHARS): string {
   const normalized = text.replace(/\s+/g, " ").trim();
   if (normalized.length <= maxLength) {
@@ -202,7 +196,6 @@ function clampSummaryText(text: string, maxLength = MAX_RESPONSE_SUMMARY_CHARS):
   return `${boundary.replace(/[:;,.\s-]+$/, "")}…`;
 }
 
-/** Extract a concise card title and plain-text summary from a Markdown agent response. */
 export function extractResponsePreview(markdown: string): ResponsePreview {
   const normalized = markdown.replace(/\r\n?/g, "\n");
   const lines = normalized.split("\n");
@@ -382,14 +375,12 @@ export function extractResponsePreview(markdown: string): ResponsePreview {
   };
 }
 
-/** Format an ISO timestamp into HH:MM:SS for prompt turn headers. */
 export function formatTimestamp(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
   return TIME_FORMATTER.format(date);
 }
 
-/** Format an ISO timestamp as concise elapsed time (e.g. "just now", "6m ago", "2h ago"). */
 export function formatRelativeTime(iso: string, nowMs = Date.now()): string {
   const createdMs = Date.parse(iso);
   if (Number.isNaN(createdMs)) return "";
@@ -401,7 +392,6 @@ export function formatRelativeTime(iso: string, nowMs = Date.now()): string {
   return SHORT_DATE_FORMATTER.format(new Date(createdMs));
 }
 
-/** Format a token count cleanly using compact k/M suffixes (e.g. 24k, 1.5M). */
 export function formatTokenCount(count: number): string {
   const safe = Math.max(0, count);
   if (safe >= 1_000_000) {
@@ -413,7 +403,6 @@ export function formatTokenCount(count: number): string {
   return String(Math.round(safe));
 }
 
-/** Group adjacent identical tool calls while preserving chronological phase order. */
 export function groupConsecutiveToolCalls(
   toolCalls: ToolCallRecord[],
 ): ToolCallGroup[] {
@@ -433,7 +422,6 @@ export function groupConsecutiveToolCalls(
   return groups;
 }
 
-/** Extract a concise target component or connection hint from tool call input. */
 export function getToolCallTargetHint(toolCall: ToolCallRecord): string | null {
   const input = toolCall.input;
   if (!input) return null;
@@ -475,7 +463,6 @@ function normalizeToolName(rawName: string): string {
   return candidate;
 }
 
-/** Format a human-readable Chain-of-Thought step label for a single or grouped MCP tool call. */
 export function formatToolStepLabel(
   toolName: string,
   status: ToolCallStatus,
@@ -495,7 +482,6 @@ export function formatToolStepLabel(
   return `${verb} ${noun}`;
 }
 
-/** Normalize raw backend sessionScope strings into Project vs Isolated badge metadata. */
 export function formatSessionScope(
   scope: string,
   nodeId: string,
@@ -515,7 +501,6 @@ export function formatSessionScope(
   return { label: scope || "Project", isIsolated: false };
 }
 
-/** Return display label and styling classes for a prompt turn status badge. */
 export function getPromptStatusMeta(status: PromptStatus): PromptStatusMeta {
   switch (status) {
     case "running":

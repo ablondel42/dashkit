@@ -1,5 +1,3 @@
-/** Layered ELK graph and orthogonal edge-route layout solvers. */
-
 import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkExtendedEdge, ElkNode } from "elkjs/lib/elk.bundled.js";
 import { Position } from "@xyflow/react";
@@ -17,7 +15,6 @@ import type { ElkLayoutOptions, ElkLayoutResult } from "@/types/layout";
 
 const elk = new ELK();
 
-/** Deduplicate and remove collinear bends from ELK orthogonal route points. */
 function cleanOrthogonalPoints(rawPoints: EdgeRoutePoint[]): EdgeRoutePoint[] {
   const deduped: EdgeRoutePoint[] = [];
   for (const pt of rawPoints) {
@@ -53,7 +50,6 @@ function cleanOrthogonalPoints(rawPoints: EdgeRoutePoint[]): EdgeRoutePoint[] {
   return simplified;
 }
 
-/** Compute layered ELK node coordinates and orthogonal edge routes. */
 export async function computeElkLayout<
   TNode extends Node = Node<CockpitNodeData>,
   TEdge extends Edge<CockpitEdgeData> = Edge<CockpitEdgeData>,

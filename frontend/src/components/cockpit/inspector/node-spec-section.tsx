@@ -1,5 +1,3 @@
-/** Read-only node Name, Description, and Tags specifications section. */
-
 import { Badge } from "@/components/ui/badge";
 
 interface NodeSpecSectionProps {
@@ -8,7 +6,6 @@ interface NodeSpecSectionProps {
   tags: string[];
 }
 
-/** Render node metadata fields in clean read-only inline Specifications mode. */
 export function NodeSpecSection({
   name,
   description,

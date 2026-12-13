@@ -1,5 +1,3 @@
-/** Elliptical radial Architecture layout solver with collision-free satellite clusters. */
-
 import { Position } from "@xyflow/react";
 import type { Edge, Node } from "@xyflow/react";
 import {
@@ -30,11 +28,6 @@ import type {
   SatelliteEntranceSchedule,
 } from "@/types/layout";
 
-/**
- * Place the root/focus node at center (0, 0) and space direct children evenly
- * on a compact collision-free horizontal ellipse (accounting for outward satellite clusters)
- * with floating quadratic arc edges and layer-by-layer (root -> subtrees -> satellites) entrance timing.
- */
 export function computeRadialLayout<
   TNode extends Node<CockpitNodeData> = Node<CockpitNodeData>,
   TSatNode extends Node<MiniSatelliteNodeData> = Node<

@@ -5,16 +5,12 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-/**
- * Copy plain text to the system clipboard with a textarea fallback when navigator.clipboard is unavailable.
- */
 export async function copyTextToClipboard(text: string): Promise<boolean> {
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text);
       return true;
     } catch {
-      // Fall through to execCommand fallback below.
     }
   }
   if (typeof document === "undefined") return false;

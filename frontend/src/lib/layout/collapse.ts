@@ -1,9 +1,6 @@
-/** Pure subtree visibility filter for collapsed hierarchy nodes. */
-
 import type { GraphEdge, GraphNode } from "@/types/cockpit";
 import type { CollapsedSubtreeResult } from "@/types/layout";
 
-/** Hide strict descendants of collapsed nodes along parentId and hierarchy edges. */
 export function filterCollapsedSubtrees<
   TNode extends GraphNode,
   TEdge extends GraphEdge,

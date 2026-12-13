@@ -1,5 +1,3 @@
-/** Four-panel resizable cockpit workspace with collapsible side/bottom panels and layout persistence. */
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import type { PanelSize } from "react-resizable-panels";
@@ -18,11 +16,10 @@ import { useCockpitStore } from "@/store/useCockpitStore";
 import type { CockpitTab } from "@/types/cockpit";
 
 const RIGHT_PANEL_MIN_WIDTH_PX = 400;
-const ACTIVITY_BAR_WIDTH_PX = 48; // Matches ActivityBar `w-12` (3rem)
+const ACTIVITY_BAR_WIDTH_PX = 48;
 const LEFT_PANEL_MIN_WIDTH_PX =
   RIGHT_PANEL_MIN_WIDTH_PX - ACTIVITY_BAR_WIDTH_PX;
 
-/** Main 4-panel resizable workspace: Left (Inspector/Diff), Center (Flow + Bottom), Right (Agent). */
 export function CockpitWorkspace() {
   const activeProject = useCockpitStore((state) => state.activeProject);
   const loading = useCockpitStore((state) => state.loading);
@@ -219,7 +216,6 @@ export function CockpitWorkspace() {
         onLayoutChanged={horizontalLayout.onLayoutChanged}
         className="min-h-0 flex-1 overflow-hidden"
       >
-      {/* Panel 1 (Left): Node Inspector & Review Diff */}
       <ResizablePanel
         id="left"
         panelRef={leftPanelRef}
@@ -247,7 +243,6 @@ export function CockpitWorkspace() {
         className={cn(leftCollapsed ? "w-0 bg-transparent" : "w-1")}
       />
 
-      {/* Center Column: Panel 2 (Flow) + Panel 3 (Empty Bottom) */}
       <ResizablePanel
         id="center"
         minSize="240px"
@@ -262,7 +257,6 @@ export function CockpitWorkspace() {
           onLayoutChanged={verticalLayout.onLayoutChanged}
           className="min-h-0 flex-1 overflow-hidden"
         >
-          {/* Panel 2 (Top-Center): Flow Canvas */}
           <ResizablePanel
             id="flow"
             minSize="200px"
@@ -283,7 +277,6 @@ export function CockpitWorkspace() {
             )}
           />
 
-          {/* Panel 3 (Bottom-Center): Empty Collapsible Panel */}
           <ResizablePanel
             id="bottom"
             panelRef={bottomPanelRef}
@@ -313,7 +306,6 @@ export function CockpitWorkspace() {
         className={cn(rightCollapsed ? "w-0 bg-transparent" : "w-1")}
       />
 
-      {/* Panel 4 (Right): Agent / Prompt Section */}
       <ResizablePanel
         id="right"
         panelRef={rightPanelRef}

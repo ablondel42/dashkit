@@ -1,5 +1,3 @@
-/** Core domain, canvas, REST, and WebSocket types for the Dashkit cockpit. */
-
 export type NodeKind = "system" | "component";
 export type ContainerType =
   | "frontend"
@@ -247,8 +245,6 @@ export interface CockpitEdgeData extends Record<string, unknown> {
   entranceDurationMs?: number;
 }
 
-/* REST Request / Response Payloads */
-
 export interface CreateProjectInput {
   name?: string;
   repoPath?: string | null;
@@ -276,8 +272,6 @@ export interface ApplyStagedResponse {
   appliedIds: string[];
   skippedIds: string[];
 }
-
-/* WebSocket Protocol: Server -> Client */
 
 export interface WsProjectSnapshotEvent {
   type: "project.snapshot";
@@ -401,8 +395,6 @@ export type WsServerEvent =
   | WsAgentTurnFinishedEvent
   | WsAgentErrorEvent
   | WsPongEvent;
-
-/* WebSocket Protocol: Client -> Server */
 
 export interface WsPromptSendCommand {
   type: "prompt.send";

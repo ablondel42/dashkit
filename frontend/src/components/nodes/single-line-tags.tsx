@@ -1,5 +1,3 @@
-/** Single-line tag row measuring overflow dynamically to append a compact +N chip. */
-
 import { useLayoutEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -11,7 +9,6 @@ interface SingleLineTagsProps {
   className?: string;
 }
 
-/** Render a single non-wrapping line of tag pills with automatic overflow measurement. */
 export function SingleLineTags({
   tags,
   isExpandedWidth = false,

@@ -1,5 +1,3 @@
-/** Read-only node inspector body displaying specifications and the component explorer. */
-
 import { HoverScrollArea } from "@/components/cockpit/hover-scroll-area";
 import { NodeExplorer } from "@/components/cockpit/inspector/node-explorer";
 import { NodeSpecSection } from "@/components/cockpit/inspector/node-spec-section";
@@ -13,7 +11,6 @@ interface NodeInspectorEditorProps {
   nodes: PreviewNode[];
 }
 
-/** Render read-only node specifications and the collapsible component explorer. */
 export function NodeInspectorEditor({
   projectKey,
   node,

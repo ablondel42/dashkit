@@ -1,5 +1,3 @@
-/** Hook detecting Architecture scope switches and orchestrating bidirectional 700ms transitions. */
-
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { getViewportForBounds, useStoreApi } from "@xyflow/react";
@@ -46,7 +44,6 @@ interface SettledScope {
   edgeIds: ReadonlySet<string>;
 }
 
-/** Coordinate Architecture scope transition plans, settled entrance suppression, and mid-flight snapshots. */
 export function useArchTransition({
   activeProjectId,
   diagramView,

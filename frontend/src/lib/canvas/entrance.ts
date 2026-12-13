@@ -1,5 +1,3 @@
-/** Pure entrance schedule tracking and viewport bound key helpers for Architecture view. */
-
 import type { InternalNode } from "@xyflow/react";
 import type {
   ArchEntranceCommit,
@@ -14,7 +12,6 @@ const SETTLED_ENTRANCE_SCHEDULE: SatelliteEntranceSchedule = {
   nodeDurationMs: 180,
 };
 
-/** Preserve still-running or already-settled ring and satellite entrance schedules for an active scope. */
 export function extractPreservedArchSchedules(
   tracker: ArchEntranceTracker | null,
   scopeKey: string,
@@ -73,7 +70,6 @@ export function extractPreservedArchSchedules(
   };
 }
 
-/** Build entrance completion entries from computed schedules, optionally keeping prior entries. */
 function buildEntranceEntryMap(
   schedulesById: Map<string, SatelliteEntranceSchedule>,
   nowMs: number,
@@ -93,7 +89,6 @@ function buildEntranceEntryMap(
   return nextEntries;
 }
 
-/** Create a fresh entrance tracker once an Architecture scope finishes initial DOM measurement. */
 export function createArchEntranceTracker(
   commit: ArchEntranceCommit,
   nowMs: number,
@@ -114,7 +109,6 @@ export function createArchEntranceTracker(
   };
 }
 
-/** Merge newly staged nodes/satellites into an active same-scope entrance tracker. */
 export function mergeArchEntranceTracker(
   prev: ArchEntranceTracker,
   commit: ArchEntranceCommit,
@@ -145,12 +139,10 @@ export function mergeArchEntranceTracker(
   };
 }
 
-/** Serialize viewport bounds into a rounded key for same-scope auto-fit deduplication. */
 export function formatViewportBoundsKey(bounds: ViewportBounds): string {
   return `${Math.round(bounds.x)},${Math.round(bounds.y)},${Math.round(bounds.width)},${Math.round(bounds.height)}`;
 }
 
-/** Rehydrate live measured dimensions on same-scope updates so React Flow retains handleBounds. */
 export function preserveInitializedNodeMeasurements(
   nodes: CockpitCanvasNode[],
   nodeLookup: ReadonlyMap<string, InternalNode>,

@@ -1,5 +1,3 @@
-/** Pure 700ms bidirectional Magic Move choreography planner and frame evaluator for Components view. */
-
 import {
   DEFAULT_NODE_HEIGHT,
   DEFAULT_NODE_WIDTH,
@@ -128,7 +126,6 @@ export interface ArchTransitionFrame {
   done: boolean;
 }
 
-/** Create a Newton-Raphson cubic-bezier easing function matching CSS cubic-bezier(). */
 function createCubicBezier(
   x1: number,
   y1: number,
@@ -218,7 +215,6 @@ function resolveFocusCardId(nodes: CockpitCanvasNode[]): string | null {
   return null;
 }
 
-/** Build a complete bidirectional transition plan between two Architecture canvas scopes. */
 export function buildArchTransitionPlan(params: {
   id: number;
   fromScopeKey: string;
@@ -296,7 +292,6 @@ export function buildArchTransitionPlan(params: {
     toCardBoxByGraphId.set(card.id, resolveCanvasNodeBox(card));
   }
 
-  // 1. Card <-> Card
   const toCardById = new Map(toCards.map((c) => [c.id, c]));
   for (const fromCard of fromCards) {
     const toCard = toCardById.get(fromCard.id);
@@ -326,7 +321,6 @@ export function buildArchTransitionPlan(params: {
     toEndpointMap.set(toCard.id, item);
   }
 
-  // 2. Card -> Satellite
   const overflowPrimaryAssigned = new Set<string>();
   for (const fromCard of fromCards) {
     if (matchedFromIds.has(fromCard.id)) continue;
@@ -385,10 +379,8 @@ export function buildArchTransitionPlan(params: {
     }
   }
 
-  // 3. Satellite -> Card
   for (const toCard of toCards) {
     if (matchedToIds.has(toCard.id)) continue;
-    // In drill-in, new ring subcomponents must enter cleanly in Beat 6 rather than morphing from old satellites.
     if (mode === "drill-in" && toRingIds.has(toCard.id)) continue;
 
     const directSat = fromSats.find(
@@ -438,7 +430,6 @@ export function buildArchTransitionPlan(params: {
     toEndpointMap.set(toCard.id, item);
   }
 
-  // 4. Satellite <-> Satellite
   for (const fromSat of fromSats) {
     if (matchedFromIds.has(fromSat.id)) continue;
     const toSat = toSats.find((candidate) => {
@@ -493,7 +484,6 @@ export function buildArchTransitionPlan(params: {
     toEndpointMap.set(toSat.id, item);
   }
 
-  // 5. Leaving nodes
   for (const fromNode of fromNodes) {
     if (matchedFromIds.has(fromNode.id)) continue;
     const fromBox = resolveCanvasNodeBox(fromNode);
@@ -528,7 +518,6 @@ export function buildArchTransitionPlan(params: {
     fromEndpointMap.set(fromNode.id, item);
   }
 
-  // 6. Entering nodes
   let enteringCardIdx = 0;
   let enteringSatIdx = 0;
   for (const toNode of toNodes) {
@@ -586,7 +575,6 @@ export function buildArchTransitionPlan(params: {
     toEndpointMap.set(toNode.id, item);
   }
 
-  // 7. Classify edges
   const edges: ArchTransitionEdgeItem[] = [];
   const consumedToEdgeIds = new Set<string>();
   const toEdgesByPair = new Map<string, CockpitFlowEdge[]>();
@@ -683,7 +671,6 @@ function getCameraWindow(mode: ArchTransitionMode): [number, number] {
   return [160, 520];
 }
 
-/** Evaluate exact node boxes, opacities, camera viewport, and edge SVG paths at elapsedMs. */
 export function evaluateArchTransitionFrame(
   plan: ArchTransitionPlan,
   elapsedMs: number,
@@ -697,7 +684,6 @@ export function evaluateArchTransitionFrame(
   const [camStart, camEnd] = getCameraWindow(plan.mode);
   const pCam = easeMotion(windowProgress(t, camStart, camEnd));
 
-  // Logarithmic zoom + world-center camera interpolation for drift-free pan & zoom.
   const vp0 = plan.fromViewport;
   const vp1 = plan.toViewport;
   const wcx0 = (plan.canvasWidth / 2 - vp0.x) / vp0.zoom;
@@ -717,7 +703,6 @@ export function evaluateArchTransitionFrame(
   const nodeOpacityByKey = new Map<string, number>();
   const nodeFrames: ArchTransitionNodeFrame[] = [];
 
-  // Pass 1: card-to-card items (ancestors, focus cards) so tethered satellites read live parent coords.
   for (const item of plan.nodes) {
     if (item.kind !== "card-to-card") continue;
     const pMove = easeMotion(windowProgress(t, camStart, camEnd));
@@ -759,7 +744,6 @@ export function evaluateArchTransitionFrame(
     });
   }
 
-  // Pass 2: all remaining nodes.
   for (const item of plan.nodes) {
     if (item.kind === "card-to-card") continue;
 
@@ -875,7 +859,6 @@ export function evaluateArchTransitionFrame(
         cy = parentLive.cy + item.fromRelOffset.dy;
       }
     } else {
-      // entering
       const [eStartBase, eEndBase] =
         plan.mode === "drill-in"
           ? [460, 790]
@@ -927,7 +910,6 @@ export function evaluateArchTransitionFrame(
     });
   }
 
-  // Pass 3: live quadratic arc edges attached to rounded-rect borders.
   const edgeFrames: ArchTransitionEdgeFrame[] = [];
   for (const edge of plan.edges) {
     const srcBox = liveBoxesByKey.get(edge.sourceNodeKey);
@@ -1016,7 +998,6 @@ export function evaluateArchTransitionFrame(
   };
 }
 
-/** Snapshot live in-flight node rects and viewport so mid-flight clicks redirect smoothly. */
 export function snapshotTransitionFrame(
   plan: ArchTransitionPlan,
   frame: ArchTransitionFrame,

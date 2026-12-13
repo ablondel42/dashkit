@@ -1,5 +1,3 @@
-/** Plan bubble card styled like Summary with a bottom-right blue Proceed CTA. */
-
 import { memo, useMemo } from "react";
 import { FileText, Maximize2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -15,7 +13,6 @@ interface PlanSummaryCardProps {
   onProceed: (planId: string) => void;
 }
 
-/** Compact Markdown Plan bubble with expand action and bottom-right blue Proceed button. */
 export const PlanSummaryCard = memo(function PlanSummaryCard({
   plan,
   activePlanId,

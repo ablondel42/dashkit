@@ -1,5 +1,3 @@
-/** Pure neighborhood highlighting and display decoration helpers for canvas nodes and edges. */
-
 import { GRAPH_STROKE_WIDTH } from "@/constants/layout";
 import { cn } from "@/lib/utils";
 import type {
@@ -22,7 +20,6 @@ export interface EdgeVisualStyle {
   opacity: number;
 }
 
-/** Resolve stroke, dasharray, width, and opacity for a routed or transitioning edge. */
 export function resolveRoutedEdgeStyle(
   data: CockpitEdgeData | undefined,
 ): EdgeVisualStyle {
@@ -83,7 +80,6 @@ export function resolveRoutedEdgeStyle(
   return { stroke, strokeDasharray, strokeWidth, opacity };
 }
 
-/** Resolve shared outer card border, background, and highlight classes for a component card. */
 export function getCockpitCardFrameClasses(options: {
   isRootCard: boolean;
   isAncestor: boolean;
@@ -143,7 +139,6 @@ export function getCockpitCardFrameClasses(options: {
   );
 }
 
-/** Resolve outer border and shadow classes for a mini-satellite node. */
 export function getSatelliteFrameClasses(options: {
   ghostState: GhostDiffKind | null;
   isSelectionTarget: boolean;
@@ -198,7 +193,6 @@ export function getSatelliteFrameClasses(options: {
   );
 }
 
-/** Resolve inner background and foreground classes for a mini-satellite icon or overflow count. */
 export function getSatelliteInnerFillClasses(options: {
   isOverflow: boolean;
   isSelectionTarget: boolean;
@@ -231,7 +225,6 @@ export function getSatelliteInnerFillClasses(options: {
   );
 }
 
-/** Create an empty focus neighborhood set bundle. */
 export function createEmptyFocusNeighborhood(): FocusNeighborhood {
   return {
     targetId: null,
@@ -242,7 +235,6 @@ export function createEmptyFocusNeighborhood(): FocusNeighborhood {
   };
 }
 
-/** Walk incoming hierarchy edges upward in a cycle-safe loop to highlight the ancestor spine. */
 function collectUpstreamHierarchyPath(
   startNodeId: string,
   edges: CockpitFlowEdge[],
@@ -268,7 +260,6 @@ function collectUpstreamHierarchyPath(
   }
 }
 
-/** Collect directly connected nodes, edges, and subtle root satellites around focusNodeId. */
 export function collectNodeFocusNeighborhood(
   focusNodeId: string | null,
   layoutState: CanvasLayoutState,
@@ -366,7 +357,6 @@ export function collectNodeFocusNeighborhood(
   };
 }
 
-/** Apply selection, hover, running, and entrance readiness flags while preserving referential stability. */
 export function decorateDisplayNodes(
   nodes: CockpitCanvasNode[],
   options: {
@@ -460,7 +450,6 @@ export function decorateDisplayNodes(
   });
 }
 
-/** Apply selection, hover, zIndex, and entrance readiness flags to canvas edges cleanly. */
 export function decorateDisplayEdges(
   edges: CockpitFlowEdge[],
   options: {

@@ -1,5 +1,3 @@
-"""Atomic JSON file persistence and per-project locking for Dashkit projects."""
-
 import asyncio
 import os
 import re
@@ -30,7 +28,6 @@ _MAX_CONTEXT_NOTES = 20
 
 
 def append_context_note(project: Project, note: str) -> None:
-    """Append a bounded passive context note for the next agent prompt turn."""
     cleaned = note.strip()
     if not cleaned:
         return
@@ -40,7 +37,6 @@ def append_context_note(project: Project, note: str) -> None:
 
 
 def find_root_node(nodes: Iterable[GraphNode]) -> GraphNode | None:
-    """Return the single parentless root node of a graph, or None when empty."""
     fallback: GraphNode | None = None
     for node in nodes:
         if node.parent_id is None:
@@ -51,20 +47,18 @@ def find_root_node(nodes: Iterable[GraphNode]) -> GraphNode | None:
 
 
 class ProjectNotFoundError(KeyError):
-    """Raised when a requested project does not exist on disk."""
+    pass
 
 
 class EntityNotFoundError(KeyError):
-    """Raised when a requested node, edge, or staged change does not exist."""
+    pass
 
 
 def default_data_dir() -> Path:
-    """Return the default backend data directory for persisted projects."""
     return Path(__file__).resolve().parents[2] / "data"
 
 
 def make_node_id(name: str, existing_ids: Iterable[str]) -> str:
-    """Generate a readable, collision-free node identifier from a display name."""
     taken = set(existing_ids)
     slug = _SLUG_RE.sub("-", name.lower()).strip("-")[:32] or "node"
     if slug not in taken:
@@ -76,7 +70,6 @@ def make_node_id(name: str, existing_ids: Iterable[str]) -> str:
 
 
 def make_edge_id(source: str, target: str, kind: str, existing_ids: Iterable[str]) -> str:
-    """Generate a deterministic-style, collision-free edge identifier."""
     taken = set(existing_ids)
     prefix = "h" if kind == "hierarchy" else "r"
     base = f"edge-{prefix}-{source}-{target}"
@@ -89,7 +82,6 @@ def make_edge_id(source: str, target: str, kind: str, existing_ids: Iterable[str
 
 
 def has_edge_duplicate(edges: Iterable[GraphEdge], source: str, target: str, kind: str) -> bool:
-    """Return True if an edge with the same endpoints and kind already exists."""
     return any(e.source == source and e.target == target and e.kind == kind for e in edges)
 
 
@@ -98,7 +90,6 @@ def would_create_parent_cycle(
     node_id: str,
     new_parent_id: str,
 ) -> bool:
-    """Check whether assigning new_parent_id to node_id would introduce a hierarchy cycle."""
     cursor: str | None = new_parent_id
     visited: set[str] = set()
     while cursor is not None:
@@ -117,7 +108,6 @@ def collect_subtree_node_ids(
     edges: Iterable[GraphEdge],
     root_id: str,
 ) -> set[str]:
-    """Collect root_id and all descendant node IDs connected via parent_id or hierarchy edges."""
     node_list = list(nodes)
     hierarchy_edges = [e for e in edges if e.kind == "hierarchy"]
     subtree: set[str] = {root_id}
@@ -136,7 +126,6 @@ def collect_subtree_node_ids(
 
 
 def _read_staged_parent_id(payload: dict[str, Any]) -> str | None:
-    """Read optional camelCase or snake_case parentId from a staged change payload."""
     raw = payload.get("parentId") if "parentId" in payload else payload.get("parent_id")
     return raw if isinstance(raw, str) and raw else None
 
@@ -146,7 +135,6 @@ def _prune_staged_changes_for_deleted_node(
     deleted_node_ids: set[str],
     deleted_edge_ids: set[str],
 ) -> None:
-    """Prune staged diffs transitively referencing deleted nodes or their deleted edges."""
     if not project.staged_changes or not deleted_node_ids:
         return
 
@@ -233,10 +221,7 @@ def _prune_staged_changes_for_deleted_node(
 
 
 class ProjectStore:
-    """Thread/async-safe atomic JSON repository for Dashkit projects."""
-
     def __init__(self, data_dir: Path | str | None = None) -> None:
-        """Initialize the store rooted at data_dir/projects."""
         base_dir = Path(data_dir) if data_dir is not None else default_data_dir()
         self.data_dir = base_dir
         self.projects_dir = base_dir / "projects"
@@ -245,7 +230,6 @@ class ProjectStore:
         self._locks: dict[str, asyncio.Lock] = {}
 
     def get_lock(self, project_id: str) -> asyncio.Lock:
-        """Return the per-project asyncio lock, creating it on first access."""
         self._validate_project_id(project_id)
         lock = self._locks.get(project_id)
         if lock is None:
@@ -254,34 +238,28 @@ class ProjectStore:
         return lock
 
     def _validate_project_id(self, project_id: str) -> None:
-        """Ensure project_id is safe for filesystem paths."""
         if not project_id or not _PROJECT_ID_RE.match(project_id):
             raise ValueError(f"Invalid project ID: {project_id!r}")
 
     def _validate_entry_id(self, entry_id: str) -> None:
-        """Ensure entry_id is safe for filesystem paths."""
         if not entry_id or not _PROJECT_ID_RE.match(entry_id):
             raise ValueError(f"Invalid prompt entry ID: {entry_id!r}")
 
     def _project_path(self, project_id: str) -> Path:
-        """Resolve the JSON file path for a validated project_id."""
         self._validate_project_id(project_id)
         return self.projects_dir / f"{project_id}.json"
 
     def _checkpoint_path(self, project_id: str, entry_id: str) -> Path:
-        """Resolve the JSON checkpoint path for a validated project and prompt entry ID."""
         self._validate_project_id(project_id)
         self._validate_entry_id(entry_id)
         return self.checkpoints_dir / project_id / f"{entry_id}.json"
 
     def _reconciliation_baseline_path(self, project_id: str, baseline_id: str) -> Path:
-        """Resolve the JSON baseline checkpoint path for a reconciliation cycle."""
         self._validate_project_id(project_id)
         self._validate_entry_id(baseline_id)
         return self.checkpoints_dir / project_id / f"reconcile-{baseline_id}.json"
 
     def _write_json_atomic(self, target: Path, payload: str) -> None:
-        """Atomically write a serialized JSON string to disk via temp file + fsync + replace."""
         target.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = tempfile.mkstemp(
             dir=target.parent,
@@ -301,13 +279,11 @@ class ProjectStore:
             raise
 
     def _write_atomic(self, project: Project) -> None:
-        """Atomically write project JSON to disk via temp file + fsync + replace."""
         target = self._project_path(project.id)
         payload = project.model_dump_json(indent=2, by_alias=True)
         self._write_json_atomic(target, payload)
 
     def save_reconciliation_baseline_unlocked(self, project: Project, baseline_id: str) -> None:
-        """Save an atomic pre-reconciliation baseline while caller holds the project lock."""
         checkpoint = PromptCheckpoint(
             project_name=project.name,
             nodes=[node.model_copy(deep=True) for node in project.nodes],
@@ -331,20 +307,17 @@ class ProjectStore:
         project_id: str,
         baseline_id: str,
     ) -> PromptCheckpoint | None:
-        """Load a pre-reconciliation baseline snapshot if present on disk."""
         path = self._reconciliation_baseline_path(project_id, baseline_id)
         if not path.is_file():
             return None
         return PromptCheckpoint.model_validate_json(path.read_text(encoding="utf-8"))
 
     def unlink_reconciliation_baseline(self, project_id: str, baseline_id: str | None) -> None:
-        """Delete a pre-reconciliation baseline snapshot file if present."""
         if not baseline_id:
             return
         self._reconciliation_baseline_path(project_id, baseline_id).unlink(missing_ok=True)
 
     def save_prompt_checkpoint_unlocked(self, project: Project, entry_id: str) -> None:
-        """Save an atomic pre-prompt checkpoint for project while caller holds its lock."""
         checkpoint = PromptCheckpoint(
             project_name=project.name,
             nodes=[node.model_copy(deep=True) for node in project.nodes],
@@ -362,7 +335,6 @@ class ProjectStore:
         self._write_json_atomic(self._checkpoint_path(project.id, entry_id), payload)
 
     async def revert_to_prompt(self, project_id: str, entry_id: str) -> Project:
-        """Restore committed graph, staging, plan/reconcile mode, and history before entry_id."""
         self._validate_project_id(project_id)
         self._validate_entry_id(entry_id)
         async with self.get_lock(project_id):
@@ -417,7 +389,6 @@ class ProjectStore:
             return saved
 
     async def revert_reconciliation(self, project_id: str, reconciliation_id: str) -> Project:
-        """Restore pre-reconciliation graph/staging state, mark card reverted, and note it."""
         async with self.get_lock(project_id):
             project = self._read_unlocked(project_id)
             target_doc = next(
@@ -473,7 +444,6 @@ class ProjectStore:
             return saved
 
     async def exit_plan_mode(self, project_id: str) -> Project:
-        """Exit Plan mode for a project and mark any active draft plan as cancelled."""
         async with self.get_lock(project_id):
             project = self._read_unlocked(project_id)
             for item in project.prompt_history:
@@ -485,14 +455,12 @@ class ProjectStore:
             return self.save_unlocked(project)
 
     def _read_unlocked(self, project_id: str) -> Project:
-        """Read and validate a project JSON file without acquiring a lock."""
         path = self._project_path(project_id)
         if not path.is_file():
             raise ProjectNotFoundError(f"Project '{project_id}' not found")
         return Project.model_validate_json(path.read_text(encoding="utf-8"))
 
     async def list_projects(self) -> list[ProjectSummary]:
-        """List summaries of all persisted projects sorted by most recently updated."""
         summaries: list[ProjectSummary] = []
         for path in self.projects_dir.glob("*.json"):
             project = Project.model_validate_json(path.read_text(encoding="utf-8"))
@@ -505,7 +473,6 @@ class ProjectStore:
         name: str | None = None,
         repo_path: str | None = None,
     ) -> Project:
-        """Create and persist a new empty project."""
         resolved_name = (name or "").strip() or DEFAULT_PROJECT_NAME
         project_id = f"proj-{uuid4().hex[:12]}"
         now = utc_now_iso()
@@ -525,27 +492,22 @@ class ProjectStore:
         return project
 
     async def get_project(self, project_id: str) -> Project:
-        """Load a persisted project by ID under its per-project lock."""
         async with self.get_lock(project_id):
             return self._read_unlocked(project_id)
 
     async def save_project(self, project: Project) -> Project:
-        """Persist a full project snapshot atomically under its per-project lock."""
         async with self.get_lock(project.id):
             return self.save_unlocked(project)
 
     def save_unlocked(self, project: Project) -> Project:
-        """Bump updated_at and write a project atomically while caller holds its lock."""
         project.updated_at = utc_now_iso()
         self._write_atomic(project)
         return project
 
     def load_unlocked(self, project_id: str) -> Project:
-        """Read a project while the caller already holds its per-project lock."""
         return self._read_unlocked(project_id)
 
     async def update_project(self, project_id: str, req: UpdateProjectRequest) -> Project:
-        """Patch project metadata without synchronizing node names."""
         async with self.get_lock(project_id):
             project = self._read_unlocked(project_id)
             if "name" in req.model_fields_set and req.name is not None:
@@ -558,7 +520,6 @@ class ProjectStore:
             return self.save_unlocked(project)
 
     async def delete_project(self, project_id: str) -> None:
-        """Delete a persisted project file and its checkpoints from disk."""
         async with self.get_lock(project_id):
             path = self._project_path(project_id)
             if not path.is_file():
@@ -568,7 +529,6 @@ class ProjectStore:
         self._locks.pop(project_id, None)
 
     async def create_node(self, project_id: str, req: CreateNodeRequest) -> Project:
-        """Create a node in the committed graph and auto-link its hierarchy edge."""
         async with self.get_lock(project_id):
             project = self._read_unlocked(project_id)
             nodes_by_id = {n.id: n for n in project.nodes}
@@ -642,7 +602,6 @@ class ProjectStore:
         node_id: str,
         req: UpdateNodeRequest,
     ) -> Project:
-        """Patch an existing node, keeping system name and hierarchy edges consistent."""
         async with self.get_lock(project_id):
             project = self._read_unlocked(project_id)
             nodes_by_id = {n.id: n for n in project.nodes}
@@ -722,7 +681,6 @@ class ProjectStore:
         node_id: str,
         isolated: bool = True,
     ) -> Project:
-        """Persist isolated_session on a committed node or active staged create_node."""
         async with self.get_lock(project_id):
             project = self._read_unlocked(project_id)
             for node in project.nodes:
@@ -739,7 +697,6 @@ class ProjectStore:
             raise EntityNotFoundError(f"Node '{node_id}' not found")
 
     async def delete_node(self, project_id: str, node_id: str) -> Project:
-        """Delete a node and its entire subtree without reparenting children."""
         async with self.get_lock(project_id):
             project = self._read_unlocked(project_id)
             target_node = next((n for n in project.nodes if n.id == node_id), None)
@@ -763,7 +720,6 @@ class ProjectStore:
             return self.save_unlocked(project)
 
     async def create_edge(self, project_id: str, req: CreateEdgeRequest) -> Project:
-        """Create a validated, deduplicated edge in the committed graph."""
         async with self.get_lock(project_id):
             project = self._read_unlocked(project_id)
             nodes_by_id = {n.id: n for n in project.nodes}
@@ -811,7 +767,6 @@ class ProjectStore:
             return self.save_unlocked(project)
 
     async def delete_edge(self, project_id: str, edge_id: str) -> Project:
-        """Remove an edge by ID, clearing target parent_id when removing a hierarchy edge."""
         async with self.get_lock(project_id):
             project = self._read_unlocked(project_id)
             edge = next((e for e in project.edges if e.id == edge_id), None)
@@ -826,7 +781,6 @@ class ProjectStore:
             return self.save_unlocked(project)
 
     async def flip_edge(self, project_id: str, edge_id: str) -> Project:
-        """Swap source and target on a unidirectional relation edge atomically."""
         async with self.get_lock(project_id):
             project = self._read_unlocked(project_id)
             edge = next((e for e in project.edges if e.id == edge_id), None)

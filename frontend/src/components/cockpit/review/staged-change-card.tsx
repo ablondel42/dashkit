@@ -1,5 +1,3 @@
-/** Card displaying a single staged MCP diff item with Accept/Reject controls. */
-
 import { memo, useMemo } from "react";
 import { AlertTriangle, Check, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -26,7 +24,6 @@ interface StagedChangeCardProps {
   ) => void;
 }
 
-/** Render one staged node change proposal with diff details and accept/reject buttons. */
 function StagedChangeCardInner({
   change,
   nodeNameById,
@@ -83,7 +80,6 @@ function StagedChangeCardInner({
           : "border-border bg-background/70",
       )}
     >
-      {/* Top Badges & Target */}
       <div className="space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -134,14 +130,12 @@ function StagedChangeCardInner({
         </div>
       </div>
 
-      {/* Agent Rationale / Summary */}
       {change.summary.trim().length > 0 && (
         <p className="text-xs leading-relaxed text-muted-foreground">
           {change.summary}
         </p>
       )}
 
-      {/* Operation-specific Details */}
       {change.op === "create_node" &&
         (createdDescription || createdParent || createdTags.length > 0) && (
           <div className="space-y-1.5 rounded-md border border-border/70 bg-muted/30 p-2 text-[11px]">
@@ -211,7 +205,6 @@ function StagedChangeCardInner({
         </div>
       )}
 
-      {/* Dependency / Skip Warning */}
       {warning && (
         <div className="flex items-start gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-300">
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
@@ -219,7 +212,6 @@ function StagedChangeCardInner({
         </div>
       )}
 
-      {/* Accept / Reject Controls */}
       <div className="flex items-center justify-end gap-1.5 pt-0.5">
         <Button
           type="button"
@@ -250,6 +242,5 @@ function StagedChangeCardInner({
   );
 }
 
-/** Memoized staged change diff card preserving stability across unrelated list updates. */
 export const StagedChangeCard = memo(StagedChangeCardInner);
 StagedChangeCard.displayName = "StagedChangeCard";

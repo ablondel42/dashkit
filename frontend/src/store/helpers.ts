@@ -1,5 +1,3 @@
-/** Pure helpers for project summaries, selection focus preservation, root expansion, and prompt history. */
-
 import { buildPreviewGraph } from "@/lib/layout/preview";
 import type {
   GraphNode,
@@ -12,19 +10,16 @@ import type { CockpitState } from "@/types/store";
 
 export const PROJECT_PROMPT_KEY = "__project__";
 
-/** Map a prompt target node ID (or null for project-level prompts) to a store running key. */
 export function toRunningKey(nodeId: string | null): string {
   return nodeId ?? PROJECT_PROMPT_KEY;
 }
 
-/** Return true for the single parentless root component (including legacy "system" roots). */
 export function isRootNode(
   node: Pick<GraphNode, "id" | "kind" | "parentId">,
 ): boolean {
   return !node.parentId || node.kind === "system" || node.id === "system";
 }
 
-/** Return the single root node in a collection, or null when empty. */
 export function findRootNode<
   T extends Pick<GraphNode, "id" | "kind" | "parentId">,
 >(nodes: readonly T[]): T | null {
@@ -35,7 +30,6 @@ export function findRootNode<
   );
 }
 
-/** Normalize an unknown thrown value into a displayable error message. */
 export function toErrorMessage(error: unknown): string {
   if (error instanceof Error && error.message.length > 0) {
     return error.message;
@@ -43,7 +37,6 @@ export function toErrorMessage(error: unknown): string {
   return "Unexpected error";
 }
 
-/** Return project summaries sorted newest-edited first. */
 export function sortProjectsByUpdatedAt(
   projects: ProjectSummary[],
 ): ProjectSummary[] {
@@ -57,7 +50,6 @@ export function sortProjectsByUpdatedAt(
   });
 }
 
-/** Project a full Project payload into its lightweight summary entry. */
 function projectToSummary(project: Project): ProjectSummary {
   return {
     id: project.id,
@@ -70,7 +62,6 @@ function projectToSummary(project: Project): ProjectSummary {
   };
 }
 
-/** Insert or replace a project summary in an ordered summary list. */
 export function upsertProjectSummary(
   projects: ProjectSummary[],
   project: Project,
@@ -84,7 +75,6 @@ export function upsertProjectSummary(
   return sortProjectsByUpdatedAt(next);
 }
 
-/** Pick an initial or preserved node selection falling back to root when opening a project. */
 export function resolveSelectedNodeId(
   project: Project,
   currentSelectedId: string | null,
@@ -98,7 +88,6 @@ export function resolveSelectedNodeId(
   return findRootNode(project.nodes)?.id ?? project.nodes[0]?.id ?? null;
 }
 
-/** Check whether a node ID exists either committed or as a reachable staged create_node. */
 function hasPreviewNode(project: Project, nodeId: string): boolean {
   const preview = buildPreviewGraph(
     project.nodes,
@@ -108,7 +97,6 @@ function hasPreviewNode(project: Project, nodeId: string): boolean {
   return preview.nodes.some((node) => node.id === nodeId);
 }
 
-/** Preserve currentSelectedId across mutations only while the node remains visible; never fall back to root. */
 export function preserveSelectionAfterMutation(
   project: Project,
   currentSelectedId: string | null,
@@ -119,7 +107,6 @@ export function preserveSelectionAfterMutation(
   return null;
 }
 
-/** Preserve explicit canvas highlight focus only while selection and Architecture scope stay unchanged. */
 export function preserveCanvasFocus(
   project: Project,
   currentFocusNodeId: string | null,
@@ -138,7 +125,6 @@ export function preserveCanvasFocus(
   return null;
 }
 
-/** Keep focused Architecture subtree ID if valid in preview, otherwise return to root view. */
 export function resolveArchitectureFocusNodeId(
   project: Project,
   currentFocusId: string | null,
@@ -160,7 +146,6 @@ export function resolveArchitectureFocusNodeId(
     : null;
 }
 
-/** Ensure the root component stays expanded in canvas projections. */
 export function ensureRootExpanded(project: Project): Project {
   const root = findRootNode(project.nodes);
   if (!root || !root.collapsed) {
@@ -174,7 +159,6 @@ export function ensureRootExpanded(project: Project): Project {
   };
 }
 
-/** Derive partial store update for committed node/edge mutations that keep existing selection. */
 export function buildGraphMutationPatch(
   state: CockpitState,
   updated: Project,
@@ -197,7 +181,6 @@ export function buildGraphMutationPatch(
   };
 }
 
-/** Derive partial store update for staging/apply mutations that revalidate selection without root fallback. */
 export function buildStagingMutationPatch(
   state: CockpitState,
   updated: Project,
@@ -225,7 +208,6 @@ export function buildStagingMutationPatch(
   };
 }
 
-/** Build runningNodeIds map from currently running prompt history turns. */
 export function deriveRunningNodeIds(
   promptHistory: PromptEntry[],
 ): Record<string, boolean> {
@@ -238,7 +220,6 @@ export function deriveRunningNodeIds(
   return running;
 }
 
-/** Insert or update one PromptEntry inside promptHistory. */
 export function upsertPromptEntry(
   history: PromptEntry[],
   entryId: string,
@@ -266,7 +247,6 @@ export function upsertPromptEntry(
   return history.map((entry, idx) => (idx === index ? updater(entry) : entry));
 }
 
-/** Insert or update one ToolCallRecord inside an entry's toolCalls array. */
 export function upsertToolCall(
   toolCalls: ToolCallRecord[],
   toolCall: ToolCallRecord,
@@ -278,7 +258,6 @@ export function upsertToolCall(
   return toolCalls.map((item, idx) => (idx === index ? toolCall : item));
 }
 
-/** Return runningNodeIds unchanged when target key is already marked running. */
 export function ensureRunningNode(
   runningNodeIds: Record<string, boolean>,
   nodeId: string | null,
@@ -288,7 +267,6 @@ export function ensureRunningNode(
   return { ...runningNodeIds, [key]: true };
 }
 
-/** Return a copy of runningNodeIds without target key when present. */
 export function removeRunningNode(
   runningNodeIds: Record<string, boolean>,
   nodeId: string | null,
@@ -300,7 +278,6 @@ export function removeRunningNode(
   return next;
 }
 
-/** Sync the latest prompt text onto either a committed node or an active proposed create_node. */
 export function syncNodePromptOnProject(
   project: Project,
   nodeId: string | null,

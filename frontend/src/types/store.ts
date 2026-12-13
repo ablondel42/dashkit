@@ -1,5 +1,3 @@
-/** Shared Zustand state interface, updater types, and socket bridge contract. */
-
 import type { StoreApi } from "zustand";
 import type {
   ApplyStagedResponse,
@@ -21,16 +19,13 @@ export interface SendPromptOptions {
   questionAnswers?: QuestionAnswer[];
 }
 
-/** Workspace panel identifier for collapsible cockpit panels. */
 export type WorkspacePanelId = "left" | "bottom" | "right";
 
-/** Monotonic request payload to toggle one collapsible workspace panel. */
 interface PanelToggleRequest {
   panel: WorkspacePanelId;
   seq: number;
 }
 
-/** Complete Zustand store state and action interface for Dashkit. */
 export interface CockpitState {
   projects: ProjectSummary[];
   activeProject: Project | null;
@@ -98,13 +93,10 @@ export interface CockpitState {
   disconnect: () => void;
 }
 
-/** Typed Zustand set function for CockpitState updates. */
 export type CockpitSet = StoreApi<CockpitState>["setState"];
 
-/** Typed Zustand get function for reading current CockpitState. */
 export type CockpitGet = StoreApi<CockpitState>["getState"];
 
-/** Module-level WebSocket and async request epoch lifecycle bridge for store actions. */
 export interface StoreSocketBridge {
   attachProjectSocket: (projectId: string, epoch: number) => void;
   closeActiveSocket: () => void;

@@ -1,5 +1,3 @@
-"""ACP Client implementation enforcing strict graph-only permissions and WS streaming."""
-
 import json
 import re
 from dataclasses import dataclass
@@ -76,7 +74,6 @@ _EXECUTE_MODE_DENIED_MESSAGE = (
 
 
 def _matches_dashkit_identifier(raw: str | None) -> bool:
-    """Return True if a tool name/title string identifies one of Dashkit's MCP tools."""
     if not raw:
         return False
     candidate = raw.strip().lower()
@@ -97,7 +94,6 @@ def _matches_dashkit_identifier(raw: str | None) -> bool:
 
 
 def is_dashkit_mcp_tool(tool_call: ToolCallUpdate) -> bool:
-    """Determine whether an ACP permission request belongs strictly to Dashkit's MCP server."""
     meta = tool_call.field_meta
     if isinstance(meta, dict):
         for key in ("server", "serverName", "server_name", "mcpServer", "mcp_server"):
@@ -115,7 +111,6 @@ def is_tool_allowed_for_mode(
     plan_mode: bool = False,
     turn_mode: TurnMode | None = None,
 ) -> tuple[bool, str | None]:
-    """Check whether a tool request is allowed under the turn's active execution mode."""
     if not is_dashkit_mcp_tool(tool_call):
         return (False, _DENIED_MESSAGE)
     canonical = _canonical_tool_name(tool_call.name or tool_call.title)
@@ -136,7 +131,6 @@ def is_tool_allowed_for_mode(
 
 
 def _extract_text(content: Any) -> str:
-    """Extract plain text from an ACP content block if present."""
     if isinstance(content, TextContentBlock):
         return content.text
     text = getattr(content, "text", None)
@@ -144,7 +138,6 @@ def _extract_text(content: Any) -> str:
 
 
 def _normalize_tool_input(raw_input: Any) -> dict[str, Any] | None:
-    """Normalize arbitrary ACP tool raw_input values into a JSON dict or None."""
     if raw_input is None:
         return None
     if isinstance(raw_input, dict):
@@ -153,7 +146,6 @@ def _normalize_tool_input(raw_input: Any) -> dict[str, Any] | None:
 
 
 def _extract_tool_output(raw_output: Any, content: Any) -> str | None:
-    """Convert ACP tool raw_output or structured content blocks into a display string."""
     if raw_output is not None:
         if isinstance(raw_output, str):
             return raw_output
@@ -174,7 +166,6 @@ def _extract_tool_output(raw_output: Any, content: Any) -> str | None:
 
 
 def _map_tool_status(status: str | None) -> ToolCallStatus:
-    """Map ACP tool call statuses onto Dashkit's ToolCallStatus literal."""
     if status == "completed":
         return "completed"
     if status == "failed":
@@ -184,8 +175,6 @@ def _map_tool_status(status: str | None) -> ToolCallStatus:
 
 @dataclass
 class _PendingMcpToolResult:
-    """Buffered output or error reported by Dashkit's stdio MCP server."""
-
     canonical_name: str
     args: dict[str, Any]
     raw_args: dict[str, Any] | None
@@ -194,7 +183,6 @@ class _PendingMcpToolResult:
 
 
 def _canonical_tool_name(raw: str | None) -> str:
-    """Normalize an MCP tool name or ACP identifier to its bare Dashkit tool name."""
     if not raw:
         return ""
     candidate = raw.strip().lower()
@@ -213,14 +201,12 @@ def _canonical_tool_name(raw: str | None) -> str:
 
 
 def _comparable_args(raw: dict[str, Any] | None) -> dict[str, Any]:
-    """Strip ACP-injected metadata keys and None values when comparing tool arguments."""
     if not isinstance(raw, dict):
         return {}
     return {k: v for k, v in raw.items() if k != "toolSummary" and v is not None}
 
 
 def _args_subset_match(left: dict[str, Any], right: dict[str, Any]) -> bool:
-    """Return True when all comparable keys of one non-empty dict match the other."""
     if left and all(right.get(k) == v for k, v in left.items()):
         return True
     return bool(right and all(left.get(k) == v for k, v in right.items()))
@@ -232,7 +218,6 @@ def _find_best_tool_match(
     comp_args: dict[str, Any],
     status: ToolCallStatus,
 ) -> int | None:
-    """Select the best matching index across exact, subset, and FIFO fallback passes."""
     passes = (
         lambda n, a, s: n == canonical_name and a == comp_args and s == status,
         lambda n, a, _s: n == canonical_name and a == comp_args,
@@ -248,7 +233,6 @@ def _find_best_tool_match(
 
 
 def _upsert_tool_call(entry: PromptEntry, record: ToolCallRecord) -> ToolCallRecord:
-    """Insert or merge a ToolCallRecord on a PromptEntry by tool call ID."""
     for idx, existing in enumerate(entry.tool_calls):
         if existing.id == record.id:
             merged = ToolCallRecord(
@@ -265,10 +249,7 @@ def _upsert_tool_call(entry: PromptEntry, record: ToolCallRecord) -> ToolCallRec
 
 
 class DashkitACPClient(Client):
-    """ACP Client streaming session updates to WebSockets and enforcing graph-only policy."""
-
     def __init__(self, project_id: str, ws_hub: WebSocketHub) -> None:
-        """Bind the client to a project ID and WebSocketHub broadcaster."""
         self.project_id = project_id
         self.ws_hub = ws_hub
         self._active_entry: PromptEntry | None = None
@@ -279,11 +260,9 @@ class DashkitACPClient(Client):
         self._pending_mcp_results: list[_PendingMcpToolResult] = []
 
     def has_active_turn(self) -> bool:
-        """Return True while this client is actively streaming a prompt turn."""
         return self._active_entry is not None
 
     def get_active_entry(self) -> PromptEntry | None:
-        """Return the active PromptEntry for this turn, if any."""
         return self._active_entry
 
     def begin_turn(
@@ -293,7 +272,6 @@ class DashkitACPClient(Client):
         plan_mode: bool = False,
         turn_mode: TurnMode | None = None,
     ) -> None:
-        """Attach the active PromptEntry receiving streamed ACP updates for this turn."""
         self._active_entry = entry
         self._plan_mode = plan_mode
         self._turn_mode = (
@@ -304,7 +282,6 @@ class DashkitACPClient(Client):
         self._pending_mcp_results.clear()
 
     def end_turn(self) -> None:
-        """Detach the active PromptEntry after a turn completes or fails."""
         self._active_entry = None
         self._plan_mode = False
         self._turn_mode = "execute"
@@ -318,7 +295,6 @@ class DashkitACPClient(Client):
         input_args: dict[str, Any] | None,
         status: ToolCallStatus,
     ) -> _PendingMcpToolResult | None:
-        """Pop and return the correlated MCP tool result for a finished ACP tool call."""
         canonical_name = _canonical_tool_name(name)
         comp_args = _comparable_args(input_args)
         candidates = [
@@ -337,7 +313,6 @@ class DashkitACPClient(Client):
         status: ToolCallStatus,
         output: str | None,
     ) -> None:
-        """Buffer an MCP tool output/error or backfill a finished call missing output."""
         entry = self._active_entry
         if entry is None or output is None:
             return
@@ -380,7 +355,6 @@ class DashkitACPClient(Client):
         )
 
     async def session_update(self, session_id: str, update: Any, **kwargs: Any) -> None:
-        """Translate ACP streaming updates into Dashkit WebSocket events and entry mutations."""
         del session_id, kwargs
         entry = self._active_entry
         if entry is None:
@@ -505,7 +479,6 @@ class DashkitACPClient(Client):
         options: list[PermissionOption],
         **kwargs: Any,
     ) -> RequestPermissionResponse:
-        """Auto-approve mode-permitted Dashkit MCP tools and deny disallowed requests."""
         del session_id, kwargs
         allowed, denial_reason = is_tool_allowed_for_mode(
             tool_call,
@@ -567,7 +540,6 @@ class DashkitACPClient(Client):
         limit: int | None = None,
         **kwargs: Any,
     ) -> ReadTextFileResponse:
-        """Refuse direct filesystem reads under strict graph-only mode."""
         del session_id, path, line, limit, kwargs
         raise PermissionError("Dashkit runs in strict graph-only mode")
 
@@ -578,7 +550,6 @@ class DashkitACPClient(Client):
         content: str,
         **kwargs: Any,
     ) -> WriteTextFileResponse | None:
-        """Refuse direct filesystem writes under strict graph-only mode."""
         del session_id, path, content, kwargs
         raise PermissionError("Dashkit runs in strict graph-only mode")
 
@@ -592,6 +563,5 @@ class DashkitACPClient(Client):
         output_byte_limit: int | None = None,
         **kwargs: Any,
     ) -> CreateTerminalResponse:
-        """Refuse terminal execution under strict graph-only mode."""
         del session_id, command, args, env, cwd, output_byte_limit, kwargs
         raise PermissionError("Dashkit runs in strict graph-only mode")

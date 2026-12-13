@@ -1,5 +1,3 @@
-/** Memoized GitHub Flavored Markdown renderer styled with semantic Dashkit theme tokens. */
-
 import { memo } from "react";
 import Markdown from "react-markdown";
 import type { Components } from "react-markdown";
@@ -194,8 +192,5 @@ function MarkdownContentInner({
   );
 }
 
-/**
- * Render sanitized GitHub Flavored Markdown with compact (400px sidebar) or wide reader sizing.
- */
 export const MarkdownContent = memo(MarkdownContentInner);
 MarkdownContent.displayName = "MarkdownContent";

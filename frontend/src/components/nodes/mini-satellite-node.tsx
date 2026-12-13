@@ -1,5 +1,3 @@
-/** Non-interactive rounded-square satellite mini-node for radial child previews in Architecture view. */
-
 import { memo } from "react";
 import type { CSSProperties } from "react";
 import { Handle, Position } from "@xyflow/react";

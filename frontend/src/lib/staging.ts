@@ -1,5 +1,3 @@
-/** Pure helpers for node-focused staging counts and synchronized edge statuses. */
-
 import { readParentIdField, readTrimmedString } from "@/lib/payload";
 import type {
   GraphEdge,
@@ -9,13 +7,11 @@ import type {
   StagedStatus,
 } from "@/types/cockpit";
 
-/** Target change ID and desired review status for batch synchronization. */
 interface StagedStatusUpdate {
   changeId: string;
   status: StagedStatus;
 }
 
-/** Add a directed parent-to-child relationship to an adjacency map. */
 function addChildLink(
   childrenByParent: Map<string, Set<string>>,
   parentId: string,
@@ -30,7 +26,6 @@ function addChildLink(
   children.add(childId);
 }
 
-/** Traverse descendants of rootId in a parent-to-child adjacency map. */
 function collectSubtreeFromAdjacency(
   childrenByParent: Map<string, Set<string>>,
   rootId: string,
@@ -51,7 +46,6 @@ function collectSubtreeFromAdjacency(
   return subtree;
 }
 
-/** Build parent-to-child adjacency across committed graph state and non-rejected staged additions. */
 function buildSubtreeIds(
   nodes: GraphNode[],
   edges: GraphEdge[],
@@ -96,7 +90,6 @@ function buildSubtreeIds(
   return collectSubtreeFromAdjacency(childrenByParent, rootId);
 }
 
-/** Return true for node-level staged operations shown in the Review Diff panel. */
 export function isNodeStagedChange(change: StagedChange): boolean {
   return (
     change.op === "create_node" ||
@@ -105,7 +98,6 @@ export function isNodeStagedChange(change: StagedChange): boolean {
   );
 }
 
-/** Compute synchronized status updates for hidden delete_edge items when toggling a delete_node entry. */
 export function computeLinkedDeleteEdgeStatusUpdates(
   project: Project,
   targetChangeId: string,

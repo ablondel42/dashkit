@@ -1,5 +1,3 @@
-/** Staging review, apply, and discard actions for the cockpit Zustand store. */
-
 import {
   acceptStagedChange as apiAcceptStagedChange,
   applyStagedChanges as apiApplyStagedChanges,
@@ -16,7 +14,6 @@ type StagingActionKeys =
   | "applyStaged"
   | "discardStaged";
 
-/** Create staged diff review, apply, and discard actions with edge status synchronization. */
 export function createStagingActions(
   set: CockpitSet,
   get: CockpitGet,

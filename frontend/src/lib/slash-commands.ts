@@ -1,5 +1,3 @@
-/** Pure slash-command catalog and trigger detection/extraction helpers for AgentPanel. */
-
 import { FileText, MessagesSquare } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -39,12 +37,10 @@ const LEADING_COMPLETED_PREFIX_RE = /^\s*((?:\/(?:plan|grill-me)\s+)+)/i;
 const LEADING_ALL_PREFIX_RE = /^\s*((?:\/(?:plan|grill-me)(?=\s|$)\s*)+)/i;
 const COMMAND_TOKEN_RE = /\/(plan|grill-me)/gi;
 
-/** Look up slash command metadata by ID. */
 export function getSlashCommandById(id: SlashCommandId): SlashCommandItem {
   return SLASH_COMMANDS.find((item) => item.id === id) ?? SLASH_COMMANDS[0];
 }
 
-/** Merge command IDs cleanly while preserving insertion order without duplicates. */
 export function mergeSlashCommandIds(
   current: readonly SlashCommandId[],
   incoming: readonly SlashCommandId[],
@@ -61,7 +57,6 @@ export function mergeSlashCommandIds(
   return next;
 }
 
-/** Detect an active /plan or /grill-me trigger at the caret inside the leading prompt prefix. */
 export function detectSlashTrigger(
   text: string,
   caret: number,
@@ -89,7 +84,6 @@ export function detectSlashTrigger(
   };
 }
 
-/** Filter slash commands matching the typed prefix and not already selected. */
 export function getMatchingSlashCommands(
   trigger: SlashTriggerMatch | null,
 ): SlashCommandItem[] {
@@ -101,7 +95,6 @@ export function getMatchingSlashCommands(
   );
 }
 
-/** Strip a matched slash trigger token cleanly from the textarea and return updated caret. */
 export function consumeSlashTrigger(
   text: string,
   trigger: SlashTriggerMatch,
@@ -118,7 +111,6 @@ export function consumeSlashTrigger(
   };
 }
 
-/** Extract completed leading /plan and /grill-me tokens into badge IDs + remaining prompt body. */
 export function extractLeadingSlashCommands(
   text: string,
   includeExactMatch = false,
@@ -147,7 +139,6 @@ export function extractLeadingSlashCommands(
   };
 }
 
-/** Combine selected command badges and body text into the prompt string sent to ACP. */
 export function composePromptWithCommands(
   commands: readonly SlashCommandId[],
   body: string,

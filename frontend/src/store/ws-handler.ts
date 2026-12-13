@@ -1,5 +1,3 @@
-/** WebSocket server event reducer updating project state, staging overlays, and streaming agent turns. */
-
 import {
   buildStagingMutationPatch,
   deriveRunningNodeIds,
@@ -33,7 +31,6 @@ interface BufferedStreamDelta {
   toolCalls: ToolCallRecord[];
 }
 
-/** Commit all coalesced chunk, thought, and toolCall stream deltas in one store update. */
 function applyBufferedStreamDeltas(
   state: CockpitState,
   deltas: BufferedStreamDelta[],
@@ -87,7 +84,6 @@ function applyBufferedStreamDeltas(
   };
 }
 
-/** Create a throttled WebSocket dispatcher coalescing rapid stream deltas across a 50ms window. */
 export function createWsEventDispatcher(set: CockpitSet): {
   dispatch: (event: WsServerEvent) => void;
   reset: () => void;
@@ -194,7 +190,6 @@ export function createWsEventDispatcher(set: CockpitSet): {
   return { dispatch, reset };
 }
 
-/** Apply a single incoming server WebSocket event onto the Zustand cockpit store. */
 export function applyWsServerEvent(
   event: WsServerEvent,
   set: CockpitSet,

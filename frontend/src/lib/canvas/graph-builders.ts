@@ -1,5 +1,3 @@
-/** Pure React Flow node/edge builders for Architecture radial and Full Graph views. */
-
 import {
   DEFAULT_NODE_HEIGHT,
   DEFAULT_NODE_WIDTH,
@@ -28,7 +26,6 @@ import type {
 } from "@/types/cockpit";
 import type { PreviewEdge, PreviewGraph, PreviewNode } from "@/types/layout";
 
-/** Collect node IDs that act as hierarchy parents via parentId or hierarchy edges. */
 function computeParentChildPresence(
   nodes: PreviewNode[],
   edges: PreviewEdge[],
@@ -60,7 +57,6 @@ function computeParentChildPresence(
   return parentsWithChildren;
 }
 
-/** Build a non-interactive styled React Flow edge from a preview edge descriptor. */
 function buildFlowEdge(
   edge: PreviewEdge,
   options?: {
@@ -115,7 +111,6 @@ function buildFlowEdge(
   };
 }
 
-/** Assign staggered directional entrance delays across positioned Full Graph nodes. */
 export function assignEntranceDelays(
   nodes: CockpitCanvasNode[],
   direction: LayoutDirection,
@@ -169,7 +164,6 @@ export function assignEntranceDelays(
   })) as CockpitCanvasNode[];
 }
 
-/** Synchronize Full Graph edge entrance delays with their connected node fade-in timing. */
 export function applyFullGraphEdgeDelays(
   nodes: CockpitCanvasNode[],
   edges: CockpitFlowEdge[],
@@ -203,7 +197,6 @@ export function applyFullGraphEdgeDelays(
   });
 }
 
-/** Return true if double-clicking node navigates a subtree or expands a collapsed card. */
 export function hasNodeDoubleClickAction(
   node: CockpitCanvasNode,
   diagramView: DiagramViewId,
@@ -232,7 +225,6 @@ export function hasNodeDoubleClickAction(
   );
 }
 
-/** Build mini-satellite nodes and edges for a parent node's child list. */
 function buildParentSatellites(
   parentId: string,
   children: PreviewNode[],
@@ -349,7 +341,6 @@ function buildParentSatellites(
   return { satNodes, satEdges, satIds };
 }
 
-/** Build and solve the complete radial Architecture canvas graph for a focused scope. */
 export function buildArchitectureFlowGraph(options: {
   preview: PreviewGraph;
   activeProjectId: string;
@@ -626,7 +617,6 @@ export function buildArchitectureFlowGraph(options: {
   };
 }
 
-/** Build initial unpositioned nodes, filtered edges, and fit signature for Full Graph view. */
 export function buildFullFlowGraph(options: {
   preview: PreviewGraph;
   activeProjectId: string;

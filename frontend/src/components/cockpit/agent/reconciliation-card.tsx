@@ -1,5 +1,3 @@
-/** Reconciliation diff bubble card styled like PlanSummaryCard with Revert and blue Reconcile CTAs. */
-
 import { memo, useMemo } from "react";
 import {
   Check,
@@ -23,7 +21,6 @@ interface ReconciliationSummaryCardProps {
   onRevert: (reconciliationId: string) => void;
 }
 
-/** Compact Markdown Reconciliation bubble with expand trigger and bottom-right Revert / Reconcile CTAs. */
 export const ReconciliationSummaryCard = memo(
   function ReconciliationSummaryCard({
     reconciliation,

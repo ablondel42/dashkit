@@ -1,5 +1,3 @@
-/** Left-hand collapsible cockpit panel displaying Nodes, Connections, or Changes content. */
-
 import { ConnectionsPanel } from "@/components/cockpit/connections-panel";
 import { NodeInspector } from "@/components/cockpit/node-inspector";
 import { ReviewDiffPanel } from "@/components/cockpit/review-diff-panel";
@@ -13,7 +11,6 @@ const TAB_TITLES: Record<CockpitTab, string> = {
   review: "Changes",
 };
 
-/** Render the active Nodes, Connections, or Changes pane under a single-line header. */
 export function SidePanel() {
   const activeTab = useCockpitStore((state) => state.activeTab);
 

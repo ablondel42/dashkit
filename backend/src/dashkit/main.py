@@ -1,5 +1,3 @@
-"""FastAPI application factory exposing Dashkit REST, internal loopback, and WS APIs."""
-
 import inspect
 import secrets
 from collections.abc import AsyncIterator
@@ -58,12 +56,10 @@ _CORS_ORIGINS = [
 
 
 def _dump_camel(model: Any) -> dict[str, Any]:
-    """Serialize a Pydantic model to a camelCase JSON-ready dict."""
     return model.model_dump(mode="json", by_alias=True)
 
 
 def _raise_http_for_domain_error(exc: Exception) -> None:
-    """Translate store and staging domain exceptions into FastAPI HTTPExceptions."""
     if isinstance(exc, (ProjectNotFoundError, EntityNotFoundError)):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     if isinstance(exc, ValueError):
@@ -72,7 +68,6 @@ def _raise_http_for_domain_error(exc: Exception) -> None:
 
 
 async def _shutdown_acp_manager(acp_manager: Any) -> None:
-    """Gracefully shut down an attached Milestone 2 ACP manager if present."""
     if acp_manager is None:
         return
     for method_name in ("shutdown", "close"):
@@ -88,7 +83,6 @@ def _verify_internal_token(
     request: Request,
     x_dashkit_token: Annotated[str | None, Header(alias="X-Dashkit-Token")] = None,
 ) -> None:
-    """Enforce shared-secret authentication on loopback /internal routes."""
     expected: str = request.app.state.internal_token
     if not x_dashkit_token or not secrets.compare_digest(x_dashkit_token, expected):
         raise HTTPException(status_code=401, detail="Invalid or missing X-Dashkit-Token")
@@ -102,7 +96,6 @@ def create_app(
     api_base_url: str | None = None,
     attach_acp: bool = True,
 ) -> FastAPI:
-    """Build and configure the Dashkit FastAPI application instance."""
     store = ProjectStore(data_dir=data_dir)
     ws_hub = WebSocketHub()
     token = internal_token if internal_token is not None else secrets.token_urlsafe(32)
@@ -120,7 +113,6 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-        """Manage application startup and clean shutdown of ACP sessions and WebSockets."""
         yield
         await _shutdown_acp_manager(getattr(application.state, "acp_manager", None))
         await application.state.ws_hub.close_all()
@@ -141,24 +133,20 @@ def create_app(
 
     @application.get("/api/health", response_model=HealthResponse)
     async def health() -> HealthResponse:
-        """Report backend liveness."""
         return HealthResponse(status="healthy")
 
     @application.get("/api/projects", response_model=ProjectListResponse)
     async def list_projects() -> ProjectListResponse:
-        """List summaries of all persisted projects."""
         summaries = await store.list_projects()
         return ProjectListResponse(projects=summaries)
 
     @application.post("/api/projects", response_model=Project)
     async def create_project(req: CreateProjectRequest | None = None) -> Project:
-        """Create a new empty project."""
         payload = req or CreateProjectRequest()
         return await store.create_project(name=payload.name, repo_path=payload.repo_path)
 
     @application.get("/api/projects/{project_id}", response_model=Project)
     async def get_project(project_id: str) -> Project:
-        """Fetch a complete project document by ID."""
         try:
             return await store.get_project(project_id)
         except (ProjectNotFoundError, ValueError) as exc:
@@ -167,7 +155,6 @@ def create_app(
 
     @application.patch("/api/projects/{project_id}", response_model=Project)
     async def update_project(project_id: str, req: UpdateProjectRequest) -> Project:
-        """Update project metadata and broadcast the updated snapshot."""
         try:
             project = await store.update_project(project_id, req)
         except (ProjectNotFoundError, ValueError) as exc:
@@ -182,7 +169,6 @@ def create_app(
 
     @application.delete("/api/projects/{project_id}", response_model=DeleteProjectResponse)
     async def delete_project(project_id: str) -> DeleteProjectResponse:
-        """Delete a persisted project and terminate any open ACP sessions for it."""
         try:
             await store.delete_project(project_id)
         except (ProjectNotFoundError, ValueError) as exc:
@@ -195,7 +181,6 @@ def create_app(
 
     @application.post("/api/projects/{project_id}/nodes", response_model=Project)
     async def create_node(project_id: str, req: CreateNodeRequest) -> Project:
-        """Add a node to a project's committed graph and broadcast the update."""
         try:
             project = await store.create_node(project_id, req)
         except (ProjectNotFoundError, EntityNotFoundError, ValueError) as exc:
@@ -210,7 +195,6 @@ def create_app(
 
     @application.patch("/api/projects/{project_id}/nodes/{node_id}", response_model=Project)
     async def update_node(project_id: str, node_id: str, req: UpdateNodeRequest) -> Project:
-        """Patch an existing graph node and broadcast the update."""
         try:
             project = await store.update_node(project_id, node_id, req)
         except (ProjectNotFoundError, EntityNotFoundError, ValueError) as exc:
@@ -225,7 +209,6 @@ def create_app(
 
     @application.delete("/api/projects/{project_id}/nodes/{node_id}", response_model=Project)
     async def delete_node(project_id: str, node_id: str) -> Project:
-        """Delete a non-root node and its entire subtree, then broadcast the update."""
         manager = getattr(application.state, "acp_manager", None)
         if (
             manager is not None
@@ -253,7 +236,6 @@ def create_app(
         response_model=Project,
     )
     async def reset_node_session(project_id: str, node_id: str) -> Project:
-        """Switch node to a fresh isolated ACP session without deleting chat history."""
         manager = getattr(application.state, "acp_manager", None)
         if (
             manager is not None
@@ -282,7 +264,6 @@ def create_app(
 
     @application.post("/api/projects/{project_id}/edges", response_model=Project)
     async def create_edge(project_id: str, req: CreateEdgeRequest) -> Project:
-        """Add an edge to a project's committed graph and broadcast the update."""
         try:
             project = await store.create_edge(project_id, req)
         except (ProjectNotFoundError, EntityNotFoundError, ValueError) as exc:
@@ -297,7 +278,6 @@ def create_app(
 
     @application.delete("/api/projects/{project_id}/edges/{edge_id}", response_model=Project)
     async def delete_edge(project_id: str, edge_id: str) -> Project:
-        """Delete an edge from a project's committed graph and broadcast the update."""
         try:
             project = await store.delete_edge(project_id, edge_id)
         except (ProjectNotFoundError, EntityNotFoundError, ValueError) as exc:
@@ -315,7 +295,6 @@ def create_app(
         response_model=Project,
     )
     async def flip_edge(project_id: str, edge_id: str) -> Project:
-        """Flip a unidirectional relation edge's direction and broadcast the update."""
         try:
             project = await store.flip_edge(project_id, edge_id)
         except (ProjectNotFoundError, EntityNotFoundError, ValueError) as exc:
@@ -334,7 +313,6 @@ def create_app(
         change_id: str,
         req: SetStagedStatusRequest,
     ) -> Project:
-        """Set a staged change's review status and broadcast updated staging state."""
         try:
             async with store.get_lock(project_id):
                 project = store.load_unlocked(project_id)
@@ -370,7 +348,6 @@ def create_app(
         response_model=ApplyStagingResponse,
     )
     async def accept_staged_change(project_id: str, change_id: str) -> ApplyStagingResponse:
-        """Immediately apply one staged change plus required dependencies and broadcast."""
         try:
             async with store.get_lock(project_id):
                 project = store.load_unlocked(project_id)
@@ -411,7 +388,6 @@ def create_app(
         project_id: str,
         req: ApplyStagingRequest | None = None,
     ) -> ApplyStagingResponse:
-        """Apply eligible staged changes to committed graph state and broadcast."""
         mode = req.mode if req is not None else "all_non_rejected"
         try:
             async with store.get_lock(project_id):
@@ -453,7 +429,6 @@ def create_app(
 
     @application.post("/api/projects/{project_id}/staging/discard", response_model=Project)
     async def discard_staging(project_id: str) -> Project:
-        """Clear all pending staged changes and broadcast the clean project state."""
         try:
             async with store.get_lock(project_id):
                 project = store.load_unlocked(project_id)
@@ -489,7 +464,6 @@ def create_app(
         response_model=Project,
     )
     async def revert_prompt(project_id: str, entry_id: str) -> Project:
-        """Revert project graph, staging, and prompt history to before the specified prompt."""
         manager = getattr(application.state, "acp_manager", None)
         if (
             manager is not None
@@ -519,7 +493,6 @@ def create_app(
         response_model=Project,
     )
     async def exit_plan_mode(project_id: str) -> Project:
-        """Exit Plan mode for a project, cancelling any active draft plan and broadcasting."""
         manager = getattr(application.state, "acp_manager", None)
         if (
             manager is not None
@@ -549,7 +522,6 @@ def create_app(
         project_id: str,
         reconciliation_id: str,
     ) -> ApplyStagingResponse:
-        """Commit non-rejected preview diffs for an active reconciliation and exit mode."""
         manager = getattr(application.state, "acp_manager", None)
         if (
             manager is not None
@@ -620,7 +592,6 @@ def create_app(
         project_id: str,
         reconciliation_id: str,
     ) -> Project:
-        """Restore pre-reconciliation graph/staging state, mark card reverted, and broadcast."""
         manager = getattr(application.state, "acp_manager", None)
         if (
             manager is not None
@@ -648,7 +619,6 @@ def create_app(
         dependencies=[Depends(_verify_internal_token)],
     )
     async def internal_get_projected_graph(project_id: str) -> ProjectedGraphResponse:
-        """Return projected graph state for MCP tool servers over loopback."""
         try:
             project = await store.get_project(project_id)
         except (ProjectNotFoundError, ValueError) as exc:
@@ -673,7 +643,6 @@ def create_app(
         project_id: str,
         req: StageChangeRequest,
     ) -> StageChangeResponse:
-        """Stage a proposed graph mutation from the MCP server and broadcast live updates."""
         effective_req = req
         if effective_req.source_node_id is None:
             manager = getattr(application.state, "acp_manager", None)
@@ -736,7 +705,6 @@ def create_app(
         project_id: str,
         req: UnstageChangesRequest,
     ) -> dict[str, Any]:
-        """Remove specified staged preview changes from staging and broadcast updates."""
         try:
             async with store.get_lock(project_id):
                 project = store.load_unlocked(project_id)
@@ -767,7 +735,6 @@ def create_app(
         project_id: str,
         req: AskQuestionsRequest,
     ) -> dict[str, Any]:
-        """Attach clarifying questions to the active Plan/Grill turn and broadcast."""
         manager = getattr(application.state, "acp_manager", None)
         if manager is None or not hasattr(manager, "record_questions"):
             raise HTTPException(status_code=503, detail="ACP manager not available")
@@ -788,7 +755,6 @@ def create_app(
         project_id: str,
         req: SavePlanRequest,
     ) -> dict[str, Any]:
-        """Persist a draft Markdown architecture plan on the active Plan turn and broadcast."""
         manager = getattr(application.state, "acp_manager", None)
         if manager is None or not hasattr(manager, "record_plan_saved"):
             raise HTTPException(status_code=503, detail="ACP manager not available")
@@ -814,7 +780,6 @@ def create_app(
         project_id: str,
         req: SaveReconciliationRequest,
     ) -> dict[str, Any]:
-        """Persist a reconciliation diff summary on the active Reconcile turn and broadcast."""
         manager = getattr(application.state, "acp_manager", None)
         if manager is None or not hasattr(manager, "record_reconciliation_saved"):
             raise HTTPException(status_code=503, detail="ACP manager not available")
@@ -841,7 +806,6 @@ def create_app(
         project_id: str,
         req: ReportToolResultRequest,
     ) -> dict[str, bool]:
-        """Attach reported MCP tool output/error to the active ACP turn for live streaming."""
         manager = getattr(application.state, "acp_manager", None)
         if manager is None or not hasattr(manager, "record_mcp_tool_result"):
             return {"recorded": False}
@@ -857,7 +821,6 @@ def create_app(
 
     @application.websocket("/ws/projects/{project_id}")
     async def project_websocket(websocket: WebSocket, project_id: str) -> None:
-        """Stream live project, staging, and agent events over a per-project WebSocket."""
         try:
             project = await store.get_project(project_id)
         except (ProjectNotFoundError, ValueError):

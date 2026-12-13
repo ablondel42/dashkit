@@ -1,5 +1,3 @@
-/** Extensible diagram view registry and pure Architecture / Container graph projection. */
-
 import {
   computeForwardFanAngles,
   computeRadialRingAngles,
@@ -39,18 +37,10 @@ const DIAGRAM_VIEW_MAP = new Map<DiagramViewId, DiagramViewMeta>(
   DIAGRAM_VIEWS.map((view) => [view.id, view]),
 );
 
-/**
- * Return registry metadata for the requested diagram view ID.
- */
 export function getDiagramViewMeta(id: DiagramViewId): DiagramViewMeta {
   return DIAGRAM_VIEW_MAP.get(id) ?? DIAGRAM_VIEWS[0];
 }
 
-/**
- * Project a full Dashkit graph into a clean centered radial Architecture view:
- * either the root system node or a drilled-in subtree parent at center, its direct
- * children on the outer ring, and clean hierarchy spokes connecting them.
- */
 export function projectArchitectureGraph(
   preview: PreviewGraph,
   focusNodeId?: string | null,
@@ -159,7 +149,6 @@ export function projectArchitectureGraph(
     if (node.id === systemId) continue;
     let resolvedParentId = parentById.get(node.id) ?? null;
     if (!resolvedParentId) {
-      // Never promote a node with an explicit missing parentId onto root "system".
       if (
         typeof node.parentId === "string" &&
         node.parentId.length > 0 &&

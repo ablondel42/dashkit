@@ -1,5 +1,3 @@
-/** Interactive clarifying question card rendered inside agent turns during /grill-me. */
-
 import { memo, useState } from "react";
 import { ArrowRight, Check, CheckSquare, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -24,7 +22,6 @@ interface QuestionCardProps {
   ) => void;
 }
 
-/** Format user selections into a concise readable prompt string sent to ACP. */
 function formatAnswersPrompt(
   questions: QuestionItem[],
   answers: QuestionAnswer[],
@@ -57,7 +54,6 @@ interface QuestionDraft {
   other: string;
 }
 
-/** Render interactive or read-only clarifying question cards for /grill-me turns. */
 export const QuestionCard = memo(function QuestionCard({
   entryId,
   questions,

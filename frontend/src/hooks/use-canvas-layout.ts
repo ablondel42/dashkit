@@ -1,5 +1,3 @@
-/** Hook managing canvas radial/ELK layout calculation, measurement readiness, and adaptive auto-fit. */
-
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import {
@@ -70,7 +68,6 @@ interface UseCanvasLayoutOptions {
   setArchitectureFocusNodeId: (nodeId: string | null) => void;
 }
 
-/** Coordinate canvas node/edge layout, measured-dimension re-layout, and viewport fitting. */
 export function useCanvasLayout({
   activeProjectId,
   projectNodes,

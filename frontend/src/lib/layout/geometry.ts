@@ -1,5 +1,3 @@
-/** Geometric helpers for node sizing, ellipse collision solving, satellite arcs, and viewport bounds. */
-
 import type { Node } from "@xyflow/react";
 import {
   DEFAULT_NODE_HEIGHT,
@@ -11,7 +9,6 @@ import {
 import type { CockpitNodeData, EdgeRoutePoint } from "@/types/cockpit";
 import type { LocalBounds, SatellitePlacement, ViewportBounds } from "@/types/layout";
 
-/** Return a valid positive finite dimension or the provided fallback. */
 export function resolveDimension(
   value: number | undefined,
   fallback: number,
@@ -21,7 +18,6 @@ export function resolveDimension(
     : fallback;
 }
 
-/** Check whether two local bounding boxes overlap once symmetric spacing gaps are applied. */
 export function rectsOverlapWithGap(
   a: LocalBounds,
   b: LocalBounds,
@@ -36,7 +32,6 @@ export function rectsOverlapWithGap(
   );
 }
 
-/** Shrink a numeric layout radius or axis downward until just before a collision occurs. */
 export function shrinkDimensionDown(
   start: number,
   floor: number,
@@ -58,7 +53,6 @@ export function shrinkDimensionDown(
   return current;
 }
 
-/** Compute evenly spaced radial ring angles matching top-level Architecture placement. */
 export function computeRadialRingAngles(count: number): number[] {
   if (count <= 0) return [];
   if (count === 2) return [0, Math.PI];
@@ -68,7 +62,6 @@ export function computeRadialRingAngles(count: number): number[] {
   );
 }
 
-/** Compute evenly spaced angles fanning outward along directionAngle in the forward half-plane. */
 export function computeForwardFanAngles(
   directionAngle: number,
   count: number,
@@ -84,7 +77,6 @@ export function computeForwardFanAngles(
   );
 }
 
-/** Sample a point on a superellipse contour centered around the origin. */
 function pointOnRoundedContour(
   angle: number,
   a: number,
@@ -102,7 +94,6 @@ function pointOnRoundedContour(
   };
 }
 
-/** Compute arc-length-even local offsets for satellite badges outside a ring node. */
 export function computeSatelliteArcOffsets(
   parentAngle: number,
   parentWidth: number,
@@ -181,7 +172,6 @@ export function computeSatelliteArcOffsets(
   return placements;
 }
 
-/** Compute satellite offsets split across the two flanks perpendicular to a spine angle. */
 export function computeFlankSatelliteOffsets(
   spineAngle: number,
   parentWidth: number,
@@ -208,7 +198,6 @@ export function computeFlankSatelliteOffsets(
   return [...left, ...right];
 }
 
-/** Compute tight Architecture viewport bounds covering all visible root, ring, and satellite nodes. */
 export function computeArchitectureViewportBounds(
   nodes: Node[],
 ): ViewportBounds {

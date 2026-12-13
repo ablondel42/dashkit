@@ -1,5 +1,3 @@
-/** Left-panel inspector container projecting selected node specifications and explorer. */
-
 import { useMemo } from "react";
 import { Layers, MousePointerClick } from "lucide-react";
 import { GetStartedPromptButton } from "@/components/cockpit/canvas/canvas-empty-state";
@@ -8,10 +6,6 @@ import { useSelectedNode } from "@/hooks/use-selected-node";
 import { findRootNode } from "@/store/helpers";
 import { useCockpitStore } from "@/store/useCockpitStore";
 
-/**
- * Node inspector panel for inspecting architecture specifications
- * and navigating the project's component explorer.
- */
 export function NodeInspector() {
   const activeProjectId = useCockpitStore(
     (state) => state.activeProject?.id ?? null,

@@ -1,5 +1,3 @@
-/** Collapsible hierarchical node explorer for the left Nodes inspector panel. */
-
 import { useMemo, useState } from "react";
 import { ChevronRight, ChevronsDownUp, ChevronsUpDown } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -35,14 +33,12 @@ interface NodeExplorerTree {
   hasNestedBranches: boolean;
 }
 
-/** Compare two preview nodes alphabetically by display name, then ID. */
 function compareNodesByName(left: PreviewNode, right: PreviewNode): number {
   const nameDiff = left.name.localeCompare(right.name);
   if (nameDiff !== 0) return nameDiff;
   return left.id.localeCompare(right.id);
 }
 
-/** Build a sorted, cycle-safe hierarchy tree from active (non-deleted) preview nodes. */
 function buildNodeExplorerTree(nodes: PreviewNode[]): NodeExplorerTree {
   const activeNodes = nodes.filter((node) => node.ghostState !== "deleted");
   const activeById = new Map<string, PreviewNode>();
@@ -127,7 +123,6 @@ interface NodeExplorerItemProps {
   ) => void;
 }
 
-/** Render one node row and its lazily expanded descendant branch. */
 function NodeExplorerItem({
   node,
   depth,
@@ -246,7 +241,6 @@ function NodeExplorerItem({
   );
 }
 
-/** Render the collapsible component hierarchy tree inside the Nodes panel. */
 export function NodeExplorer({
   nodes,
   selectedNodeId,

@@ -1,5 +1,3 @@
-"""Deterministic standalone stdio ACP Agent for testing Dashkit's ACP + MCP pipeline."""
-
 import asyncio
 import json
 import os
@@ -29,8 +27,6 @@ from mcp import ClientSession, StdioServerParameters, stdio_client
 
 @dataclass
 class _MockSession:
-    """In-memory state tracked per session by MockACPAgent."""
-
     session_id: str
     cwd: str
     mcp_servers: list[McpServerStdio] = field(default_factory=list)
@@ -39,7 +35,6 @@ class _MockSession:
 
 
 def _extract_prompt_text(prompt: list[Any]) -> str:
-    """Concatenate text content blocks from an incoming ACP prompt request."""
     parts: list[str] = []
     for block in prompt:
         text = getattr(block, "text", None)
@@ -49,7 +44,6 @@ def _extract_prompt_text(prompt: list[Any]) -> str:
 
 
 def _extract_mcp_text(result: Any) -> str:
-    """Extract concatenated text content from an MCP CallToolResult."""
     content = getattr(result, "content", None) or []
     parts: list[str] = []
     for item in content:
@@ -60,15 +54,11 @@ def _extract_mcp_text(result: Any) -> str:
 
 
 class MockACPAgent(Agent):
-    """Stdio ACP agent that connects to Dashkit's MCP server and exercises graph tools."""
-
     def __init__(self) -> None:
-        """Initialize the mock agent state."""
         self._conn: Client | None = None
         self._sessions: dict[str, _MockSession] = {}
 
     def on_connect(self, conn: Client) -> None:
-        """Capture the client-side callback handle when ACP stdio transport connects."""
         self._conn = conn
 
     async def initialize(
@@ -78,7 +68,6 @@ class MockACPAgent(Agent):
         client_info: Any = None,
         **kwargs: Any,
     ) -> InitializeResponse:
-        """Respond to ACP initialize handshake with mock agent metadata."""
         del protocol_version, client_capabilities, client_info, kwargs
         return InitializeResponse(
             protocol_version=PROTOCOL_VERSION,
@@ -94,7 +83,6 @@ class MockACPAgent(Agent):
         config_options: list[Any] | None = None,
         **kwargs: Any,
     ) -> NewSessionResponse:
-        """Create a mock session storing any injected McpServerStdio descriptors."""
         del additional_directories, system_prompt, config_options, kwargs
         session_id = f"mock-sess-{uuid4().hex[:8]}"
         stdio_servers = [s for s in (mcp_servers or []) if isinstance(s, McpServerStdio)]
@@ -106,14 +94,12 @@ class MockACPAgent(Agent):
         return NewSessionResponse(session_id=session_id)
 
     async def cancel(self, session_id: str, **kwargs: Any) -> None:
-        """Signal cancellation for an in-flight mock prompt turn."""
         del kwargs
         session = self._sessions.get(session_id)
         if session is not None:
             session.cancel_event.set()
 
     async def _send_thought(self, session_id: str, text: str) -> None:
-        """Emit an AgentThoughtChunk update to the ACP client."""
         assert self._conn is not None
         await self._conn.session_update(
             session_id=session_id,
@@ -124,7 +110,6 @@ class MockACPAgent(Agent):
         )
 
     async def _send_chunk(self, session_id: str, text: str) -> None:
-        """Emit an AgentMessageChunk update to the ACP client."""
         assert self._conn is not None
         await self._conn.session_update(
             session_id=session_id,
@@ -142,7 +127,6 @@ class MockACPAgent(Agent):
         tool_name: str,
         arguments: dict[str, Any],
     ) -> dict[str, Any]:
-        """Request permission, run an MCP tool, and emit ACP ToolCallStart/Progress updates."""
         assert self._conn is not None
         perm = await self._conn.request_permission(
             session_id=session_id,
@@ -198,7 +182,6 @@ class MockACPAgent(Agent):
         prompt: list[Any],
         **kwargs: Any,
     ) -> PromptResponse:
-        """Process a prompt by calling Dashkit's injected stdio MCP server tools."""
         del kwargs
         assert self._conn is not None
         session = self._sessions.get(session_id)
@@ -609,7 +592,6 @@ class MockACPAgent(Agent):
 
 
 def main() -> None:
-    """Run MockACPAgent over stdio JSON-RPC."""
     asyncio.run(run_agent(MockACPAgent()))
 
 

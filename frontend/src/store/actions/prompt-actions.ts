@@ -1,5 +1,3 @@
-/** Prompt send, cancellation, and checkpoint revert actions for Dashkit. */
-
 import * as api from "@/lib/api";
 import {
   buildGraphMutationPatch,
@@ -32,7 +30,6 @@ type PromptActionKeys =
   | "revertPrompt"
   | "clearNodeContext";
 
-/** Create WebSocket prompt execution, cancellation, and checkpoint revert store actions. */
 export function createPromptActions(
   set: CockpitSet,
   get: CockpitGet,

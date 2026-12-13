@@ -1,5 +1,3 @@
-/** Root Dashkit cockpit shell mounting header and 4-panel workspace. */
-
 import { useEffect } from "react";
 import { CockpitWorkspace } from "@/components/cockpit/cockpit-workspace";
 import { ProjectHeader } from "@/components/cockpit/project-header";

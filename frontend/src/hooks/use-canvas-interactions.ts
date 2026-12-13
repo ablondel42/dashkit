@@ -1,5 +1,3 @@
-/** Hook managing canvas selection, hover highlight, subtree drill-down, and Escape back-navigation. */
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { NodeMouseHandler, OnSelectionChangeParams } from "@xyflow/react";
 import { hasNodeDoubleClickAction } from "@/lib/canvas/graph-builders";
@@ -24,7 +22,6 @@ interface UseCanvasInteractionsOptions {
   toggleCollapseNode: (nodeId: string) => Promise<void>;
 }
 
-/** Provide React Flow mouse, selection, hover, and Escape navigation handlers. */
 export function useCanvasInteractions({
   canvasScopeKey,
   diagramView,

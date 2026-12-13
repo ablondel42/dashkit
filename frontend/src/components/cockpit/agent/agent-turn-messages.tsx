@@ -1,5 +1,3 @@
-/** Chat turn message items rendering user prompts, collapsible Chain of Thought, and Markdown replies. */
-
 import {
   memo,
   useCallback,
@@ -96,7 +94,6 @@ interface AgentTurnMessagesProps {
 const RING_RADIUS = 5.5;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
-/** Format reported session cost safely when currency metadata is supplied by ACP. */
 function formatSessionCost(amount: number, currency: string): string {
   try {
     return new Intl.NumberFormat(undefined, {
@@ -110,7 +107,6 @@ function formatSessionCost(amount: number, currency: string): string {
   }
 }
 
-/** Compact color-coded context usage badge with hover card displaying dynamic token breakdown. */
 export const ContextUsageIndicator = memo(function ContextUsageIndicator({
   usage,
 }: {
@@ -284,7 +280,6 @@ let relativeClockNow = Date.now();
 const relativeClockListeners = new Set<() => void>();
 let relativeClockTimer: ReturnType<typeof setInterval> | null = null;
 
-/** Subscribe to a shared 30s clock so elapsed labels stay fresh without per-message timers. */
 function subscribeRelativeClock(listener: () => void): () => void {
   relativeClockListeners.add(listener);
   if (relativeClockTimer === null) {
@@ -308,7 +303,6 @@ function getRelativeClockSnapshot(): number {
   return relativeClockNow;
 }
 
-/** Leaf elapsed-time label driven by the shared 30-second clock. */
 const RelativeTime = memo(function RelativeTime({ iso }: { iso: string }) {
   const nowMs = useSyncExternalStore(
     subscribeRelativeClock,
@@ -330,7 +324,6 @@ const RelativeTime = memo(function RelativeTime({ iso }: { iso: string }) {
 
 type StepIconStatus = "running" | "error";
 
-/** Render the uniform status icon used on top-level Chain-of-Thought headers. */
 function StatusIcon({ status }: { status?: StepIconStatus }) {
   if (status === "running") {
     return <LoaderCircle className="animate-spin" />;
@@ -341,7 +334,6 @@ function StatusIcon({ status }: { status?: StepIconStatus }) {
   return <CircleCheck />;
 }
 
-/** Map a single ToolCallStatus onto TraceLine status styling. */
 function getSingleToolLineStatus(
   status: ToolCallStatus,
 ): "running" | "error" | undefined {
@@ -350,7 +342,6 @@ function getSingleToolLineStatus(
   return undefined;
 }
 
-/** Lazily mounted scrollable reasoning text wrapper inside collapsible content. */
 const ReasoningBody = memo(function ReasoningBody({
   text,
   streaming,
@@ -392,7 +383,6 @@ const ReasoningBody = memo(function ReasoningBody({
   );
 });
 
-/** Render collapsible reasoning step while thinking or after completion. */
 const ReasoningStepRow = memo(function ReasoningStepRow({
   text,
   running,
@@ -427,7 +417,6 @@ const ReasoningStepRow = memo(function ReasoningStepRow({
   );
 });
 
-/** Pretty-print JSON tool output strings when possible, otherwise return trimmed text. */
 function formatToolOutput(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
@@ -440,7 +429,6 @@ function formatToolOutput(raw: string): string {
   return trimmed;
 }
 
-/** Render a bounded scrollable payload block styled with Dashkit's custom ScrollArea scrollbar. */
 const ToolPayloadBox = memo(function ToolPayloadBox({
   text,
   variant = "default",
@@ -465,7 +453,6 @@ const ToolPayloadBox = memo(function ToolPayloadBox({
   );
 });
 
-/** Lazily formatted tool Input & Output details mounted only when the step is expanded. */
 const ToolCallDetails = memo(function ToolCallDetails({
   toolCall,
 }: {
@@ -529,7 +516,6 @@ const ToolCallDetails = memo(function ToolCallDetails({
   );
 });
 
-/** Render one standalone or grouped-child MCP tool invocation row. */
 const ToolStepRow = memo(function ToolStepRow({
   toolCall,
   groupedIndex,
@@ -588,7 +574,6 @@ const ToolStepRow = memo(function ToolStepRow({
   );
 });
 
-/** Lazily mounted nested list of tool calls inside an expanded identical-tool group. */
 const ToolGroupItems = memo(function ToolGroupItems({
   items,
 }: {
@@ -607,7 +592,6 @@ const ToolGroupItems = memo(function ToolGroupItems({
   );
 });
 
-/** Collapse a consecutive run of identically named tool calls into one expandable row with count badge. */
 const ToolGroupStepRow = memo(function ToolGroupStepRow({
   group,
 }: {
@@ -678,7 +662,6 @@ const ToolGroupStepRow = memo(function ToolGroupStepRow({
   );
 });
 
-/** Lazily mounted structured steps inside an expanded Chain of Thought container. */
 const ChainOfThoughtSteps = memo(function ChainOfThoughtSteps({
   thoughts,
   hasThoughts,
@@ -716,7 +699,6 @@ const ChainOfThoughtSteps = memo(function ChainOfThoughtSteps({
   );
 });
 
-/** Render structured, collapsible Chain of Thought for an assistant prompt turn. */
 const ChainOfThought = memo(function ChainOfThought({
   entry,
 }: {
@@ -828,7 +810,6 @@ const ChainOfThought = memo(function ChainOfThought({
   );
 });
 
-/** Compact artifact-style summary block with an inline expand trigger for full Markdown inspection. */
 const ResponseSummaryCard = memo(function ResponseSummaryCard({
   response,
   onExpand,
@@ -875,7 +856,6 @@ const ResponseSummaryCard = memo(function ResponseSummaryCard({
 const LEADING_COMMAND_CHUNK_RE = /^(\s*)((?:\/(?:plan|grill-me)(?=\s|$)\s*)+)([\s\S]*)$/i;
 const COMMAND_TOKEN_SPLIT_RE = /(\/(?:plan|grill-me))/gi;
 
-/** Render user prompt text with subtle pills on leading /plan and /grill-me tokens. */
 function UserPromptText({
   prompt,
   hasCommands,
@@ -914,7 +894,6 @@ function UserPromptText({
   );
 }
 
-/** Render a single prompt turn as a scroll-anchored user bubble and an assistant message row. */
 function AgentTurnMessagesInner({
   entry,
   nodeName,
@@ -1185,6 +1164,5 @@ function AgentTurnMessagesInner({
   );
 }
 
-/** Memoized chat turn item preventing unchanged historical turns from re-rendering during streaming. */
 export const AgentTurnMessages = memo(AgentTurnMessagesInner);
 AgentTurnMessages.displayName = "AgentTurnMessages";

@@ -1,5 +1,3 @@
-/** Shared layout geometry, zoom, stroke, and entrance timing constants. */
-
 import type { FitViewOptions } from "@xyflow/react";
 
 export const DEFAULT_NODE_WIDTH = 280;

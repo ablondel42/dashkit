@@ -1,5 +1,3 @@
-/** Zustand store for Dashkit projects, graph edits, staging review, and live WS events. */
-
 import { create } from "zustand";
 import { CockpitSocket } from "@/lib/api";
 import { buildPreviewGraph } from "@/lib/layout/preview";
@@ -15,7 +13,6 @@ let activeSocket: CockpitSocket | null = null;
 let connectionEpoch = 0;
 let loadProjectsEpoch = 0;
 
-/** Close the currently open project WebSocket instance if any. */
 function closeActiveSocket(): void {
   if (activeSocket) {
     activeSocket.close();
@@ -23,7 +20,6 @@ function closeActiveSocket(): void {
   }
 }
 
-/** Zustand store entry point for Dashkit UI components and hooks. */
 export const useCockpitStore = create<CockpitState>((set, get) => {
   const wsDispatcher = createWsEventDispatcher(set);
 

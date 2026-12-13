@@ -1,5 +1,3 @@
-/** Flat borderless connection row, inline Flow connector, and Hierarchy lineage components. */
-
 import { useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import {
@@ -41,7 +39,6 @@ interface ConnectionChainRowProps {
   onSelectNode: (nodeId: string) => void;
 }
 
-/** Render a directional arrow icon (left, right, or bidirectional). */
 function ConnectionArrowIcon({
   arrow,
   className,
@@ -58,7 +55,6 @@ function ConnectionArrowIcon({
   return <ArrowRight className={className} aria-hidden="true" />;
 }
 
-/** Render a clickable node link that jumps selection to the target node. */
 function NodeJumpButton({
   nodeId,
   name,
@@ -85,7 +81,6 @@ function NodeJumpButton({
   );
 }
 
-/** Render an inline Flow edge badge between directional arrows. */
 function FlowLabelPill({ label }: { label: string }) {
   const trimmed = label.trim();
   return (
@@ -102,7 +97,6 @@ function FlowLabelPill({ label }: { label: string }) {
   );
 }
 
-/** Render an inline wrapping Node_1 [arrow] edge label [arrow] Node_2 Flow connector. */
 function FlowEdgeInline({
   leftNode,
   rightNode,
@@ -131,7 +125,6 @@ function FlowEdgeInline({
   );
 }
 
-/** Render an inline Parent → (optional label →) Child Hierarchy connector. */
 function HierarchyEdgeInline({
   parentId,
   parentName,
@@ -181,7 +174,6 @@ function HierarchyEdgeInline({
   );
 }
 
-/** Render a compact chevron trigger to expand or collapse deeper hierarchy hops. */
 function ChainExpandButton({
   label,
   onClick,
@@ -201,7 +193,6 @@ function ChainExpandButton({
   );
 }
 
-/** Render the full Incoming Hierarchy ancestor breadcrumb inline without collapsing. */
 function IncomingHierarchyBreadcrumbRow({
   selectedNodeId,
   directEdge,
@@ -262,7 +253,6 @@ function IncomingHierarchyBreadcrumbRow({
   );
 }
 
-/** Render a single lazy-expandable Outgoing hierarchy child hop and its subtree. */
 function OutgoingHierarchyBranchItem({
   entry,
   parentNodeId,
@@ -372,7 +362,6 @@ function OutgoingHierarchyBranchItem({
   );
 }
 
-/** Render a nested collapsible Outgoing hierarchy subtree along a vertical left rail. */
 function OutgoingHierarchyTreeBranch({
   nodeId,
   visited,
@@ -420,7 +409,6 @@ function OutgoingHierarchyTreeBranch({
   );
 }
 
-/** Render a flat borderless connection row with direct 1-hop Flow and full Hierarchy lineage. */
 export function ConnectionChainRow({
   direction,
   kind,

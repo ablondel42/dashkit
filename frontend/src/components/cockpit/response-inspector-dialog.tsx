@@ -1,5 +1,3 @@
-/** Wide modal reader for inspecting formatted Markdown agent responses. */
-
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy, LoaderCircle, RotateCcw, X } from "lucide-react";
 import { HoverScrollArea } from "@/components/cockpit/hover-scroll-area";
@@ -38,9 +36,6 @@ interface ResponseInspectorDialogProps {
   onRevertReconciliation?: (reconciliationId: string) => void;
 }
 
-/**
- * Modal dialog displaying full-width formatted Markdown for an agent response, plan, or reconciliation.
- */
 export function ResponseInspectorDialog({
   open,
   onOpenChange,

@@ -1,5 +1,3 @@
-/** Floating slash command autocomplete popover anchored above the Agent composer. */
-
 import { memo } from "react";
 import type { SlashCommandItem } from "@/lib/slash-commands";
 import { cn } from "@/lib/utils";
@@ -10,7 +8,6 @@ interface SlashCommandMenuProps {
   onSelect: (item: SlashCommandItem) => void;
 }
 
-/** Floating autocomplete popover anchored above the chat composer for slash commands. */
 export const SlashCommandMenu = memo(function SlashCommandMenu({
   items,
   selectedIndex,

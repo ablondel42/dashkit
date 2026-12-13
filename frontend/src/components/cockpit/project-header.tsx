@@ -1,11 +1,8 @@
-/** Compact top cockpit app bar with workspace panel toggle buttons. */
-
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
 import type { WorkspacePanelId } from "@/types/store";
 
-/** Render the filled or outlined SVG icon representing one workspace panel. */
 function PanelToggleIcon({
   panel,
   open,
@@ -71,7 +68,6 @@ function PanelToggleIcon({
   );
 }
 
-/** Top cockpit application header bar. */
 export function ProjectHeader() {
   const leftPanelOpen = useCockpitStore((state) => state.leftPanelOpen);
   const bottomPanelOpen = useCockpitStore((state) => state.bottomPanelOpen);

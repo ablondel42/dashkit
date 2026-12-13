@@ -1,5 +1,3 @@
-"""Standalone stdio MCP server exposing Dashkit graph query and staging tools."""
-
 import json
 import logging
 import os
@@ -67,8 +65,6 @@ _EdgeKindParam = Annotated[
 
 
 class _QuestionInput(BaseModel):
-    """Structured clarifying question passed to the ask_question MCP tool."""
-
     question: str = Field(description="Clear, concise architectural question to ask the user.")
     options: list[str] = Field(
         description=(
@@ -83,13 +79,11 @@ class _QuestionInput(BaseModel):
 
 
 def _read_session_scope() -> str | None:
-    """Return the optional ACP session scope injected for tool-call correlation."""
     scope = os.environ.get("DASHKIT_SESSION_SCOPE", "").strip()
     return scope or None
 
 
 def _extract_call_tool_result_text(result: Any) -> str | None:
-    """Extract displayable text or JSON from an MCP CallToolResult."""
     if isinstance(result, str):
         return result
     content = getattr(result, "content", None)
@@ -116,7 +110,6 @@ async def _report_tool_result(
     status: str,
     output: str | None,
 ) -> None:
-    """Post an MCP tool output or failure to Dashkit's internal correlation endpoint."""
     api_url = os.environ.get("DASHKIT_API_URL", "http://127.0.0.1:8000").rstrip("/")
     project_id = os.environ.get("DASHKIT_PROJECT_ID", "").strip()
     token = os.environ.get("DASHKIT_INTERNAL_TOKEN", "").strip()
@@ -146,15 +139,12 @@ async def _report_tool_result(
 
 
 class _ReportingMCPServer(MCPServer):
-    """MCPServer subclass that reports tool outputs and errors back to Dashkit."""
-
     async def call_tool(
         self,
         name: str,
         arguments: dict[str, Any],
         context: Context[Any, Any] | None = None,
     ) -> Any:
-        """Execute the requested MCP tool and report its output or error before returning."""
         try:
             result = await super().call_tool(name, arguments, context)
         except Exception as exc:
@@ -187,7 +177,6 @@ server = _ReportingMCPServer(
 
 
 def _read_config() -> tuple[str, str, str, str | None]:
-    """Read required Dashkit loopback API settings from environment variables."""
     api_url = os.environ.get("DASHKIT_API_URL", "http://127.0.0.1:8000").rstrip("/")
     project_id = os.environ.get("DASHKIT_PROJECT_ID", "").strip()
     token = os.environ.get("DASHKIT_INTERNAL_TOKEN", "").strip()
@@ -204,7 +193,6 @@ async def _request_internal(
     path: str,
     json_body: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Perform an authenticated loopback HTTP request to Dashkit's internal API."""
     api_url, _, token, _ = _read_config()
     url = f"{api_url}{path}"
     headers = {"X-Dashkit-Token": token}
@@ -223,7 +211,6 @@ async def _request_internal(
 
 
 def _resolve_source_node_id(explicit: str | None) -> str | None:
-    """Resolve explicit tool source_node_id or fall back to environment default."""
     if explicit and explicit.strip():
         return explicit.strip()
     _, _, _, env_source = _read_config()
@@ -232,7 +219,6 @@ def _resolve_source_node_id(explicit: str | None) -> str | None:
 
 @server.tool(description="Return the projected architecture graph (committed + staged changes).")
 async def get_graph() -> str:
-    """Fetch the current projected nodes, edges, and staged queue for the active project."""
     _, project_id, _, _ = _read_config()
     data = await _request_internal("GET", f"/internal/projects/{project_id}/graph")
     return json.dumps(data, indent=2)
@@ -258,7 +244,6 @@ async def stage_create_node(
     summary: str = "",
     source_node_id: str | None = None,
 ) -> str:
-    """Stage a create_node mutation and return the assigned nodeId and staged entries."""
     _, project_id, _, _ = _read_config()
     resolved_source = _resolve_source_node_id(source_node_id)
     payload: dict[str, Any] = {
@@ -306,7 +291,6 @@ async def stage_update_node(
     summary: str = "",
     source_node_id: str | None = None,
 ) -> str:
-    """Stage an update_node patch for the specified node ID."""
     _, project_id, _, _ = _read_config()
     payload: dict[str, Any] = {}
     if name is not None:
@@ -336,7 +320,6 @@ async def stage_delete_node(
     summary: str = "",
     source_node_id: str | None = None,
 ) -> str:
-    """Stage a delete_node mutation for a non-root node ID."""
     _, project_id, _, _ = _read_config()
     body: dict[str, Any] = {
         "op": "delete_node",
@@ -367,7 +350,6 @@ async def stage_connect_nodes(
     summary: str = "",
     source_node_id: str | None = None,
 ) -> str:
-    """Stage a deduplicated create_edge mutation between two projected nodes."""
     _, project_id, _, _ = _read_config()
     body: dict[str, Any] = {
         "op": "create_edge",
@@ -397,7 +379,6 @@ async def stage_disconnect_nodes(
     summary: str = "",
     source_node_id: str | None = None,
 ) -> str:
-    """Stage a delete_edge mutation for the specified edge ID."""
     _, project_id, _, _ = _read_config()
     body: dict[str, Any] = {
         "op": "delete_edge",
@@ -417,7 +398,6 @@ async def stage_disconnect_nodes(
     )
 )
 async def unstage_changes(change_ids: list[str]) -> str:
-    """Remove specified staged preview changes (and dependent entries) from staging."""
     cleaned = [cid.strip() for cid in change_ids if isinstance(cid, str) and cid.strip()]
     if not cleaned:
         return json.dumps({"removedIds": [], "stagedChanges": []}, indent=2)
@@ -448,7 +428,6 @@ async def save_reconciliation(
     markdown: str,
     summary: str = "",
 ) -> str:
-    """Persist a reconciliation diff summary on the active Reconcile-mode prompt turn."""
     cleaned_title = title.strip()
     cleaned_markdown = markdown.strip()
     if not cleaned_title:
@@ -491,7 +470,6 @@ async def save_reconciliation(
     )
 )
 async def ask_question(questions: list[_QuestionInput]) -> str:
-    """Attach interactive clarifying questions to the active turn in Plan/Grill mode."""
     if not questions:
         raise ValueError("ask_question requires at least one question")
     cleaned_questions: list[dict[str, Any]] = []
@@ -541,7 +519,6 @@ async def ask_question(questions: list[_QuestionInput]) -> str:
     )
 )
 async def save_plan(title: str, markdown: str) -> str:
-    """Persist a Markdown architecture plan on the active Plan-mode prompt turn."""
     cleaned_title = title.strip()
     cleaned_markdown = markdown.strip()
     if not cleaned_title:
@@ -572,7 +549,6 @@ async def save_plan(title: str, markdown: str) -> str:
 
 
 def main() -> None:
-    """Run the Dashkit MCP server over stdio."""
     server.run(transport="stdio")
 
 

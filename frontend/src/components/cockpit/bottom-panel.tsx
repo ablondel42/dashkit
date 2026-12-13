@@ -1,6 +1,3 @@
-/** Bottom collapsible empty placeholder workspace panel under the Flow canvas. */
-
-/** Empty bottom workspace panel beneath the Flow canvas. */
 export function BottomPanel() {
   return (
     <section

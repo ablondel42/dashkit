@@ -1,5 +1,3 @@
-/** Floating Bezier border intersection geometry for handleless cards and satellites. */
-
 import { Position } from "@xyflow/react";
 import type { InternalNode } from "@xyflow/react";
 import {
@@ -13,7 +11,6 @@ import { resolveDimension } from "@/lib/layout/geometry";
 import type { CockpitNodeData, EdgeRoutePoint } from "@/types/cockpit";
 import type { FloatingEdgeParams } from "@/types/layout";
 
-/** Resolve measured or fallback box dimensions for an internal React Flow node. */
 function getInternalNodeDimensions(node: InternalNode): {
   width: number;
   height: number;
@@ -44,7 +41,6 @@ function getInternalNodeDimensions(node: InternalNode): {
   };
 }
 
-/** Find where the center-to-center ray leaves a rounded-rectangle border. */
 export function getRoundedRectBorderPoint(
   fromCenterX: number,
   fromCenterY: number,
@@ -96,7 +92,6 @@ export function getRoundedRectBorderPoint(
   };
 }
 
-/** Find where the center-to-center ray leaves a rectangular or rounded-square node border. */
 function getNodeBorderIntersection(
   fromNode: InternalNode,
   toNode: InternalNode,
@@ -117,7 +112,6 @@ function getNodeBorderIntersection(
   );
 }
 
-/** Determine the nearest cardinal border side for a given intersection point. */
 function getClosestBorderPosition(
   node: InternalNode,
   point: EdgeRoutePoint,
@@ -147,7 +141,6 @@ function getClosestBorderPosition(
   return closest;
 }
 
-/** Compute dynamic border intersection endpoints and nearest sides for a floating Bezier edge. */
 export function getFloatingEdgeParams(
   source: InternalNode,
   target: InternalNode,

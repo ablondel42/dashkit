@@ -1,5 +1,3 @@
-/** Pure helpers computing staged field diffs, operation badges, and skip dependency warnings. */
-
 import {
   readRecordField,
   readStringArray,
@@ -8,7 +6,6 @@ import {
 import type { GraphNode, StagedChange, StagedOp } from "@/types/cockpit";
 import type { FieldDiffEntry, OpBadgeMeta } from "@/types/review";
 
-/** Format a node reference ID with its human-readable name when known. */
 function formatNodeReference(
   nodeId: unknown,
   nodeNameById: Map<string, string>,
@@ -19,7 +16,6 @@ function formatNodeReference(
   return name && name !== id ? `${name} (${id})` : id;
 }
 
-/** Format a before/after field value from a staged node diff into readable text. */
 function formatDiffValue(
   key: string,
   value: unknown,
@@ -44,7 +40,6 @@ function formatDiffValue(
   return String(value);
 }
 
-/** Compute ordered before/after diff rows for a staged update_node change. */
 export function computeUpdateDiffs(
   change: StagedChange,
   nodeNameById: Map<string, string>,
@@ -85,7 +80,6 @@ export function computeUpdateDiffs(
   return entries;
 }
 
-/** Return badge label and theme classes for a staged operation kind. */
 export function getOpBadgeMeta(op: StagedOp): OpBadgeMeta {
   switch (op) {
     case "create_node":
@@ -119,7 +113,6 @@ export function getOpBadgeMeta(op: StagedOp): OpBadgeMeta {
   }
 }
 
-/** Detect staged changes that will be skipped when applied due to missing or rejected dependencies. */
 export function computeDependencyWarnings(
   committedNodes: GraphNode[],
   stagedChanges: StagedChange[],

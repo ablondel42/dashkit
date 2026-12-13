@@ -1,5 +1,3 @@
-/** Canvas node collapse UI state action for the cockpit Zustand store. */
-
 import { updateNode as apiUpdateNode } from "@/lib/api";
 import {
   buildGraphMutationPatch,
@@ -10,7 +8,6 @@ import type { CockpitGet, CockpitSet, CockpitState } from "@/types/store";
 
 type GraphActionKeys = "toggleCollapseNode";
 
-/** Create node collapse action preserving selection and optimistic rollback. */
 export function createGraphActions(
   set: CockpitSet,
   get: CockpitGet,

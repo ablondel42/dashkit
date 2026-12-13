@@ -1,5 +1,3 @@
-/** Zero-rerender world-space rAF overlay driving 700ms bidirectional Components transitions. */
-
 import { useLayoutEffect, useMemo, useRef } from "react";
 import type { RefObject } from "react";
 import { useReactFlow } from "@xyflow/react";
@@ -205,7 +203,6 @@ function resolveSatelliteInfo(item: ArchTransitionNodeItem): {
   };
 }
 
-/** Render and drive the world-space rAF stage for an active Architecture scope transition. */
 export function ArchTransitionLayer({
   plan,
   latestFrameRef,

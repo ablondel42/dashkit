@@ -1,5 +1,3 @@
-/** Floating canvas controls for switching diagram views and Full Graph layout/edge options. */
-
 import {
   ArrowDown,
   ArrowRight,
@@ -23,7 +21,6 @@ import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
 import type { DiagramViewId } from "@/types/cockpit";
 
-/** Render the icon representing a specific diagram view mode. */
 function DiagramViewIcon({ viewId }: { viewId: DiagramViewId }) {
   return viewId === "architecture" ? (
     <Boxes
@@ -38,7 +35,6 @@ function DiagramViewIcon({ viewId }: { viewId: DiagramViewId }) {
   );
 }
 
-/** Floating top-right canvas selector for diagram views and Full Graph controls. */
 export function DiagramViewSelector() {
   const diagramView = useCockpitStore((state) => state.diagramView);
   const layoutDirection = useCockpitStore((state) => state.layoutDirection);

@@ -1,5 +1,3 @@
-/** Left-panel Connections view projecting outgoing and incoming edges for the selected node. */
-
 import { useMemo, useState } from "react";
 import { ChevronsDownUp, ChevronsUpDown, Waypoints } from "lucide-react";
 import { GetStartedPromptButton } from "@/components/cockpit/canvas/canvas-empty-state";
@@ -29,7 +27,6 @@ interface SubgroupOpenState {
   incomingFlow: boolean;
 }
 
-/** Render grouped directional connections for a single inspected node. */
 function ConnectionsPanelBody({
   node,
   connectionIndex,
@@ -192,7 +189,6 @@ function ConnectionsPanelBody({
   );
 }
 
-/** Dedicated left-sidebar panel for inspecting outgoing and incoming node connections. */
 export function ConnectionsPanel() {
   const activeProjectId = useCockpitStore(
     (state) => state.activeProject?.id ?? null,

@@ -1,5 +1,3 @@
-/** Project CRUD and active-project selection actions for the cockpit Zustand store. */
-
 import {
   createProject as apiCreateProject,
   deleteProject as apiDeleteProject,
@@ -27,7 +25,6 @@ type ProjectActionKeys =
   | "createProject"
   | "deleteProject";
 
-/** Create project-level store actions with epoch-safe WebSocket switching. */
 export function createProjectActions(
   set: CockpitSet,
   get: CockpitGet,

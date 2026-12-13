@@ -1,5 +1,3 @@
-/** Directional connection group partitioned into collapsible Hierarchy and Flow subgroups. */
-
 import { ChevronRight } from "lucide-react";
 import { ConnectionChainRow } from "@/components/cockpit/inspector/connection-chain-row";
 import {
@@ -29,7 +27,6 @@ interface ConnectionListGroupProps {
   onSelectNode: (nodeId: string) => void;
 }
 
-/** Render one collapsible Hierarchy or Flow subgroup when it contains edges. */
 function ConnectionSubgroup({
   title,
   direction,
@@ -92,7 +89,6 @@ function ConnectionSubgroup({
   );
 }
 
-/** Render a directional group of Hierarchy and Flow subgroups for the selected node. */
 export function ConnectionListGroup({
   direction,
   selectedNodeId,

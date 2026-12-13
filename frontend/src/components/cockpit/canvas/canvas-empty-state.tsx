@@ -1,5 +1,3 @@
-/** Empty-project and loading placeholder overlays for the cockpit canvas. */
-
 import { Layers, Loader2, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -8,7 +6,6 @@ interface CanvasEmptyStateProps {
   onCreateProject: () => void;
 }
 
-/** Render centered loading or create-project guidance when no project is open. */
 export function CanvasEmptyState({
   loading,
   onCreateProject,
@@ -53,7 +50,6 @@ interface GetStartedPromptButtonProps {
   onGetStarted: () => void;
 }
 
-/** Action button that reveals the Agent panel and focuses the prompt composer. */
 export function GetStartedPromptButton({
   onGetStarted,
 }: GetStartedPromptButtonProps) {
@@ -74,7 +70,6 @@ interface EmptyProjectCanvasOverlayProps {
   onGetStarted: () => void;
 }
 
-/** Centered empty-canvas hint and button directing focus to the Agent composer. */
 export function EmptyProjectCanvasOverlay({
   onGetStarted,
 }: EmptyProjectCanvasOverlayProps) {

@@ -1,5 +1,3 @@
-/** Interactive React Flow canvas coordinating layout, focus, and navigation hooks. */
-
 import { useMemo, useRef } from "react";
 import {
   Background,
@@ -365,7 +363,6 @@ function CockpitCanvasInner() {
   );
 }
 
-/** Provide React Flow context and render the interactive Dashkit canvas. */
 export function CockpitCanvas() {
   return (
     <ReactFlowProvider>

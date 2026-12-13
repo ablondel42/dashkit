@@ -1,24 +1,17 @@
-/** Pure graph index and cycle-safe chain traversal helpers for the Nodes inspector. */
-
 import type { GraphEdge } from "@/types/cockpit";
 import type { PreviewEdge, PreviewNode } from "@/types/layout";
 
-/** Direction of a node connection relative to the inspected node. */
 export type ConnectionDirection = "outgoing" | "incoming";
 
-/** Edge category used to partition connection subgroups. */
 export type ConnectionEdgeKind = "hierarchy" | "relation";
 
-/** Directional arrow icon variant for a single connection hop. */
 export type ConnectionArrow = "right" | "left" | "both";
 
-/** Bulk expand/collapse command broadcast from the Connections section header. */
 export interface ConnectionBulkExpandCommand {
   open: boolean;
   seq: number;
 }
 
-/** Precomputed adjacency index and root-distance table for a preview graph. */
 export interface ConnectionGraphIndex {
   nodesById: Map<string, PreviewNode>;
   outgoingByKind: Record<ConnectionEdgeKind, Map<string, GraphEdge[]>>;
@@ -27,7 +20,6 @@ export interface ConnectionGraphIndex {
   distToRootByKind: Record<ConnectionEdgeKind, Map<string, number>>;
 }
 
-/** Lazy next-hop entry for an expandable Outgoing connection subtree. */
 export interface OutgoingChildEntry {
   edge: GraphEdge;
   targetId: string;
@@ -37,7 +29,6 @@ export interface OutgoingChildEntry {
   hasFurtherHops: boolean;
 }
 
-/** Single node step along a chronological Incoming lineage chain. */
 export interface IncomingChainStep {
   nodeId: string;
   nodeName: string;
@@ -48,13 +39,11 @@ export interface IncomingChainStep {
   cycleEdges: GraphEdge[];
 }
 
-/** Primary oldest-ancestor-to-target Incoming chain and its visited node IDs. */
 export interface IncomingChainResult {
   steps: IncomingChainStep[];
   visitedNodeIds: Set<string>;
 }
 
-/** Build a lookup key for directed edge existence checks. */
 function makePairKey(
   kind: ConnectionEdgeKind,
   sourceId: string,
@@ -63,7 +52,6 @@ function makePairKey(
   return `${kind}|${sourceId}|${targetId}`;
 }
 
-/** Append an edge into a node-keyed adjacency bucket map. */
 function pushEdgeBucket(
   bucketMap: Map<string, GraphEdge[]>,
   key: string,
@@ -77,7 +65,6 @@ function pushEdgeBucket(
   }
 }
 
-/** Compute shortest forward BFS distances from zero-in-degree root nodes. */
 function computeDistToRoot(
   activeNodeIds: string[],
   outgoingMap: Map<string, GraphEdge[]>,
@@ -109,7 +96,6 @@ function computeDistToRoot(
   return dist;
 }
 
-/** Build a reusable graph index with virtual hierarchy fallback and root distances. */
 export function buildConnectionGraphIndex(
   nodes: PreviewNode[],
   edges: PreviewEdge[],
@@ -228,7 +214,6 @@ export function buildConnectionGraphIndex(
   };
 }
 
-/** Resolve whether a hop is unidirectional (left/right) or bidirectional (both). */
 export function resolveConnectionArrow(
   index: ConnectionGraphIndex,
   kind: ConnectionEdgeKind,
@@ -242,7 +227,6 @@ export function resolveConnectionArrow(
   return direction === "outgoing" ? "right" : "left";
 }
 
-/** Return sorted next outgoing hops for lazy tree expansion, stopping on cycles. */
 export function getOutgoingChildEntries(
   index: ConnectionGraphIndex,
   kind: ConnectionEdgeKind,
@@ -292,7 +276,6 @@ export function getOutgoingChildEntries(
   return entries;
 }
 
-/** Build a chronological oldest-ancestor-to-target Incoming chain with fan-in branches. */
 export function buildPrimaryIncomingChain(
   index: ConnectionGraphIndex,
   kind: ConnectionEdgeKind,
