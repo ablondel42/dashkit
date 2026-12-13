@@ -1,32 +1,53 @@
 # Dashkit — Agent Instructions
 
-Dashkit is an early-stage, exploratory node-graph frontend workspace under `frontend/`. Keep product assumptions minimal and avoid introducing speculative abstractions while the architecture is still evolving.
+Dashkit is a full-stack architecture cockpit combining a React Flow frontend (`frontend/`) and a Python FastAPI / ACP / MCP backend (`backend/`). Keep product assumptions minimal and avoid introducing speculative abstractions while the architecture is still evolving.
 
 ## Commands
 
-Run all commands from `frontend/` using `npm`:
+### Frontend (`frontend/` via `npm`)
 
-- `npm run dev` — start the Vite dev server
+- `npm run dev` — start the Vite dev server (proxies `/api` and `/ws` to `http://127.0.0.1:8000`)
 - `npm run lint` — run Oxlint (`frontend/.oxlintrc.json`)
 - `npm run build` — run full TypeScript project build and Vite bundle (`tsc -b && vite build`)
 - `npm run preview` — preview the production build
 - `npx shadcn@latest add <component>` — add standard shadcn UI primitives
 
+### Backend (`backend/` via `uv`)
+
+- `uv run uvicorn dashkit.main:app --reload` — start the FastAPI dev server on port `8000`
+- `uv run ruff check` — lint Python code (`backend/pyproject.toml`)
+- `uv run pytest` — run backend tests (`pytest` + `pytest-asyncio`)
+
 ## Stack & Structure
+
+### Frontend (`frontend/`)
 
 - **Stack**:
   - React 19, TypeScript 6, Vite 8
   - Tailwind CSS v4 (`@tailwindcss/vite`)
-  - `@xyflow/react` v12
-  - shadcn/ui (`base-nova` style on `@base-ui/react`) and `lucide-react`
+  - `@xyflow/react` v12, `zustand`, `elkjs`
+  - shadcn/ui (`base-nova` style on `@base-ui/react`), `lucide-react`, `react-resizable-panels`, `react-markdown` + `remark-gfm`, `shiki`
   - Oxlint (`frontend/.oxlintrc.json`)
 - **Directory map (`frontend/src/`)**:
-  - `App.tsx`, `main.tsx`, `index.css` — entry point, root canvas, Tailwind v4 theme tokens
+  - `App.tsx`, `main.tsx`, `index.css` — entry point, app shell, Tailwind v4 theme tokens and canvas animation rules
   - `components/ui/` — shadcn-managed Base UI primitives
   - `components/base/` — React Flow base primitives (e.g., `base-node.tsx`)
-  - `components/nodes/`, `edges/` — custom React Flow graph components
+  - `components/nodes/`, `components/edges/` — custom React Flow node cards (`cockpit-node.tsx`, `cockpit-node-card-content.tsx`, `mini-satellite-node.tsx`) and edges (`routed-edge.tsx`)
+  - `components/cockpit/` — workspace panels (`cockpit-workspace.tsx`, `cockpit-canvas.tsx`, `canvas/`, `inspector/`, `connections-panel.tsx`, `review-diff-panel.tsx`, `agent-panel.tsx`, `agent/`)
   - `components/theme/` — `ThemeProvider` and mode toggle
-  - `constants/`, `lib/`, `hooks/`, `types/` — constants, utilities (`lib/utils.ts` `cn()`, graph helpers like `lib/rootLayer.ts`), hooks, shared types
+  - `store/` — Zustand store (`useCockpitStore.ts`, `actions/`, `ws-handler.ts`, `helpers.ts`)
+  - `lib/` — API client (`api.ts`), graph projections (`diagrams.ts`, `connection-chains.ts`, `staging.ts`, `review-diff.ts`), canvas builders/focus/transitions (`lib/canvas/`), radial & ELK layout geometry (`lib/layout/`), utilities (`lib/utils.ts` `cn()`)
+  - `constants/`, `hooks/`, `types/` — layout constants, canvas/selection/transition hooks, shared types
+
+### Backend (`backend/`)
+
+- **Stack**:
+  - Python 3.13 (`uv`, `hatchling`), FastAPI, Uvicorn, `httpx`, `agent-client-protocol` (ACP), `mcp`, Ruff, `pytest` / `pytest-asyncio`
+- **Directory map (`backend/`)**:
+  - `src/dashkit/main.py` — FastAPI app factory (`create_app`, `app`) exposing REST, internal loopback, and WebSocket endpoints
+  - `src/dashkit/models.py`, `store.py`, `staging.py`, `ws_hub.py` — domain models, file-backed persistence (`backend/data/`), staged change diff/apply engine, WebSocket broadcast hub
+  - `src/dashkit/acp_client.py`, `acp_manager.py`, `mcp_server.py`, `mock_acp_agent.py` — ACP session lifecycle, MCP graph tool server, and mock agent
+  - `tests/` — `pytest` / `pytest-asyncio` unit and E2E suites
 
 ## Coding Conventions (New & Edited Code Only)
 
@@ -48,19 +69,19 @@ Apply these conventions strictly to new and modified code. **Do not** modify unr
 - **React Flow (`@xyflow/react` v12)**:
   - Build custom nodes on `BaseNode` (`@/components/base/base-node`) and wrap node components in `memo`.
   - Define `nodeTypes` and `edgeTypes` outside render (or memoized) to avoid remount loops.
-- **Linting**:
-  - Use Oxlint (`frontend/.oxlintrc.json`); do not add ESLint or Prettier configs unless asked.
+- **Linting (Frontend)**:
+  - Use Oxlint (`frontend/.oxlintrc.json`) and keep `react/only-export-components` clean on `.tsx` files; do not add ESLint or Prettier configs unless asked.
+- **Backend (Python 3.13 / Ruff)**:
+  - Manage dependencies with `uv` (`backend/pyproject.toml`) and keep Ruff clean (`target-version = "py313"`, `line-length = 100`, rules `E, F, I, UP, B, SIM`).
 
 ## Verification
 
-- Run `npm run lint` and `npm run build` from `frontend/` after edits.
-- Ensure **zero new lint warnings/errors or TypeScript errors in touched files** (pre-existing WIP errors in untouched files do not require unsolicited cleanup).
-- When modifying UI components or React Flow canvas behavior, visually verify the result in the running Vite dev server (`npm run dev`).
-- No test runner is configured yet—do not install a test framework (e.g., Vitest, Playwright) unless explicitly asked.
+- **Frontend**: Run `npm run lint` and `npm run build` from `frontend/` after edits, ensuring **zero new lint warnings/errors or TypeScript errors in touched files** (pre-existing WIP warnings in untouched files do not require unsolicited cleanup). Visually verify UI or React Flow canvas changes in `npm run dev`.
+- **Backend**: Run `uv run ruff check` and `uv run pytest` from `backend/` after edits.
 
 ## Autonomy & Boundaries
 
-- **Ask first** before installing new npm dependencies, introducing state-management or graph-layout libraries (e.g., Zustand, Dagre, ELK), or creating new top-level architectural layers/folders.
+- **Ask first** before installing new npm or Python dependencies, or creating new top-level architectural layers/folders.
 - **Allowed when clearly needed**: adding standard shadcn primitives via `npx shadcn@latest add <component>` from `frontend/`.
 
 ## Git Rules
