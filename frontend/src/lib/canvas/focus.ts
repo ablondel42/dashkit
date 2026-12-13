@@ -450,6 +450,36 @@ export function decorateDisplayNodes(
   });
 }
 
+export interface ExplorerFocusPlan {
+  architectureFocusNodeId: string | null;
+  selectedNodeId: string | null;
+  focusCanvas: boolean;
+}
+
+export function resolveExplorerFocusPlan(
+  node: { id: string; parentId: string | null },
+  hasChildren: boolean,
+  isExpanding: boolean,
+): ExplorerFocusPlan {
+  if (!node.parentId) {
+    return {
+      architectureFocusNodeId: null,
+      selectedNodeId: null,
+      focusCanvas: false,
+    };
+  }
+  const architectureFocusNodeId = hasChildren
+    ? isExpanding
+      ? node.id
+      : node.parentId
+    : node.parentId;
+  return {
+    architectureFocusNodeId,
+    selectedNodeId: node.id,
+    focusCanvas: true,
+  };
+}
+
 export function decorateDisplayEdges(
   edges: CockpitFlowEdge[],
   options: {

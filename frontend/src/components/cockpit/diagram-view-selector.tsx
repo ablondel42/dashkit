@@ -1,12 +1,14 @@
 import { Check } from "lucide-react";
 import {
+  AppbarMenuContent,
+  AppbarMenuTrigger,
+} from "@/components/cockpit/appbar-menu";
+import {
   DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { DIAGRAM_VIEWS, getDiagramViewMeta } from "@/lib/diagrams";
 import { cn } from "@/lib/utils";
@@ -30,29 +32,22 @@ export function DiagramViewSelector() {
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger
+      <AppbarMenuTrigger
         type="button"
         disabled={activeProjectId === null}
         aria-label="View menu"
-        className="inline-flex h-full cursor-pointer items-center rounded-none px-3 text-xs font-medium text-foreground/90 outline-none select-none transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground disabled:pointer-events-none disabled:opacity-40"
       >
         View
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="start"
-        sideOffset={0}
-        className="w-72 rounded-none"
-      >
+      </AppbarMenuTrigger>
+      <AppbarMenuContent className="w-72">
         <DropdownMenuGroup>
-          <DropdownMenuLabel>Diagram View</DropdownMenuLabel>
-          <DropdownMenuSeparator />
           {DIAGRAM_VIEWS.map((view) => {
             const isActive = view.id === diagramView;
             return (
               <DropdownMenuItem
                 key={view.id}
                 onClick={() => setDiagramView(view.id)}
-                className="items-start gap-2 rounded-none py-2"
+                className="items-start gap-2 rounded-sm py-2"
               >
                 <Check
                   className={cn(
@@ -80,7 +75,7 @@ export function DiagramViewSelector() {
               <DropdownMenuLabel>Layout Direction</DropdownMenuLabel>
               <DropdownMenuItem
                 onClick={() => setLayoutDirection("DOWN")}
-                className="gap-2 rounded-none"
+                className="gap-2 rounded-sm"
               >
                 <Check
                   className={cn(
@@ -92,7 +87,7 @@ export function DiagramViewSelector() {
               </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => setLayoutDirection("RIGHT")}
-                className="gap-2 rounded-none"
+                className="gap-2 rounded-sm"
               >
                 <Check
                   className={cn(
@@ -113,7 +108,7 @@ export function DiagramViewSelector() {
               <DropdownMenuLabel>Edges</DropdownMenuLabel>
               <DropdownMenuItem
                 onClick={() => setEdgeFilter("all")}
-                className="gap-2 rounded-none"
+                className="gap-2 rounded-sm"
               >
                 <Check
                   className={cn(
@@ -125,7 +120,7 @@ export function DiagramViewSelector() {
               </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => setEdgeFilter("hierarchy")}
-                className="gap-2 rounded-none"
+                className="gap-2 rounded-sm"
               >
                 <Check
                   className={cn(
@@ -137,7 +132,7 @@ export function DiagramViewSelector() {
               </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => setEdgeFilter("relation")}
-                className="gap-2 rounded-none"
+                className="gap-2 rounded-sm"
               >
                 <Check
                   className={cn(
@@ -150,7 +145,7 @@ export function DiagramViewSelector() {
             </DropdownMenuGroup>
           </>
         )}
-      </DropdownMenuContent>
+      </AppbarMenuContent>
     </DropdownMenu>
   );
 }

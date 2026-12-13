@@ -266,6 +266,15 @@ class ApplyStagingRequest(CamelModel):
     mode: ApplyMode = "all_non_rejected"
 
 
+class AcceptStagedChangesRequest(CamelModel):
+    change_ids: list[str]
+
+
+class BatchSetStagedStatusRequest(CamelModel):
+    change_ids: list[str]
+    status: StagedStatus
+
+
 class StageChangeRequest(CamelModel):
     op: StagedOp
     target_id: str | None = None

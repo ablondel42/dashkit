@@ -1,6 +1,7 @@
 import { HoverScrollArea } from "@/components/cockpit/hover-scroll-area";
 import { NodeExplorer } from "@/components/cockpit/inspector/node-explorer";
 import { NodeSpecSection } from "@/components/cockpit/inspector/node-spec-section";
+import { resolveExplorerFocusPlan } from "@/lib/canvas/focus";
 import { useCockpitStore } from "@/store/useCockpitStore";
 import type { GraphNode } from "@/types/cockpit";
 import type { PreviewNode } from "@/types/layout";
@@ -26,18 +27,11 @@ export function NodeInspectorEditor({
     hasChildren: boolean,
     isExpanding: boolean,
   ): void => {
-    if (!targetNode.parentId) {
-      setArchitectureFocusNodeId(null);
-      setSelectedNodeId(null);
-      return;
-    }
-    const targetFocusId = hasChildren
-      ? isExpanding
-        ? targetNode.id
-        : targetNode.parentId
-      : targetNode.parentId;
-    setArchitectureFocusNodeId(targetFocusId);
-    setSelectedNodeId(targetNode.id, { focusCanvas: true });
+    const plan = resolveExplorerFocusPlan(targetNode, hasChildren, isExpanding);
+    setArchitectureFocusNodeId(plan.architectureFocusNodeId);
+    setSelectedNodeId(plan.selectedNodeId, {
+      focusCanvas: plan.focusCanvas,
+    });
   };
 
   return (

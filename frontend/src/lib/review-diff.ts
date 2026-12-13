@@ -1,10 +1,16 @@
 import {
+  readParentIdField,
   readRecordField,
   readStringArray,
   readTrimmedString,
 } from "@/lib/payload";
 import type { GraphNode, StagedChange, StagedOp } from "@/types/cockpit";
-import type { FieldDiffEntry, OpBadgeMeta } from "@/types/review";
+import type {
+  FieldDiffEntry,
+  OpGlyphMeta,
+  StagedChangeTree,
+  StagedChangeTreeNode,
+} from "@/types/review";
 
 function formatNodeReference(
   nodeId: unknown,
@@ -13,7 +19,7 @@ function formatNodeReference(
   const id = readTrimmedString(nodeId);
   if (!id) return "(none)";
   const name = nodeNameById.get(id);
-  return name && name !== id ? `${name} (${id})` : id;
+  return name ?? id;
 }
 
 function formatDiffValue(
@@ -80,35 +86,37 @@ export function computeUpdateDiffs(
   return entries;
 }
 
-export function getOpBadgeMeta(op: StagedOp): OpBadgeMeta {
+export function getOpGlyphMeta(op: StagedOp): OpGlyphMeta {
   switch (op) {
     case "create_node":
       return {
-        label: "+ Node",
-        className:
-          "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+        symbol: "U",
+        label: "Untracked",
+        className: "text-emerald-600 dark:text-emerald-400",
       };
     case "update_node":
       return {
-        label: "~ Node",
-        className:
-          "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+        symbol: "M",
+        label: "Modified",
+        className: "text-amber-700 dark:text-amber-200/80",
       };
     case "delete_node":
       return {
-        label: "- Node",
-        className: "border-destructive/30 bg-destructive/10 text-destructive",
+        symbol: "D",
+        label: "Deleted",
+        className: "text-red-600 dark:text-red-400/90",
       };
     case "create_edge":
       return {
-        label: "+ Edge",
-        className:
-          "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
+        symbol: "U",
+        label: "Untracked",
+        className: "text-emerald-600 dark:text-emerald-400",
       };
     case "delete_edge":
       return {
-        label: "- Edge",
-        className: "border-destructive/30 bg-destructive/10 text-destructive",
+        symbol: "D",
+        label: "Deleted",
+        className: "text-red-600 dark:text-red-400/90",
       };
   }
 }
@@ -175,7 +183,7 @@ export function computeDependencyWarnings(
 
   const formatLabel = (id: string): string => {
     const name = nodeNameById.get(id);
-    return name && name !== id ? `"${name}" (${id})` : `"${id}"`;
+    return name ? `"${name}"` : `"${id}"`;
   };
 
   const describeMissingEndpoint = (id: string | null): string | null => {
@@ -240,4 +248,221 @@ export function computeDependencyWarnings(
   }
 
   return warnings;
+}
+
+function compareTreeNodes(
+  left: StagedChangeTreeNode,
+  right: StagedChangeTreeNode,
+): number {
+  const nameDiff = left.name.localeCompare(right.name);
+  if (nameDiff !== 0) return nameDiff;
+  return left.nodeId.localeCompare(right.nodeId);
+}
+
+function resolveStagedParentId(
+  nodeId: string,
+  changes: StagedChange[],
+  committedById: Map<string, GraphNode>,
+): string | null {
+  for (let i = changes.length - 1; i >= 0; i -= 1) {
+    const change = changes[i];
+    if (change.status === "rejected") continue;
+    if (change.op === "create_node" || change.op === "update_node") {
+      const parentField = readParentIdField(change.payload, false);
+      if (parentField.present) return parentField.value;
+    }
+  }
+  const committed = committedById.get(nodeId);
+  if (committed) return committed.parentId;
+  for (let i = changes.length - 1; i >= 0; i -= 1) {
+    const change = changes[i];
+    if (change.op === "create_node" || change.op === "update_node") {
+      const parentField = readParentIdField(change.payload, false);
+      if (parentField.present) return parentField.value;
+    }
+    const beforeParent = readParentIdField(change.before ?? null, false);
+    if (beforeParent.present) return beforeParent.value;
+  }
+  return null;
+}
+
+function selectPrimaryChange(changes: StagedChange[]): StagedChange | null {
+  if (changes.length === 0) return null;
+  const createChange = changes.find((change) => change.op === "create_node");
+  if (createChange) return createChange;
+  const deleteChange = changes.find((change) => change.op === "delete_node");
+  if (deleteChange) return deleteChange;
+  return changes[0];
+}
+
+export function buildStagedChangeTree(
+  committedNodes: GraphNode[],
+  nodeChanges: StagedChange[],
+  nodeNameById: Map<string, string>,
+): StagedChangeTree {
+  if (nodeChanges.length === 0) {
+    return {
+      roots: [],
+      hasRootBranches: false,
+      hasNestedBranches: false,
+      autoExpandSingleRoot: false,
+    };
+  }
+
+  const committedById = new Map<string, GraphNode>();
+  for (const node of committedNodes) {
+    committedById.set(node.id, node);
+  }
+
+  const changesByNodeId = new Map<string, StagedChange[]>();
+  for (const change of nodeChanges) {
+    const bucket = changesByNodeId.get(change.targetId);
+    if (bucket) {
+      bucket.push(change);
+    } else {
+      changesByNodeId.set(change.targetId, [change]);
+    }
+  }
+
+  const parentById = new Map<string, string | null>();
+  const includedIds = new Set<string>();
+  const queue = Array.from(changesByNodeId.keys());
+
+  while (queue.length > 0) {
+    const currentId = queue.shift()!;
+    if (includedIds.has(currentId)) continue;
+    includedIds.add(currentId);
+    const parentId = resolveStagedParentId(
+      currentId,
+      changesByNodeId.get(currentId) ?? [],
+      committedById,
+    );
+    parentById.set(currentId, parentId);
+    if (
+      parentId &&
+      parentId !== currentId &&
+      !includedIds.has(parentId) &&
+      (changesByNodeId.has(parentId) || committedById.has(parentId))
+    ) {
+      queue.push(parentId);
+    }
+  }
+
+  const childrenIdsByParent = new Map<string, string[]>();
+  const rawRootIds: string[] = [];
+
+  for (const nodeId of includedIds) {
+    const parentId = parentById.get(nodeId) ?? null;
+    if (parentId && parentId !== nodeId && includedIds.has(parentId)) {
+      const bucket = childrenIdsByParent.get(parentId);
+      if (bucket) {
+        bucket.push(nodeId);
+      } else {
+        childrenIdsByParent.set(parentId, [nodeId]);
+      }
+    } else {
+      rawRootIds.push(nodeId);
+    }
+  }
+
+  const buildNode = (
+    nodeId: string,
+    visited: ReadonlySet<string>,
+  ): StagedChangeTreeNode => {
+    const nextVisited = new Set(visited);
+    nextVisited.add(nodeId);
+
+    const selfChanges = changesByNodeId.get(nodeId) ?? [];
+    const primaryChange = selectPrimaryChange(selfChanges);
+    const childIds = (childrenIdsByParent.get(nodeId) ?? []).filter(
+      (childId) => !nextVisited.has(childId),
+    );
+    const children = childIds
+      .map((childId) => buildNode(childId, nextVisited))
+      .sort(compareTreeNodes);
+
+    const pendingChangeIds: string[] = [];
+    const rejectedChangeIds: string[] = [];
+    const allChangeIds: string[] = [];
+
+    for (const change of selfChanges) {
+      allChangeIds.push(change.id);
+      if (change.status === "rejected") {
+        rejectedChangeIds.push(change.id);
+      } else {
+        pendingChangeIds.push(change.id);
+      }
+    }
+    for (const child of children) {
+      for (const id of child.pendingChangeIds) pendingChangeIds.push(id);
+      for (const id of child.rejectedChangeIds) rejectedChangeIds.push(id);
+      for (const id of child.allChangeIds) allChangeIds.push(id);
+    }
+
+    const name =
+      (primaryChange ? readTrimmedString(primaryChange.payload.name) : null) ??
+      (primaryChange
+        ? readTrimmedString(primaryChange.before?.name)
+        : null) ??
+      nodeNameById.get(nodeId) ??
+      nodeId;
+
+    return {
+      nodeId,
+      name,
+      parentId: parentById.get(nodeId) ?? null,
+      selfChanges,
+      primaryChange,
+      children,
+      pendingChangeIds,
+      rejectedChangeIds,
+      allChangeIds,
+      isAllRejected:
+        allChangeIds.length > 0 && pendingChangeIds.length === 0,
+    };
+  };
+
+  const roots: StagedChangeTreeNode[] = [];
+  for (const rootId of rawRootIds) {
+    const built = buildNode(rootId, new Set());
+    if (built.selfChanges.length === 0 && built.parentId === null) {
+      for (const child of built.children) {
+        roots.push(child);
+      }
+    } else {
+      roots.push(built);
+    }
+  }
+
+  roots.sort((left, right) => {
+    const leftIsTrueRoot = left.parentId === null ? 0 : 1;
+    const rightIsTrueRoot = right.parentId === null ? 0 : 1;
+    if (leftIsTrueRoot !== rightIsTrueRoot) {
+      return leftIsTrueRoot - rightIsTrueRoot;
+    }
+    return compareTreeNodes(left, right);
+  });
+
+  const hasRootBranches = roots.some((root) => root.children.length > 0);
+  let hasNestedBranches = false;
+  const stack: Array<{ node: StagedChangeTreeNode; depth: number }> = roots.map(
+    (node) => ({ node, depth: 0 }),
+  );
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (current.depth >= 1 && current.node.children.length > 0) {
+      hasNestedBranches = true;
+      break;
+    }
+    for (const child of current.node.children) {
+      stack.push({ node: child, depth: current.depth + 1 });
+    }
+  }
+
+  return {
+    roots,
+    hasRootBranches,
+    hasNestedBranches,
+    autoExpandSingleRoot: roots.length === 1 && hasNestedBranches,
+  };
 }

@@ -25,11 +25,13 @@ from dashkit.models import (
     UpdateProjectRequest,
 )
 from dashkit.staging import (
+    apply_selected_staged_changes,
     apply_single_staged_change,
     apply_staged_changes,
     compute_projected_graph,
     discard_staged_changes,
     set_change_status,
+    set_changes_status,
     stage_change,
 )
 from dashkit.store import (
@@ -2040,3 +2042,147 @@ async def test_unstage_changes_transitive_cleanup_and_reconcile_tool_gating(
     removed = unstage_changes(project, [parent_staged[0].id])
     assert len(removed) == 5
     assert project.staged_changes == []
+
+
+async def test_batch_accept_and_batch_status_for_staged_subtrees(tmp_path: Path) -> None:
+    store = ProjectStore(data_dir=tmp_path)
+    project = await store.create_project(name="SubtreeBatch")
+
+    root_chg = stage_change(
+        project,
+        StageChangeRequest(
+            op="create_node",
+            target_id="root-app",
+            payload={"name": "Root App", "parentId": None},
+        ),
+    )
+    app_shell_chg = stage_change(
+        project,
+        StageChangeRequest(
+            op="create_node",
+            target_id="app-shell",
+            payload={"name": "App Shell", "parentId": "root-app"},
+        ),
+    )
+    nav_chg = stage_change(
+        project,
+        StageChangeRequest(
+            op="create_node",
+            target_id="sidebar-nav",
+            payload={"name": "Sidebar Nav", "parentId": "app-shell"},
+        ),
+    )
+    router_chg = stage_change(
+        project,
+        StageChangeRequest(
+            op="create_node",
+            target_id="router",
+            payload={"name": "Workspace Router", "parentId": "app-shell"},
+        ),
+    )
+    sibling_chg = stage_change(
+        project,
+        StageChangeRequest(
+            op="create_node",
+            target_id="auth-rbac",
+            payload={"name": "Auth & RBAC", "parentId": "root-app"},
+        ),
+    )
+    set_changes_status(project, [router_chg[0].id], "rejected")
+
+    updated, applied_ids, _ = apply_selected_staged_changes(
+        project,
+        [app_shell_chg[0].id, nav_chg[0].id],
+    )
+    applied_node_ids = {n.id for n in updated.nodes}
+    assert applied_node_ids == {"root-app", "app-shell", "sidebar-nav"}
+    assert root_chg[0].id in applied_ids
+    assert router_chg[0].id not in applied_ids
+    remaining_targets = {c.target_id for c in updated.staged_changes if c.op == "create_node"}
+    assert remaining_targets == {"router", "auth-rbac"}
+
+    app = create_app(data_dir=tmp_path, attach_acp=False)
+    with TestClient(app) as client:
+        p2 = client.post("/api/projects", json={"name": "HttpBatch"}).json()
+        pid = p2["id"]
+        client.post(
+            f"/api/projects/{pid}/nodes",
+            json={"id": "root-http", "name": "Root HTTP", "parentId": None},
+        )
+
+        loaded = store.load_unlocked(pid)
+        g1 = stage_change(
+            loaded,
+            StageChangeRequest(
+                op="create_node",
+                target_id="grp",
+                payload={"name": "Group", "parentId": "root-http"},
+            ),
+        )
+        c1 = stage_change(
+            loaded,
+            StageChangeRequest(
+                op="create_node",
+                target_id="child-1",
+                payload={"name": "Child 1", "parentId": "grp"},
+            ),
+        )
+        c2 = stage_change(
+            loaded,
+            StageChangeRequest(
+                op="create_node",
+                target_id="child-2",
+                payload={"name": "Child 2", "parentId": "grp"},
+            ),
+        )
+        store.save_unlocked(loaded)
+
+        rej_resp = client.patch(
+            f"/api/projects/{pid}/staging/status",
+            json={"changeIds": [c1[0].id, c2[0].id], "status": "rejected"},
+        )
+        assert rej_resp.status_code == 200
+        rej_project = rej_resp.json()
+        statuses = {c["id"]: c["status"] for c in rej_project["stagedChanges"]}
+        assert statuses[c1[0].id] == "rejected"
+        assert statuses[c2[0].id] == "rejected"
+        assert len(rej_project["pendingContextNotes"]) == 2
+
+        restore_resp = client.patch(
+            f"/api/projects/{pid}/staging/status",
+            json={"changeIds": [c1[0].id, c2[0].id], "status": "pending"},
+        )
+        assert restore_resp.status_code == 200
+        restored_statuses = {
+            c["id"]: c["status"] for c in restore_resp.json()["stagedChanges"]
+        }
+        assert restored_statuses[c1[0].id] == "pending"
+        assert restored_statuses[c2[0].id] == "pending"
+
+        accept_resp = client.post(
+            f"/api/projects/{pid}/staging/accept",
+            json={"changeIds": [g1[0].id, c1[0].id, c2[0].id]},
+        )
+        assert accept_resp.status_code == 200
+        accept_payload = accept_resp.json()
+        assert {n["id"] for n in accept_payload["project"]["nodes"]} == {
+            "root-http",
+            "grp",
+            "child-1",
+            "child-2",
+        }
+        assert accept_payload["project"]["stagedChanges"] == []
+
+        empty_resp = client.post(
+            f"/api/projects/{pid}/staging/accept",
+            json={"changeIds": []},
+        )
+        assert empty_resp.status_code == 400
+
+        missing_resp = client.post(
+            f"/api/projects/{pid}/staging/accept",
+            json={"changeIds": ["chg-does-not-exist"]},
+        )
+        assert missing_resp.status_code == 404
+
+    assert sibling_chg[0].target_id == "auth-rbac"

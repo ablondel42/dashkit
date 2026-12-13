@@ -1,6 +1,10 @@
 import { useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
 import { Check, Trash2 } from "lucide-react";
+import {
+  AppbarMenuContent,
+  AppbarMenuTrigger,
+} from "@/components/cockpit/appbar-menu";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,12 +17,9 @@ import {
 } from "@/components/ui/dialog";
 import {
   DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -28,9 +29,6 @@ export function ProjectSelector() {
   const projects = useCockpitStore((state) => state.projects);
   const activeProjectId = useCockpitStore(
     (state) => state.activeProject?.id ?? null,
-  );
-  const activeProjectName = useCockpitStore(
-    (state) => state.activeProject?.name ?? null,
   );
 
   const selectProject = useCockpitStore((state) => state.selectProject);
@@ -80,38 +78,13 @@ export function ProjectSelector() {
   return (
     <>
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-        <DropdownMenuTrigger
-          type="button"
-          aria-label="Project menu"
-          title={activeProjectName ?? undefined}
-          className="inline-flex h-full cursor-pointer items-center rounded-none px-3 text-xs font-medium text-foreground/90 outline-none select-none transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground"
-        >
+        <AppbarMenuTrigger type="button" aria-label="Project menu">
           Project
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="start"
-          sideOffset={0}
-          className={cn(
-            "rounded-none",
-            projects.length > 0 ? "w-72" : "w-48",
-          )}
-        >
+        </AppbarMenuTrigger>
+        <AppbarMenuContent className={projects.length > 0 ? "w-72" : "w-48"}>
           {projects.length > 0 ? (
             <>
               <DropdownMenuGroup>
-                <div className="flex items-center justify-between gap-2 pr-1">
-                  <DropdownMenuLabel>Projects</DropdownMenuLabel>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    onClick={handleOpenNewProject}
-                    className="h-6 rounded-none px-1.5 text-xs font-medium text-foreground"
-                  >
-                    <span>New Project</span>
-                  </Button>
-                </div>
-                <DropdownMenuSeparator />
                 {projects.map((project) => {
                   const isActive = project.id === activeProjectId;
                   return (
@@ -120,7 +93,7 @@ export function ProjectSelector() {
                       className="flex items-center gap-1 pr-1"
                     >
                       <DropdownMenuItem
-                        className="min-w-0 flex-1 justify-between gap-2 rounded-none"
+                        className="min-w-0 flex-1 justify-between gap-2 rounded-sm"
                         onClick={() => void selectProject(project.id)}
                       >
                         <div className="flex min-w-0 items-center gap-2">
@@ -154,7 +127,7 @@ export function ProjectSelector() {
                         onClick={(event) =>
                           handleDeleteProject(event, project.id)
                         }
-                        className="shrink-0 rounded-none text-muted-foreground hover:text-destructive"
+                        className="shrink-0 rounded-sm text-muted-foreground hover:text-destructive"
                       >
                         <Trash2 className="size-3.5" />
                       </Button>
@@ -162,16 +135,23 @@ export function ProjectSelector() {
                   );
                 })}
               </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="rounded-sm font-medium"
+                onClick={handleOpenNewProject}
+              >
+                <span>New Project</span>
+              </DropdownMenuItem>
             </>
           ) : (
             <DropdownMenuItem
-              className="rounded-none font-medium"
+              className="rounded-sm font-medium"
               onClick={handleOpenNewProject}
             >
               <span>New Project</span>
             </DropdownMenuItem>
           )}
-        </DropdownMenuContent>
+        </AppbarMenuContent>
       </DropdownMenu>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>

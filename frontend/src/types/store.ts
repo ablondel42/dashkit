@@ -71,7 +71,14 @@ export interface CockpitState {
   revertPrompt: (entryId: string) => Promise<boolean>;
   clearNodeContext: (nodeId: string) => Promise<boolean>;
   setStagedStatus: (changeId: string, status: StagedStatus) => Promise<void>;
+  setStagedChangesStatus: (
+    changeIds: string[],
+    status: StagedStatus,
+  ) => Promise<void>;
   acceptStagedChange: (changeId: string) => Promise<ApplyStagedResponse | null>;
+  acceptStagedChanges: (
+    changeIds: string[],
+  ) => Promise<ApplyStagedResponse | null>;
   applyStaged: () => Promise<ApplyStagedResponse | null>;
   discardStaged: () => Promise<void>;
   setSelectedNodeId: (

@@ -10,9 +10,11 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from dashkit.acp_manager import SessionManager
 from dashkit.models import (
+    AcceptStagedChangesRequest,
     ApplyStagingRequest,
     ApplyStagingResponse,
     AskQuestionsRequest,
+    BatchSetStagedStatusRequest,
     CreateEdgeRequest,
     CreateNodeRequest,
     CreateProjectRequest,
@@ -32,11 +34,13 @@ from dashkit.models import (
     UpdateProjectRequest,
 )
 from dashkit.staging import (
+    apply_selected_staged_changes,
     apply_single_staged_change,
     apply_staged_changes,
     compute_projected_graph,
     discard_staged_changes,
     set_change_status,
+    set_changes_status,
     stage_change,
     unstage_changes,
 )
@@ -307,6 +311,53 @@ def create_app(
         return project
 
 
+    def _clear_reconciliation_if_resolved(project_id: str, updated: Project) -> None:
+        if updated.reconciliation_mode and not any(
+            c.status != "rejected" for c in updated.staged_changes
+        ):
+            for item in updated.prompt_history:
+                if (
+                    item.reconciliation is not None
+                    and item.reconciliation.status == "pending"
+                ):
+                    item.reconciliation.status = "approved"
+            stale_baseline = updated.reconciliation_baseline_id
+            updated.reconciliation_mode = False
+            updated.active_reconciliation_id = None
+            updated.reconciliation_baseline_id = None
+            store.unlink_reconciliation_baseline(project_id, stale_baseline)
+
+    @application.patch("/api/projects/{project_id}/staging/status", response_model=Project)
+    async def update_staged_changes_status(
+        project_id: str,
+        req: BatchSetStagedStatusRequest,
+    ) -> Project:
+        try:
+            async with store.get_lock(project_id):
+                project = store.load_unlocked(project_id)
+                updated_changes = set_changes_status(project, req.change_ids, req.status)
+                if req.status == "rejected":
+                    for target in updated_changes:
+                        append_context_note(
+                            project,
+                            (
+                                f"User rejected staged change: "
+                                f"{target.summary or target.target_id}"
+                            ),
+                        )
+                project = store.save_unlocked(project)
+        except (ProjectNotFoundError, EntityNotFoundError, ValueError) as exc:
+            _raise_http_for_domain_error(exc)
+            raise
+        await ws_hub.broadcast(
+            project_id,
+            {
+                "type": "staging.updated",
+                "stagedChanges": [_dump_camel(c) for c in project.staged_changes],
+            },
+        )
+        return project
+
     @application.patch("/api/projects/{project_id}/staging/{change_id}", response_model=Project)
     async def update_staged_change_status(
         project_id: str,
@@ -344,6 +395,35 @@ def create_app(
         return project
 
     @application.post(
+        "/api/projects/{project_id}/staging/accept",
+        response_model=ApplyStagingResponse,
+    )
+    async def accept_staged_changes(
+        project_id: str,
+        req: AcceptStagedChangesRequest,
+    ) -> ApplyStagingResponse:
+        try:
+            async with store.get_lock(project_id):
+                project = store.load_unlocked(project_id)
+                updated, applied_ids, skipped_ids = apply_selected_staged_changes(
+                    project, req.change_ids
+                )
+                _clear_reconciliation_if_resolved(project_id, updated)
+                updated = store.save_unlocked(updated)
+        except (ProjectNotFoundError, EntityNotFoundError, ValueError) as exc:
+            _raise_http_for_domain_error(exc)
+            raise
+        await ws_hub.broadcast(
+            project_id,
+            {"type": "project.updated", "project": _dump_camel(updated)},
+        )
+        return ApplyStagingResponse(
+            project=updated,
+            applied_ids=applied_ids,
+            skipped_ids=skipped_ids,
+        )
+
+    @application.post(
         "/api/projects/{project_id}/staging/{change_id}/accept",
         response_model=ApplyStagingResponse,
     )
@@ -352,20 +432,7 @@ def create_app(
             async with store.get_lock(project_id):
                 project = store.load_unlocked(project_id)
                 updated, applied_ids, skipped_ids = apply_single_staged_change(project, change_id)
-                if updated.reconciliation_mode and not any(
-                    c.status != "rejected" for c in updated.staged_changes
-                ):
-                    for item in updated.prompt_history:
-                        if (
-                            item.reconciliation is not None
-                            and item.reconciliation.status == "pending"
-                        ):
-                            item.reconciliation.status = "approved"
-                    stale_baseline = updated.reconciliation_baseline_id
-                    updated.reconciliation_mode = False
-                    updated.active_reconciliation_id = None
-                    updated.reconciliation_baseline_id = None
-                    store.unlink_reconciliation_baseline(project_id, stale_baseline)
+                _clear_reconciliation_if_resolved(project_id, updated)
                 updated = store.save_unlocked(updated)
         except (ProjectNotFoundError, EntityNotFoundError, ValueError) as exc:
             _raise_http_for_domain_error(exc)
@@ -399,20 +466,7 @@ def create_app(
                         updated,
                         f"User rejected staged change: {rej.summary or rej.target_id}",
                     )
-                if updated.reconciliation_mode and not any(
-                    c.status != "rejected" for c in updated.staged_changes
-                ):
-                    for item in updated.prompt_history:
-                        if (
-                            item.reconciliation is not None
-                            and item.reconciliation.status == "pending"
-                        ):
-                            item.reconciliation.status = "approved"
-                    stale_baseline = updated.reconciliation_baseline_id
-                    updated.reconciliation_mode = False
-                    updated.active_reconciliation_id = None
-                    updated.reconciliation_baseline_id = None
-                    store.unlink_reconciliation_baseline(project_id, stale_baseline)
+                _clear_reconciliation_if_resolved(project_id, updated)
                 updated = store.save_unlocked(updated)
         except (ProjectNotFoundError, EntityNotFoundError, ValueError) as exc:
             _raise_http_for_domain_error(exc)

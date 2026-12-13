@@ -1,45 +1,56 @@
 import { useCallback, useMemo, useState } from "react";
 import {
-  AlertTriangle,
-  CheckCheck,
+  ChevronsDownUp,
+  ChevronsUpDown,
   GitBranch,
   Loader2,
-  Trash2,
-  X,
+  Plus,
+  Undo2,
 } from "lucide-react";
 import { HoverScrollArea } from "@/components/cockpit/hover-scroll-area";
-import { StagedChangeCard } from "@/components/cockpit/review/staged-change-card";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
+import { StagedChangeRow } from "@/components/cockpit/review/staged-change-row";
+import { resolveExplorerFocusPlan } from "@/lib/canvas/focus";
+import { buildPreviewGraph } from "@/lib/layout/preview";
 import { readTrimmedString } from "@/lib/payload";
-import { computeDependencyWarnings } from "@/lib/review-diff";
+import {
+  buildStagedChangeTree,
+  computeDependencyWarnings,
+} from "@/lib/review-diff";
 import { isNodeStagedChange } from "@/lib/staging";
-import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
-import type { ApplyFeedback } from "@/types/review";
+import type { PreviewNode } from "@/types/layout";
+import type { StagedTreeBulkCommand } from "@/types/review";
 
 export function ReviewDiffPanel() {
   const projectNodes = useCockpitStore((state) => state.activeProject?.nodes);
+  const projectEdges = useCockpitStore((state) => state.activeProject?.edges);
   const projectStaged = useCockpitStore(
     (state) => state.activeProject?.stagedChanges,
   );
-  const storeError = useCockpitStore((state) => state.error);
-  const acceptStagedChange = useCockpitStore(
-    (state) => state.acceptStagedChange,
+  const selectedNodeId = useCockpitStore((state) => state.selectedNodeId);
+  const architectureFocusNodeId = useCockpitStore(
+    (state) => state.architectureFocusNodeId,
   );
-  const setStagedStatus = useCockpitStore((state) => state.setStagedStatus);
+  const acceptStagedChanges = useCockpitStore(
+    (state) => state.acceptStagedChanges,
+  );
+  const setStagedChangesStatus = useCockpitStore(
+    (state) => state.setStagedChangesStatus,
+  );
   const applyStaged = useCockpitStore((state) => state.applyStaged);
   const discardStaged = useCockpitStore((state) => state.discardStaged);
   const setSelectedNodeId = useCockpitStore((state) => state.setSelectedNodeId);
-  const setActiveTab = useCockpitStore((state) => state.setActiveTab);
+  const setArchitectureFocusNodeId = useCockpitStore(
+    (state) => state.setArchitectureFocusNodeId,
+  );
 
   const [updatingIds, setUpdatingIds] = useState<Record<string, boolean>>({});
   const [isApplying, setIsApplying] = useState(false);
   const [isDiscarding, setIsDiscarding] = useState(false);
-  const [applyFeedback, setApplyFeedback] = useState<ApplyFeedback | null>(
-    null,
-  );
+  const [nestedExpanded, setNestedExpanded] = useState(false);
+  const [rootsExpanded, setRootsExpanded] = useState(false);
+  const [bulkCommand, setBulkCommand] =
+    useState<StagedTreeBulkCommand | null>(null);
 
   const stagedChanges = useMemo(() => projectStaged ?? [], [projectStaged]);
 
@@ -56,18 +67,13 @@ export function ReviewDiffPanel() {
     [stagedChanges],
   );
 
-  const counts = useMemo(() => {
-    let pending = 0;
-    let rejected = 0;
-    for (const change of nodeChanges) {
-      if (change.status === "rejected") rejected += 1;
-      else pending += 1;
-    }
-    return { pending, rejected, applicable: pending };
-  }, [nodeChanges]);
+  const hasApplicableNodes = useMemo(
+    () => nodeChanges.some((change) => change.status !== "rejected"),
+    [nodeChanges],
+  );
 
   const canApplyAll =
-    counts.applicable > 0 || (nodeChanges.length === 0 && hasApplicableEdges);
+    hasApplicableNodes || (nodeChanges.length === 0 && hasApplicableEdges);
 
   const nodeNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -89,6 +95,35 @@ export function ReviewDiffPanel() {
     return map;
   }, [projectNodes, stagedChanges]);
 
+  const { previewNodeById, previewParentHasChildren } = useMemo(() => {
+    const nodeMap = new Map<string, PreviewNode>();
+    const parentSet = new Set<string>();
+    if (!projectNodes || !projectEdges) {
+      return {
+        previewNodeById: nodeMap,
+        previewParentHasChildren: parentSet,
+      };
+    }
+    const preview = buildPreviewGraph(projectNodes, projectEdges, stagedChanges);
+    for (const node of preview.nodes) {
+      if (node.ghostState === "deleted") continue;
+      nodeMap.set(node.id, node);
+      if (node.parentId) {
+        parentSet.add(node.parentId);
+      }
+    }
+    return {
+      previewNodeById: nodeMap,
+      previewParentHasChildren: parentSet,
+    };
+  }, [projectNodes, projectEdges, stagedChanges]);
+
+  const tree = useMemo(
+    () =>
+      buildStagedChangeTree(projectNodes ?? [], nodeChanges, nodeNameById),
+    [projectNodes, nodeChanges, nodeNameById],
+  );
+
   const dependencyWarnings = useMemo(
     () =>
       computeDependencyWarnings(
@@ -99,194 +134,174 @@ export function ReviewDiffPanel() {
     [projectNodes, stagedChanges, nodeNameById],
   );
 
-  const handleToggleReject = useCallback(
-    (changeId: string, status: "rejected" | "pending"): void => {
-      setApplyFeedback(null);
-      setUpdatingIds((prev) => ({ ...prev, [changeId]: true }));
-      void setStagedStatus(changeId, status).finally(() => {
+  const hasExpandableBranches = tree.hasNestedBranches || tree.hasRootBranches;
+  const isAllExpanded = tree.hasNestedBranches
+    ? nestedExpanded
+    : tree.hasRootBranches
+      ? rootsExpanded
+      : false;
+
+  const handleToggleAllTree = (): void => {
+    if (!hasExpandableBranches) return;
+    if (tree.hasNestedBranches) {
+      const nextOpen = !nestedExpanded;
+      setNestedExpanded(nextOpen);
+      setBulkCommand((prev) => ({
+        open: nextOpen,
+        seq: (prev?.seq ?? 0) + 1,
+        includeRoots: !tree.autoExpandSingleRoot,
+      }));
+      return;
+    }
+    const nextOpen = !rootsExpanded;
+    setRootsExpanded(nextOpen);
+    setBulkCommand((prev) => ({
+      open: nextOpen,
+      seq: (prev?.seq ?? 0) + 1,
+      includeRoots: true,
+    }));
+  };
+
+  const handleToggleRejectGroup = useCallback(
+    (changeIds: string[], status: "rejected" | "pending"): void => {
+      if (changeIds.length === 0) return;
+      setUpdatingIds((prev) => {
+        const next = { ...prev };
+        for (const id of changeIds) next[id] = true;
+        return next;
+      });
+      void setStagedChangesStatus(changeIds, status).finally(() => {
         setUpdatingIds((prev) => {
           const next = { ...prev };
-          delete next[changeId];
+          for (const id of changeIds) delete next[id];
           return next;
         });
       });
     },
-    [setStagedStatus],
+    [setStagedChangesStatus],
   );
 
-  const handleAccept = useCallback(
-    (changeId: string): void => {
-      if (isApplying || isDiscarding) return;
-      setApplyFeedback(null);
-      setUpdatingIds((prev) => ({ ...prev, [changeId]: true }));
-      const nodeChangeIds = new Set(nodeChanges.map((change) => change.id));
-      void acceptStagedChange(changeId)
-        .then((result) => {
-          if (result) {
-            const appliedNodeCount = result.appliedIds.filter((id) =>
-              nodeChangeIds.has(id),
-            ).length;
-            const appliedCount =
-              appliedNodeCount > 0 ? appliedNodeCount : result.appliedIds.length;
-            setApplyFeedback({
-              appliedCount,
-              skippedCount: 0,
-            });
-          }
-        })
-        .finally(() => {
-          setUpdatingIds((prev) => {
-            const next = { ...prev };
-            delete next[changeId];
-            return next;
-          });
+  const handleAcceptGroup = useCallback(
+    (changeIds: string[]): void => {
+      if (isApplying || isDiscarding || changeIds.length === 0) return;
+      setUpdatingIds((prev) => {
+        const next = { ...prev };
+        for (const id of changeIds) next[id] = true;
+        return next;
+      });
+      void acceptStagedChanges(changeIds).finally(() => {
+        setUpdatingIds((prev) => {
+          const next = { ...prev };
+          for (const id of changeIds) delete next[id];
+          return next;
         });
+      });
     },
-    [acceptStagedChange, isApplying, isDiscarding, nodeChanges],
+    [acceptStagedChanges, isApplying, isDiscarding],
   );
 
-  const handleApply = async (): Promise<void> => {
+  const handleApply = (): void => {
     if (isApplying || isDiscarding) return;
     setIsApplying(true);
-    setApplyFeedback(null);
-    const nodeChangeIds = new Set(nodeChanges.map((change) => change.id));
-    try {
-      const result = await applyStaged();
-      if (result) {
-        const appliedCount =
-          nodeChangeIds.size > 0
-            ? result.appliedIds.filter((id) => nodeChangeIds.has(id)).length
-            : result.appliedIds.length;
-        const skippedCount =
-          nodeChangeIds.size > 0
-            ? result.skippedIds.filter((id) => nodeChangeIds.has(id)).length
-            : result.skippedIds.length;
-        setApplyFeedback({
-          appliedCount,
-          skippedCount,
-        });
-      }
-    } finally {
+    void applyStaged().finally(() => {
       setIsApplying(false);
-    }
+    });
   };
 
-  const handleDiscard = async (): Promise<void> => {
+  const handleDiscard = (): void => {
     if (isApplying || isDiscarding || stagedChanges.length === 0) return;
     setIsDiscarding(true);
-    setApplyFeedback(null);
-    try {
-      await discardStaged();
-    } finally {
+    void discardStaged().finally(() => {
       setIsDiscarding(false);
-    }
+    });
   };
 
-  const handleSelectSourceNode = useCallback(
-    (nodeId: string): void => {
-      setSelectedNodeId(nodeId);
-      setActiveTab("inspector");
+  const handleSelectTreeNode = useCallback(
+    (nodeId: string, hasTreeChildren: boolean, isExpanding: boolean): void => {
+      const target = previewNodeById.get(nodeId);
+      if (!target) return;
+      const hasPreviewChildren =
+        hasTreeChildren || previewParentHasChildren.has(nodeId);
+      const effectiveExpanding = hasTreeChildren
+        ? isExpanding
+        : hasPreviewChildren
+          ? architectureFocusNodeId !== target.id
+          : true;
+      const plan = resolveExplorerFocusPlan(
+        target,
+        hasPreviewChildren,
+        effectiveExpanding,
+      );
+      setArchitectureFocusNodeId(plan.architectureFocusNodeId);
+      setSelectedNodeId(plan.selectedNodeId, {
+        focusCanvas: plan.focusCanvas,
+      });
     },
-    [setActiveTab, setSelectedNodeId],
+    [
+      architectureFocusNodeId,
+      previewNodeById,
+      previewParentHasChildren,
+      setArchitectureFocusNodeId,
+      setSelectedNodeId,
+    ],
   );
-
-  const primaryApplyLabel =
-    nodeChanges.length === 0 && hasApplicableEdges
-      ? "Accept All"
-      : `Accept All (${counts.applicable})`;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="shrink-0 space-y-3 border-b border-border px-4 py-3">
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          <Badge
-            variant="outline"
-            className={cn(
-              "h-5 px-2 text-[10px]",
-              counts.pending > 0
-                ? "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-                : "text-muted-foreground",
-            )}
-          >
-            {counts.pending} pending
-          </Badge>
-          <Badge
-            variant="outline"
-            className={cn(
-              "h-5 px-2 text-[10px]",
-              counts.rejected > 0
-                ? "border-destructive/30 bg-destructive/10 text-destructive"
-                : "text-muted-foreground",
-            )}
-          >
-            {counts.rejected} rejected
-          </Badge>
-        </div>
+      <div className="flex min-h-12.25 shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2">
+        <h2 className="text-sm font-semibold text-foreground">Changes</h2>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            className="flex-1"
-            disabled={!canApplyAll || isApplying || isDiscarding}
-            onClick={() => void handleApply()}
-          >
-            {isApplying ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <CheckCheck className="size-3.5" />
-            )}
-            {primaryApplyLabel}
-          </Button>
-
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={stagedChanges.length === 0 || isApplying || isDiscarding}
-            onClick={() => void handleDiscard()}
-            className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-          >
-            {isDiscarding ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <Trash2 className="size-3.5" />
-            )}
-            Discard All
-          </Button>
-        </div>
-
-        {applyFeedback && (
-          <div
-            className={cn(
-              "flex items-start justify-between gap-2 rounded-md border px-2.5 py-2 text-[11px]",
-              applyFeedback.skippedCount > 0
-                ? "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300"
-                : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-            )}
-          >
-            <span>
-              Applied {applyFeedback.appliedCount} change
-              {applyFeedback.appliedCount === 1 ? "" : "s"}
-              {applyFeedback.skippedCount > 0
-                ? `; skipped ${applyFeedback.skippedCount} due to missing or rejected dependencies.`
-                : "."}
-            </span>
+        {stagedChanges.length > 0 && (
+          <div className="flex shrink-0 items-center gap-0.5">
             <button
               type="button"
-              onClick={() => setApplyFeedback(null)}
-              className="rounded p-0.5 opacity-70 transition-opacity hover:opacity-100"
-              aria-label="Dismiss apply summary"
+              disabled={!canApplyAll || isApplying || isDiscarding}
+              onClick={handleApply}
+              title="Accept all"
+              aria-label="Accept all changes"
+              className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
             >
-              <X className="size-3" />
+              {isApplying ? (
+                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Plus className="size-4" aria-hidden="true" />
+              )}
             </button>
-          </div>
-        )}
 
-        {storeError && (
-          <div className="flex items-start gap-1.5 rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-2 text-[11px] text-destructive">
-            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-            <span className="wrap-break-word">{storeError}</span>
+            <button
+              type="button"
+              disabled={isApplying || isDiscarding}
+              onClick={handleDiscard}
+              title="Discard all"
+              aria-label="Discard all changes"
+              className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {isDiscarding ? (
+                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Undo2 className="size-4" aria-hidden="true" />
+              )}
+            </button>
+
+            {hasExpandableBranches && (
+              <button
+                type="button"
+                onClick={handleToggleAllTree}
+                title={isAllExpanded ? "Collapse all" : "Expand all"}
+                aria-label={
+                  isAllExpanded
+                    ? "Collapse all staged subtrees"
+                    : "Expand all staged subtrees"
+                }
+                className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                {isAllExpanded ? (
+                  <ChevronsDownUp className="size-4" aria-hidden="true" />
+                ) : (
+                  <ChevronsUpDown className="size-4" aria-hidden="true" />
+                )}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -318,31 +333,21 @@ export function ReviewDiffPanel() {
         </div>
       ) : (
         <HoverScrollArea className="min-h-0 flex-1 overflow-hidden">
-          <div className="space-y-2.5 p-4">
-            {dependencyWarnings.size > 0 && (
-              <>
-                <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-800 dark:text-amber-300">
-                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                  <span>
-                    {dependencyWarnings.size} staged item
-                    {dependencyWarnings.size === 1 ? "" : "s"} will be skipped
-                    on apply due to rejected or deleted dependencies.
-                  </span>
-                </div>
-                <Separator />
-              </>
-            )}
-
-            {nodeChanges.map((change) => (
-              <StagedChangeCard
-                key={change.id}
-                change={change}
+          <div className="space-y-0.5 p-3">
+            {tree.roots.map((root) => (
+              <StagedChangeRow
+                key={root.nodeId}
+                item={root}
+                depth={0}
+                autoExpandSingleRoot={tree.autoExpandSingleRoot}
                 nodeNameById={nodeNameById}
-                warning={dependencyWarnings.get(change.id) ?? null}
-                isUpdating={Boolean(updatingIds[change.id])}
-                onSelectSourceNode={handleSelectSourceNode}
-                onAccept={handleAccept}
-                onToggleReject={handleToggleReject}
+                selectedNodeId={selectedNodeId}
+                dependencyWarnings={dependencyWarnings}
+                updatingIds={updatingIds}
+                bulkCommand={bulkCommand}
+                onSelectTreeNode={handleSelectTreeNode}
+                onAcceptGroup={handleAcceptGroup}
+                onToggleRejectGroup={handleToggleRejectGroup}
               />
             ))}
           </div>

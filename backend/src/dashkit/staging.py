@@ -561,32 +561,69 @@ def set_change_status(project: Project, change_id: str, status: StagedStatus) ->
     return project
 
 
+def set_changes_status(
+    project: Project,
+    change_ids: list[str],
+    status: StagedStatus,
+) -> list[StagedChange]:
+    ordered_ids: list[str] = []
+    seen: set[str] = set()
+    for raw_id in change_ids:
+        cleaned = raw_id.strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            ordered_ids.append(cleaned)
+    if not ordered_ids:
+        raise ValueError("At least one change ID is required")
+
+    by_id = {c.id: c for c in project.staged_changes}
+    updated_changes: list[StagedChange] = []
+    for cid in ordered_ids:
+        change = by_id.get(cid)
+        if change is None:
+            raise EntityNotFoundError(f"Staged change '{cid}' not found")
+        updated_changes.append(change)
+
+    for change in updated_changes:
+        change.status = status
+    return updated_changes
+
+
 def _read_payload_parent_id(payload: dict[str, Any]) -> str | None:
     raw = payload.get("parentId") if "parentId" in payload else payload.get("parent_id")
     return raw if isinstance(raw, str) and raw else None
 
 
-def apply_single_staged_change(
+def apply_selected_staged_changes(
     project: Project,
-    change_id: str,
+    change_ids: list[str],
 ) -> tuple[Project, list[str], list[str]]:
-    target_idx = -1
-    target: StagedChange | None = None
-    for idx, change in enumerate(project.staged_changes):
-        if change.id == change_id:
-            target_idx = idx
-            target = change
-            break
-    if target is None:
-        raise EntityNotFoundError(f"Staged change '{change_id}' not found")
+    ordered_ids: list[str] = []
+    seen: set[str] = set()
+    for raw_id in change_ids:
+        cleaned = raw_id.strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            ordered_ids.append(cleaned)
+    if not ordered_ids:
+        raise ValueError("At least one change ID is required")
 
-    committed_node_ids = {node.id for node in project.nodes}
     index_by_id = {change.id: idx for idx, change in enumerate(project.staged_changes)}
+    by_id = {change.id: change for change in project.staged_changes}
+    targets: list[tuple[int, StagedChange]] = []
+    for cid in ordered_ids:
+        change = by_id.get(cid)
+        if change is None:
+            raise EntityNotFoundError(f"Staged change '{cid}' not found")
+        targets.append((index_by_id[cid], change))
+
+    target_id_set = set(ordered_ids)
+    committed_node_ids = {node.id for node in project.nodes}
     create_by_node_id: dict[str, StagedChange] = {}
     updates_by_node_id: dict[str, list[StagedChange]] = {}
 
     for change in project.staged_changes:
-        if change.status == "rejected" and change.id != target.id:
+        if change.status == "rejected" and change.id not in target_id_set:
             continue
         if change.op == "create_node":
             create_by_node_id[change.target_id] = change
@@ -610,29 +647,30 @@ def apply_single_staged_change(
             enqueued.add(key)
             queue.append(key)
 
-    if target.op == "create_node":
-        enqueue_node(target.target_id, include_all_updates=True)
-    elif target.op == "update_node":
-        selected_node_ids.add(target.id)
-        if target.target_id not in committed_node_ids:
-            enqueue_node(target.target_id, include_all_updates=False, up_to_index=target_idx)
-        target_parent = _read_payload_parent_id(target.payload)
-        if target_parent is not None:
-            enqueue_node(target_parent, include_all_updates=True)
-    elif target.op == "delete_node":
-        selected_node_ids.add(target.id)
-        if target.target_id not in committed_node_ids:
-            enqueue_node(target.target_id, include_all_updates=False, up_to_index=target_idx)
-    elif target.op == "create_edge":
-        selected_node_ids.add(target.id)
-        raw_src = target.payload.get("source")
-        raw_dst = target.payload.get("target")
-        if isinstance(raw_src, str) and raw_src:
-            enqueue_node(raw_src, include_all_updates=True)
-        if isinstance(raw_dst, str) and raw_dst:
-            enqueue_node(raw_dst, include_all_updates=True)
-    else:
-        selected_node_ids.add(target.id)
+    for target_idx, target in targets:
+        if target.op == "create_node":
+            enqueue_node(target.target_id, include_all_updates=True)
+        elif target.op == "update_node":
+            selected_node_ids.add(target.id)
+            if target.target_id not in committed_node_ids:
+                enqueue_node(target.target_id, include_all_updates=False, up_to_index=target_idx)
+            target_parent = _read_payload_parent_id(target.payload)
+            if target_parent is not None:
+                enqueue_node(target_parent, include_all_updates=True)
+        elif target.op == "delete_node":
+            selected_node_ids.add(target.id)
+            if target.target_id not in committed_node_ids:
+                enqueue_node(target.target_id, include_all_updates=False, up_to_index=target_idx)
+        elif target.op == "create_edge":
+            selected_node_ids.add(target.id)
+            raw_src = target.payload.get("source")
+            raw_dst = target.payload.get("target")
+            if isinstance(raw_src, str) and raw_src:
+                enqueue_node(raw_src, include_all_updates=True)
+            if isinstance(raw_dst, str) and raw_dst:
+                enqueue_node(raw_dst, include_all_updates=True)
+        else:
+            selected_node_ids.add(target.id)
 
     while queue:
         nid, include_all_updates, up_to_index = queue.pop(0)
@@ -670,7 +708,7 @@ def apply_single_staged_change(
 
     selected_ids = set(selected_node_ids)
     for change in project.staged_changes:
-        if change.status == "rejected" and change.id != target.id:
+        if change.status == "rejected" and change.id not in target_id_set:
             continue
         if change.op == "create_edge":
             src = change.payload.get("source")
@@ -695,11 +733,12 @@ def apply_single_staged_change(
     eligible = [change for change in project.staged_changes if change.id in selected_ids]
     new_name, new_nodes, new_edges, applied_ids, skipped_ids = _replay_changes(project, eligible)
     applied_set = set(applied_ids)
-    if target.id not in applied_set:
-        raise ValueError(
-            f"Cannot accept staged change '{target.id}' ({target.op} on '{target.target_id}'): "
-            "a required parent or target node is rejected or missing"
-        )
+    for _, target in targets:
+        if target.id not in applied_set:
+            raise ValueError(
+                f"Cannot accept staged change '{target.id}' ({target.op} on '{target.target_id}'): "
+                "a required parent or target node is rejected or missing"
+            )
 
     updated = project.model_copy(deep=True)
     updated.name = new_name
@@ -709,6 +748,13 @@ def apply_single_staged_change(
         change for change in updated.staged_changes if change.id not in applied_set
     ]
     return updated, applied_ids, skipped_ids
+
+
+def apply_single_staged_change(
+    project: Project,
+    change_id: str,
+) -> tuple[Project, list[str], list[str]]:
+    return apply_selected_staged_changes(project, [change_id])
 
 
 def apply_staged_changes(

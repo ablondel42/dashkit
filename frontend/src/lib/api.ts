@@ -136,6 +136,17 @@ export function setStagedChangeStatus(
   );
 }
 
+export function setStagedChangesStatus(
+  projectId: string,
+  changeIds: string[],
+  status: StagedStatus,
+): Promise<Project> {
+  return requestJson<Project>(`${projectPath(projectId)}/staging/status`, {
+    method: "PATCH",
+    body: JSON.stringify({ changeIds, status }),
+  });
+}
+
 export function acceptStagedChange(
   projectId: string,
   changeId: string,
@@ -144,6 +155,19 @@ export function acceptStagedChange(
     `${projectPath(projectId)}/staging/${encodeURIComponent(changeId)}/accept`,
     {
       method: "POST",
+    },
+  );
+}
+
+export function acceptStagedChanges(
+  projectId: string,
+  changeIds: string[],
+): Promise<ApplyStagedResponse> {
+  return requestJson<ApplyStagedResponse>(
+    `${projectPath(projectId)}/staging/accept`,
+    {
+      method: "POST",
+      body: JSON.stringify({ changeIds }),
     },
   );
 }

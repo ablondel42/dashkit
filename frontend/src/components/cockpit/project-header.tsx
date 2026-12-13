@@ -102,8 +102,8 @@ export function ProjectHeader() {
   ];
 
   return (
-    <header className="flex h-9 shrink-0 items-center justify-between border-b bg-card/80 pr-2 backdrop-blur">
-      <Menubar className="flex h-full items-stretch">
+    <header className="flex h-9 shrink-0 items-center justify-between border-b bg-card/80 px-2 backdrop-blur">
+      <Menubar className="flex items-center gap-0.5">
         <ProjectSelector />
         <DiagramViewSelector />
       </Menubar>
