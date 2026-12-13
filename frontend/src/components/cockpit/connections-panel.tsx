@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import { ChevronsDownUp, ChevronsUpDown, Waypoints } from "lucide-react";
-import { GetStartedPromptButton } from "@/components/cockpit/canvas/canvas-empty-state";
 import { HoverScrollArea } from "@/components/cockpit/hover-scroll-area";
 import { ConnectionListGroup } from "@/components/cockpit/inspector/connection-list-group";
 import { Badge } from "@/components/ui/badge";
@@ -193,9 +192,6 @@ export function ConnectionsPanel() {
   const activeProjectId = useCockpitStore(
     (state) => state.activeProject?.id ?? null,
   );
-  const requestFocusPrompt = useCockpitStore(
-    (state) => state.requestFocusPrompt,
-  );
   const { preview, selectedNode } = useSelectedNode();
 
   const previewNodes = useMemo(() => preview?.nodes ?? [], [preview]);
@@ -227,7 +223,6 @@ export function ConnectionsPanel() {
               Prompt the agent to generate your architecture.
             </p>
           </div>
-          <GetStartedPromptButton onGetStarted={requestFocusPrompt} />
         </div>
       );
     }

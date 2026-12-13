@@ -1,6 +1,5 @@
 import { useMemo } from "react";
-import { Layers, MousePointerClick } from "lucide-react";
-import { GetStartedPromptButton } from "@/components/cockpit/canvas/canvas-empty-state";
+import { BoxesLinked, MousePointerClick } from "lucide-react";
 import { NodeInspectorEditor } from "@/components/cockpit/inspector/node-inspector-editor";
 import { useSelectedNode } from "@/hooks/use-selected-node";
 import { findRootNode } from "@/store/helpers";
@@ -9,9 +8,6 @@ import { useCockpitStore } from "@/store/useCockpitStore";
 export function NodeInspector() {
   const activeProjectId = useCockpitStore(
     (state) => state.activeProject?.id ?? null,
-  );
-  const requestFocusPrompt = useCockpitStore(
-    (state) => state.requestFocusPrompt,
   );
   const { preview, selectedNode } = useSelectedNode();
 
@@ -28,7 +24,7 @@ export function NodeInspector() {
       return (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
           <div className="flex size-10 items-center justify-center rounded-full border border-border bg-muted/50 text-muted-foreground">
-            <Layers className="size-5" />
+            <BoxesLinked className="size-5" />
           </div>
           <div className="space-y-1">
             <p className="text-sm font-medium text-foreground">
@@ -38,7 +34,6 @@ export function NodeInspector() {
               Prompt the agent to generate your architecture.
             </p>
           </div>
-          <GetStartedPromptButton onGetStarted={requestFocusPrompt} />
         </div>
       );
     }
