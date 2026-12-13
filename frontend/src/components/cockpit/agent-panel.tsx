@@ -14,11 +14,23 @@ import { ScrollArea as ScrollAreaPrimitive } from "@base-ui/react/scroll-area";
 import {
   AlertCircle,
   ArrowRight,
+  AudioLines,
   MessageCircleDashed,
+  Mic,
   Sparkles,
   Square,
   X,
 } from "lucide-react";
+import { useVoiceMode } from "@/hooks/use-voice-mode";
+import type {
+  VoiceCommandOutcome,
+  VoiceStatus,
+} from "@/hooks/use-voice-mode";
+import {
+  describeComponent,
+  interpretVoiceCommand,
+  resolveDisambiguationChoice,
+} from "@/lib/voice-commands";
 import {
   AgentTurnMessages,
   ContextUsageIndicator,
@@ -33,10 +45,7 @@ import {
   getSlashCommandById,
   mergeSlashCommandIds,
 } from "@/lib/slash-commands";
-import type {
-  SlashCommandId,
-  SlashCommandItem,
-} from "@/lib/slash-commands";
+import type { SlashCommandId, SlashCommandItem } from "@/lib/slash-commands";
 import {
   HoverScrollBar,
   HoverScrollBottomBlur,
@@ -73,6 +82,7 @@ import type {
   QuestionAnswer,
   WsConnectionStatus,
 } from "@/types/cockpit";
+import type { PreviewEdge, PreviewNode } from "@/types/layout";
 
 interface AgentMessageListProps {
   history: PromptEntry[];
@@ -199,11 +209,29 @@ interface AgentPanelBodyProps {
   reconciliationMode: boolean;
   activeReconciliationId: string | null;
   selectedNode: GraphNode | null;
+  previewNodes: PreviewNode[];
+  previewEdges: PreviewEdge[];
   nodeNamesById: Map<string, string>;
   history: PromptEntry[];
   isRunning: boolean;
   wsStatus: WsConnectionStatus;
 }
+
+const VOICE_BUTTON_LABEL: Record<VoiceStatus, string> = {
+  off: "Turn on Lulu always-listening voice",
+  standby: 'Lulu is listening for "Okay Lulu" (click to turn off)',
+  listening: "Lulu is listening (click to turn off)",
+  waiting: "Lulu is waiting for the agent (click to turn off)",
+  speaking: "Lulu is speaking (click to interrupt)",
+};
+
+const VOICE_BUTTON_TONE: Record<VoiceStatus, string> = {
+  off: "text-muted-foreground",
+  standby: "text-emerald-600 dark:text-emerald-400",
+  listening: "animate-pulse text-primary",
+  waiting: "text-foreground",
+  speaking: "text-primary",
+};
 
 /** Render the active project's unified chat thread and target-aware InputGroup composer. */
 function AgentPanelBody({
@@ -213,6 +241,8 @@ function AgentPanelBody({
   reconciliationMode,
   activeReconciliationId,
   selectedNode,
+  previewNodes,
+  previewEdges,
   nodeNamesById,
   history,
   isRunning,
@@ -223,6 +253,14 @@ function AgentPanelBody({
   const focusPromptRequestId = useCockpitStore(
     (state) => state.focusPromptRequestId,
   );
+  const architectureFocusNodeId = useCockpitStore(
+    (state) => state.architectureFocusNodeId,
+  );
+  const setSelectedNodeId = useCockpitStore((state) => state.setSelectedNodeId);
+  const setArchitectureFocusNodeId = useCockpitStore(
+    (state) => state.setArchitectureFocusNodeId,
+  );
+  const setDiagramView = useCockpitStore((state) => state.setDiagramView);
   const sendPrompt = useCockpitStore((state) => state.sendPrompt);
   const proceedWithPlan = useCockpitStore((state) => state.proceedWithPlan);
   const applyReconciliation = useCockpitStore(
@@ -243,6 +281,10 @@ function AgentPanelBody({
   const [slashSelectedIndex, setSlashSelectedIndex] = useState(0);
   const [revertingEntryId, setRevertingEntryId] = useState<string | null>(null);
   const [reconcilingId, setReconcilingId] = useState<string | null>(null);
+  const [pendingChoices, setPendingChoices] = useState<PreviewNode[] | null>(
+    null,
+  );
+  const [luluNotice, setLuluNotice] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const hasComposerDraftRef = useRef(false);
@@ -349,8 +391,179 @@ function AgentPanelBody({
     }
   };
 
+  const focusComponentOnCanvas = (target: PreviewNode): void => {
+    if (!target.parentId) {
+      setArchitectureFocusNodeId(null);
+      setSelectedNodeId(null);
+      return;
+    }
+    const hasChildren = previewNodes.some((node) => node.parentId === target.id);
+    setArchitectureFocusNodeId(hasChildren ? target.id : target.parentId);
+    setSelectedNodeId(target.id, { focusCanvas: true });
+  };
+
+  const handleVoiceLiveText = (liveText: string): void => {
+    setPromptText(liveText);
+  };
+
+  const handleVoiceWakeReady = (): void => {
+    setLuluNotice("Listening… speak your prompt.");
+  };
+
+  const voiceRef = useRef<ReturnType<typeof useVoiceMode> | null>(null);
+
+  const handleVoiceCommand = (cmd: string): VoiceCommandOutcome => {
+    const speak = (text: string, opts?: { expectFollowUp?: boolean }): void => {
+      voiceRef.current?.speak(text, opts);
+    };
+
+    if (pendingChoices) {
+      const choice = resolveDisambiguationChoice(cmd, pendingChoices);
+      if (choice === "cancel") {
+        setPendingChoices(null);
+        setLuluNotice(null);
+        setPromptText("");
+        speak("Okay, cancelled.");
+        return "handled";
+      }
+      if (choice !== null) {
+        setPendingChoices(null);
+        setPromptText("");
+        focusComponentOnCanvas(choice);
+        const description = describeComponent(choice, previewNodes, previewEdges);
+        setLuluNotice(description);
+        speak(description, { expectFollowUp: true });
+        return "handled";
+      }
+    }
+
+    const action = interpretVoiceCommand(cmd, previewNodes);
+    if (action.kind === "reset_root") {
+      setPendingChoices(null);
+      setLuluNotice(null);
+      setPromptText("");
+      setArchitectureFocusNodeId(null);
+      setSelectedNodeId(null);
+      speak("Back to project overview.");
+      return "handled";
+    }
+    if (action.kind === "go_back") {
+      setPendingChoices(null);
+      setLuluNotice(null);
+      setPromptText("");
+      const currentId = selectedNode?.id ?? architectureFocusNodeId;
+      const current = previewNodes.find((n) => n.id === currentId);
+      const parent = current?.parentId
+        ? previewNodes.find((n) => n.id === current.parentId)
+        : null;
+      if (parent) focusComponentOnCanvas(parent);
+      else {
+        setArchitectureFocusNodeId(null);
+        setSelectedNodeId(null);
+      }
+      speak("Going back.");
+      return "handled";
+    }
+    if (action.kind === "set_view") {
+      setPendingChoices(null);
+      setLuluNotice(null);
+      setPromptText("");
+      setDiagramView(action.view);
+      speak(
+        action.view === "graph"
+          ? "Switched to Graph view."
+          : "Switched to Components view.",
+      );
+      return "handled";
+    }
+    if (action.kind === "zoom_matches") {
+      setPromptText("");
+      if (action.matches.length === 0) {
+        setPendingChoices(null);
+        setLuluNotice(`No component matched "${action.query}".`);
+        speak(`I couldn't find a component matching ${action.query}.`);
+        return "handled";
+      }
+      if (action.matches.length === 1) {
+        setPendingChoices(null);
+        focusComponentOnCanvas(action.matches[0]);
+        const description = describeComponent(
+          action.matches[0],
+          previewNodes,
+          previewEdges,
+        );
+        setLuluNotice(description);
+        speak(description, { expectFollowUp: true });
+        return "handled";
+      }
+      setPendingChoices(action.matches);
+      const summary = action.matches
+        .map((node, index) => `${index + 1}. ${node.name}`)
+        .join(" · ");
+      const spokenList = action.matches
+        .map((node, index) => `${index + 1}, ${node.name}`)
+        .join(". ");
+      setLuluNotice(`Which component? ${summary}`);
+      speak(`Which one? ${spokenList}.`, { expectFollowUp: true });
+      return "handled";
+    }
+
+    setPendingChoices(null);
+    setLuluNotice(null);
+    const composedPrompt = composePromptWithCommands(
+      selectedCommands,
+      action.prompt,
+    );
+    const sent =
+      canInteract &&
+      Boolean(composedPrompt) &&
+      sendPrompt(
+        selectedNode?.id ?? null,
+        composedPrompt,
+        selectedNode?.isolatedSession,
+      );
+    if (sent) {
+      setPromptText("");
+      setSelectedCommands([]);
+      setCaretIndex(0);
+      setSlashDismissed(false);
+      setSlashSelectedIndex(0);
+      return "sent_to_agent";
+    }
+    setPromptText(action.prompt);
+    return "failed";
+  };
+
+  const voice = useVoiceMode(
+    handleVoiceCommand,
+    handleVoiceLiveText,
+    handleVoiceWakeReady,
+  );
+  const { status: voiceStatus, speak: speakReply } = voice;
+
+  useEffect(() => {
+    voiceRef.current = voice;
+  }, [voice]);
+  const voiceButtonTitle = !voice.isSupported
+    ? "Voice input requires Chrome, Edge, or Safari"
+    : voiceStatus === "standby"
+      ? `Say "Ok ${voice.nickname}…" to prompt (click to turn off)`
+      : VOICE_BUTTON_LABEL[voiceStatus];
+  const wasRunningRef = useRef(isRunning);
+
+  useEffect(() => {
+    const turnFinished = wasRunningRef.current && !isRunning;
+    wasRunningRef.current = isRunning;
+    if (!turnFinished || voiceStatus === "off") return;
+    speakReply(history.at(-1)?.response ?? "");
+  }, [history, isRunning, speakReply, voiceStatus]);
+
   const handleSubmitQuestionAnswers = useCallback(
-    (answeredEntryId: string, answers: QuestionAnswer[], text: string): void => {
+    (
+      answeredEntryId: string,
+      answers: QuestionAnswer[],
+      text: string,
+    ): void => {
       if (!canInteract) return;
       sendPrompt(
         selectedNode?.id ?? null,
@@ -359,12 +572,7 @@ function AgentPanelBody({
         { answeredEntryId, questionAnswers: answers },
       );
     },
-    [
-      canInteract,
-      selectedNode?.id,
-      selectedNode?.isolatedSession,
-      sendPrompt,
-    ],
+    [canInteract, selectedNode?.id, selectedNode?.isolatedSession, sendPrompt],
   );
 
   const handleProceedPlan = useCallback(
@@ -492,7 +700,9 @@ function AgentPanelBody({
     setCaretIndex(target.selectionStart ?? target.value.length);
   };
 
-  const handlePromptChange = (event: ChangeEvent<HTMLTextAreaElement>): void => {
+  const handlePromptChange = (
+    event: ChangeEvent<HTMLTextAreaElement>,
+  ): void => {
     const rawValue = event.target.value;
     const rawCaret = event.target.selectionStart ?? rawValue.length;
     const { extracted, remainingText } = extractLeadingSlashCommands(rawValue);
@@ -565,6 +775,10 @@ function AgentPanelBody({
           </div>
         )}
 
+        {luluNotice && (
+          <p className="text-xs text-muted-foreground">{luluNotice}</p>
+        )}
+
         <form
           ref={formRef}
           onSubmit={handleSubmit}
@@ -631,9 +845,15 @@ function AgentPanelBody({
                     ref={textareaRef}
                     value={promptText}
                     onChange={handlePromptChange}
-                    onClick={(event) => syncCaretFromTarget(event.currentTarget)}
-                    onKeyUp={(event) => syncCaretFromTarget(event.currentTarget)}
-                    onSelect={(event) => syncCaretFromTarget(event.currentTarget)}
+                    onClick={(event) =>
+                      syncCaretFromTarget(event.currentTarget)
+                    }
+                    onKeyUp={(event) =>
+                      syncCaretFromTarget(event.currentTarget)
+                    }
+                    onSelect={(event) =>
+                      syncCaretFromTarget(event.currentTarget)
+                    }
                     onKeyDown={handlePromptKeyDown}
                     placeholder={`Message ${targetName}…`}
                     aria-label={`Message ${targetName}`}
@@ -653,6 +873,27 @@ function AgentPanelBody({
             >
               <ContextUsageIndicator usage={activeUsage} />
 
+              <InputGroupButton
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={voiceButtonTitle}
+                aria-pressed={voiceStatus !== "off"}
+                title={voiceButtonTitle}
+                disabled={!voice.isSupported}
+                onClick={voice.toggle}
+                className={cn(
+                  "ml-auto size-6.5 rounded-md",
+                  VOICE_BUTTON_TONE[voiceStatus],
+                )}
+              >
+                {voiceStatus === "speaking" ? (
+                  <AudioLines className="size-3.5" />
+                ) : (
+                  <Mic className="size-3.5" />
+                )}
+              </InputGroupButton>
+
               {isRunning ? (
                 <InputGroupButton
                   type="button"
@@ -661,7 +902,7 @@ function AgentPanelBody({
                   aria-label="Cancel agent run"
                   title="Cancel"
                   onClick={handleCancelPrompt}
-                  className="ml-auto size-6.5 rounded-md"
+                  className="size-6.5 rounded-md"
                 >
                   <Square className="size-3 fill-current" />
                 </InputGroupButton>
@@ -673,7 +914,7 @@ function AgentPanelBody({
                   disabled={!canSendPrompt}
                   aria-label="Send prompt"
                   title="Send (Enter)"
-                  className="ml-auto size-6.5 rounded-md"
+                  className="size-6.5 rounded-md"
                 >
                   <ArrowRight className="size-3.5" />
                 </InputGroupButton>
@@ -774,6 +1015,8 @@ export function AgentPanel() {
           reconciliationMode={Boolean(activeProject.reconciliationMode)}
           activeReconciliationId={activeProject.activeReconciliationId ?? null}
           selectedNode={selectedNode}
+          previewNodes={preview?.nodes ?? []}
+          previewEdges={preview?.edges ?? []}
           nodeNamesById={nodeNamesById}
           history={history}
           isRunning={isRunning}
