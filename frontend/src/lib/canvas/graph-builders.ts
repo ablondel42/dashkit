@@ -14,6 +14,7 @@ import {
   projectFlowFocusGraph,
   projectFlowOverviewGraph,
 } from "@/lib/diagrams";
+import { computeArchitectureTreeLayout } from "@/lib/layout/arch-tree";
 import { computeFlowRadialLayout } from "@/lib/layout/flow-radial";
 import {
   computeExpandedRadialTreeLayout,
@@ -494,6 +495,66 @@ export function buildArchitectureFlowGraph(options: {
           ...(isSameScope ? { preservedRingSchedules } : {}),
         },
       );
+
+  return {
+    nextRootCardIds: prep.nextRootCardIds,
+    nextAncestorCardIds: prep.nextAncestorCardIds,
+    fallbackNextFocusId: prep.fallbackNextFocusId,
+    result: {
+      nodes: laid.nodes,
+      edges: laid.edges,
+      fitSignature: prep.fitSignature,
+      viewScopeKey: prep.archScopeKey,
+      breadcrumbs: prep.projection.breadcrumbs,
+      activeRingCount: prep.projection.containers.length,
+      totalPreviewNodeCount: prep.totalPreviewNodeCount,
+      skipLayerDelays: true,
+      archEntranceCommit: {
+        scopeKey: prep.archScopeKey,
+        ringSchedulesById: laid.ringSchedulesById,
+      },
+    },
+  };
+}
+
+export function buildArchitectureFocusedTreeGraph(options: {
+  preview: PreviewGraph;
+  activeProjectId: string;
+  architectureFocusNodeId: string | null;
+  layoutDirection: LayoutDirection;
+  dimsVersion: number;
+  measuredDims: Map<string, { width: number; height: number }>;
+  archEntranceTracker: ArchEntranceTracker | null;
+  isLiveGeneration: boolean;
+}): {
+  result: CanvasLayoutRunResult;
+  nextRootCardIds: Set<string>;
+  nextAncestorCardIds: Set<string>;
+  fallbackNextFocusId: string | null | undefined;
+} {
+  const prep = prepareArchitectureNodesAndEdges({
+    ...options,
+    architectureExpandedAll: false,
+    layoutMode: "tree",
+  });
+  const { isSameScope, preservedRingSchedules } =
+    extractPreservedArchSchedules(
+      options.archEntranceTracker,
+      prep.archScopeKey,
+      performance.now(),
+    );
+
+  const laid = computeArchitectureTreeLayout(
+    prep.rootRfNode,
+    prep.ringRfNodes,
+    [...prep.ancestorRfEdges, ...prep.radialEdges],
+    {
+      direction: options.layoutDirection,
+      ancestorNodes: prep.ancestorRfNodes,
+      isLiveGeneration: options.isLiveGeneration,
+      ...(isSameScope ? { preservedRingSchedules } : {}),
+    },
+  );
 
   return {
     nextRootCardIds: prep.nextRootCardIds,

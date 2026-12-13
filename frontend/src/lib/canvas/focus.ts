@@ -99,13 +99,13 @@ export function getCockpitCardFrameClasses(options: {
   } = options;
 
   return cn(
-    "flex select-none flex-col rounded-lg border border-border bg-card text-card-foreground shadow-xs ring-0 transition-[color,background-color,border-color,box-shadow,opacity] hover:ring-0",
+    "flex select-none flex-col rounded-lg border border-border bg-card text-card-foreground shadow-xs ring-0 outline-none transition-[color,background-color,border-color,box-shadow,opacity] hover:ring-0",
     (isRootCard || isFlowFocusCenter) &&
       !selected &&
       !isFocusTarget &&
       !selectionHighlighted &&
       !ghostState &&
-      "border-primary/45 shadow-sm",
+      "border-primary/30 shadow-sm",
     ghostState === "proposed" &&
       "border-transparent bg-emerald-500/5 in-[.selected]:border-transparent",
     ghostState === "modified" &&
@@ -121,10 +121,10 @@ export function getCockpitCardFrameClasses(options: {
     isFocusTarget &&
       !selected &&
       !ghostState &&
-      "border-foreground/85 shadow-md",
+      "border-foreground/40 shadow-sm",
     selected &&
       !ghostState &&
-      "border-foreground/40 in-[.selected]:border-foreground/40 shadow-sm",
+      "border-foreground/85 in-[.selected]:border-foreground/85 shadow-md in-[.selected]:shadow-md",
     selected &&
       (ghostState === "proposed" || ghostState === "modified") &&
       "shadow-sm",

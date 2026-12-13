@@ -29,6 +29,7 @@ import {
   applyFullGraphEdgeDelays,
   assignEntranceDelays,
   buildArchitectureFlowGraph,
+  buildArchitectureFocusedTreeGraph,
   buildArchitectureTreeGraph,
   buildFlowFocusGraph,
   buildFlowFocusTreeGraph,
@@ -284,7 +285,11 @@ export function useCanvasLayout({
   );
 
   useLayoutEffect(() => {
-    if (layoutMode !== "radial") return;
+    const isSyncFocusedArchTree =
+      layoutMode === "tree" &&
+      diagramView === "architecture" &&
+      !architectureExpandedAll;
+    if (layoutMode !== "radial" && !isSyncFocusedArchTree) return;
     const gen = ++layoutGenRef.current;
 
     if (
@@ -366,17 +371,28 @@ export function useCanvasLayout({
       return;
     }
 
-    const archBuilt = buildArchitectureFlowGraph({
-      preview,
-      activeProjectId,
-      architectureFocusNodeId,
-      architectureExpandedAll,
-      layoutDirection,
-      dimsVersion,
-      measuredDims: measuredDimsRef.current,
-      archEntranceTracker: archEntranceTrackerRef.current,
-      isLiveGeneration,
-    });
+    const archBuilt = isSyncFocusedArchTree
+      ? buildArchitectureFocusedTreeGraph({
+          preview,
+          activeProjectId,
+          architectureFocusNodeId,
+          layoutDirection,
+          dimsVersion,
+          measuredDims: measuredDimsRef.current,
+          archEntranceTracker: archEntranceTrackerRef.current,
+          isLiveGeneration,
+        })
+      : buildArchitectureFlowGraph({
+          preview,
+          activeProjectId,
+          architectureFocusNodeId,
+          architectureExpandedAll,
+          layoutDirection,
+          dimsVersion,
+          measuredDims: measuredDimsRef.current,
+          archEntranceTracker: archEntranceTrackerRef.current,
+          isLiveGeneration,
+        });
     rootCardIdsRef.current = archBuilt.nextRootCardIds;
     ancestorCardIdsRef.current = archBuilt.nextAncestorCardIds;
 
@@ -410,7 +426,11 @@ export function useCanvasLayout({
   ]);
 
   useEffect(() => {
-    if (layoutMode !== "tree") return;
+    const isSyncFocusedArchTree =
+      layoutMode === "tree" &&
+      diagramView === "architecture" &&
+      !architectureExpandedAll;
+    if (layoutMode !== "tree" || isSyncFocusedArchTree) return;
     const gen = ++layoutGenRef.current;
 
     if (
