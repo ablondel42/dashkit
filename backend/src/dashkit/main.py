@@ -9,27 +9,35 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket,
 from fastapi.middleware.cors import CORSMiddleware
 
 from dashkit.acp_manager import SessionManager
+from dashkit.agent_store import AgentNotFoundError, AgentStore
 from dashkit.models import (
     AcceptStagedChangesRequest,
+    AgentDefinition,
+    AgentListResponse,
     ApplyStagingRequest,
     ApplyStagingResponse,
     AskQuestionsRequest,
     BatchSetStagedStatusRequest,
+    CreateAgentRequest,
     CreateEdgeRequest,
     CreateNodeRequest,
     CreateProjectRequest,
+    DeleteAgentResponse,
     DeleteProjectResponse,
+    DuplicateAgentRequest,
     HealthResponse,
     Project,
     ProjectedGraphResponse,
     ProjectListResponse,
     ReportToolResultRequest,
+    ResetSessionResponse,
     SavePlanRequest,
     SaveReconciliationRequest,
     SetStagedStatusRequest,
     StageChangeRequest,
     StageChangeResponse,
     UnstageChangesRequest,
+    UpdateAgentRequest,
     UpdateNodeRequest,
     UpdateProjectRequest,
 )
@@ -64,7 +72,7 @@ def _dump_camel(model: Any) -> dict[str, Any]:
 
 
 def _raise_http_for_domain_error(exc: Exception) -> None:
-    if isinstance(exc, (ProjectNotFoundError, EntityNotFoundError)):
+    if isinstance(exc, (ProjectNotFoundError, EntityNotFoundError, AgentNotFoundError)):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     if isinstance(exc, ValueError):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -101,6 +109,7 @@ def create_app(
     attach_acp: bool = True,
 ) -> FastAPI:
     store = ProjectStore(data_dir=data_dir)
+    agent_store = AgentStore(data_dir=data_dir)
     ws_hub = WebSocketHub()
     token = internal_token if internal_token is not None else secrets.token_urlsafe(32)
     acp_manager = (
@@ -108,6 +117,7 @@ def create_app(
             store=store,
             ws_hub=ws_hub,
             internal_token=token,
+            agent_store=agent_store,
             api_base_url=api_base_url,
             acp_cmd=acp_cmd,
         )
@@ -123,6 +133,7 @@ def create_app(
 
     application = FastAPI(title="Dashkit Backend", version="0.1.0", lifespan=lifespan)
     application.state.store = store
+    application.state.agent_store = agent_store
     application.state.ws_hub = ws_hub
     application.state.internal_token = token
     application.state.acp_manager = acp_manager
@@ -138,6 +149,74 @@ def create_app(
     @application.get("/api/health", response_model=HealthResponse)
     async def health() -> HealthResponse:
         return HealthResponse(status="healthy")
+
+    @application.get("/api/agents", response_model=AgentListResponse)
+    async def list_agents() -> AgentListResponse:
+        agents = await agent_store.list_agents()
+        return AgentListResponse(agents=agents)
+
+    @application.get("/api/agents/{agent_id}", response_model=AgentDefinition)
+    async def get_agent(agent_id: str) -> AgentDefinition:
+        try:
+            return await agent_store.get_agent(agent_id)
+        except (AgentNotFoundError, ValueError) as exc:
+            _raise_http_for_domain_error(exc)
+            raise
+
+    @application.post("/api/agents", response_model=AgentDefinition)
+    async def create_agent(req: CreateAgentRequest) -> AgentDefinition:
+        try:
+            return await agent_store.create_agent(req)
+        except ValueError as exc:
+            _raise_http_for_domain_error(exc)
+            raise
+
+    @application.put("/api/agents/{agent_id}", response_model=AgentDefinition)
+    async def update_agent(agent_id: str, req: UpdateAgentRequest) -> AgentDefinition:
+        try:
+            updated = await agent_store.update_agent(agent_id, req)
+        except (AgentNotFoundError, ValueError) as exc:
+            _raise_http_for_domain_error(exc)
+            raise
+        manager = getattr(application.state, "acp_manager", None)
+        if manager is not None and hasattr(manager, "invalidate_agent_sessions"):
+            await manager.invalidate_agent_sessions(agent_id)
+        return updated
+
+    @application.post("/api/agents/{agent_id}/duplicate", response_model=AgentDefinition)
+    async def duplicate_agent(
+        agent_id: str,
+        req: DuplicateAgentRequest | None = None,
+    ) -> AgentDefinition:
+        try:
+            return await agent_store.duplicate_agent(agent_id, req)
+        except (AgentNotFoundError, ValueError) as exc:
+            _raise_http_for_domain_error(exc)
+            raise
+
+    @application.delete("/api/agents/{agent_id}", response_model=DeleteAgentResponse)
+    async def delete_agent(agent_id: str) -> DeleteAgentResponse:
+        try:
+            await agent_store.delete_agent(agent_id)
+        except (AgentNotFoundError, ValueError) as exc:
+            _raise_http_for_domain_error(exc)
+            raise
+        manager = getattr(application.state, "acp_manager", None)
+        if manager is not None and hasattr(manager, "invalidate_agent_sessions"):
+            await manager.invalidate_agent_sessions(agent_id)
+        return DeleteAgentResponse(deleted=True, id=agent_id)
+
+    @application.post("/api/agents/{agent_id}/reset", response_model=AgentDefinition)
+    async def reset_agent(agent_id: str) -> AgentDefinition:
+        try:
+            restored = await agent_store.reset_agent(agent_id)
+        except (AgentNotFoundError, ValueError) as exc:
+            _raise_http_for_domain_error(exc)
+            raise
+        manager = getattr(application.state, "acp_manager", None)
+        if manager is not None and hasattr(manager, "invalidate_agent_sessions"):
+            await manager.invalidate_agent_sessions(agent_id)
+        return restored
 
     @application.get("/api/projects", response_model=ProjectListResponse)
     async def list_projects() -> ProjectListResponse:
@@ -160,15 +239,48 @@ def create_app(
     @application.patch("/api/projects/{project_id}", response_model=Project)
     async def update_project(project_id: str, req: UpdateProjectRequest) -> Project:
         try:
+            previous = await store.get_project(project_id)
+            if "agent_id" in req.model_fields_set and req.agent_id is not None:
+                cleaned_agent_id = req.agent_id.strip()
+                if cleaned_agent_id:
+                    await agent_store.get_agent(cleaned_agent_id)
             project = await store.update_project(project_id, req)
-        except (ProjectNotFoundError, ValueError) as exc:
+        except (ProjectNotFoundError, AgentNotFoundError, ValueError) as exc:
             _raise_http_for_domain_error(exc)
             raise
+        if project.agent_id != previous.agent_id:
+            manager = getattr(application.state, "acp_manager", None)
+            if manager is not None and hasattr(manager, "invalidate_project_idle_sessions"):
+                await manager.invalidate_project_idle_sessions(project_id)
         await ws_hub.broadcast(
             project_id,
             {"type": "project.updated", "project": _dump_camel(project)},
         )
         return project
+
+    @application.post(
+        "/api/projects/{project_id}/session/reset",
+        response_model=ResetSessionResponse,
+    )
+    async def reset_project_session(project_id: str) -> ResetSessionResponse:
+        manager = getattr(application.state, "acp_manager", None)
+        if (
+            manager is not None
+            and hasattr(manager, "has_running_turn")
+            and manager.has_running_turn(project_id)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot reset session while an agent prompt is running on this project",
+            )
+        try:
+            await store.get_project(project_id)
+        except (ProjectNotFoundError, ValueError) as exc:
+            _raise_http_for_domain_error(exc)
+            raise
+        if manager is not None and hasattr(manager, "close_project_sessions"):
+            await manager.close_project_sessions(project_id)
+        return ResetSessionResponse(reset=True, project_id=project_id)
 
 
     @application.delete("/api/projects/{project_id}", response_model=DeleteProjectResponse)

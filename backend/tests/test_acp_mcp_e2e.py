@@ -594,7 +594,7 @@ def test_mcp_tool_schemas_enforce_allowed_enum_labels() -> None:
     create_props = create_tool.parameters["properties"]
     assert create_props["kind"]["default"] == "component"
     assert create_props["kind"]["enum"] == ["component"]
-    assert "layout region or module owner" in (create_tool.description or "")
+    assert "parent_id" in (create_tool.description or "")
     assert "C4 categories" not in (create_props["kind"].get("description") or "")
 
     expected_containers = ["frontend", "service", "database", "queue", "external"]
@@ -619,11 +619,19 @@ def test_mcp_tool_schemas_enforce_allowed_enum_labels() -> None:
     connect_props = connect_tool.parameters["properties"]
     assert connect_props["kind"]["default"] == "relation"
     assert connect_props["kind"]["enum"] == ["hierarchy", "relation"]
-    assert "subcomponents and leaf nodes" in (connect_tool.description or "")
-    assert "pure layout wrappers" in (connect_tool.description or "")
+    assert "source_id -> target_id" in (connect_tool.description or "")
 
     plan_tool = tools_by_name["save_plan"]
-    assert "indented parent -> child" in (plan_tool.description or "")
+    assert "Plan mode" in (plan_tool.description or "")
+
+    all_descriptions = " ".join(
+        [
+            mcp_server.server.instructions or "",
+            *(tool.description or "" for tool in tools_by_name.values()),
+        ]
+    )
+    for leaked in ("App Shell", "External Services", "KPI Strip", "pure layout wrappers"):
+        assert leaked not in all_descriptions
 
 
 async def test_e2e_mcp_server_reports_tool_success_and_failure_outputs(

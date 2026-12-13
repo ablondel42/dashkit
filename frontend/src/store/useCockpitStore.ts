@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { CockpitSocket } from "@/lib/api";
 import { buildPreviewGraph } from "@/lib/layout/preview";
+import { createAgentActions } from "@/store/actions/agent-actions";
 import { createGraphActions } from "@/store/actions/graph-actions";
 import { createProjectActions } from "@/store/actions/project-actions";
 import { createPromptActions } from "@/store/actions/prompt-actions";
@@ -85,7 +86,16 @@ export const useCockpitStore = create<CockpitState>((set, get) => {
     flowLayoutDirection: "DOWN",
     runningNodeIds: {},
     clearedContextMarkers: {},
+    agents: [],
+    agentsLoading: false,
+    selectedAgentId: null,
+    selectedAgentSection: "system",
+    selectedSkillId: null,
+    agentEditorOpen: false,
+    agentDraft: null,
+    agentSaving: false,
 
+    ...createAgentActions(set, get),
     ...createProjectActions(set, get, bridge),
     ...createGraphActions(set, get),
     ...createStagingActions(set, get),

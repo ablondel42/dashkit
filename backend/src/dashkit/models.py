@@ -16,6 +16,7 @@ TurnMode = Literal["execute", "plan", "grill", "reconcile"]
 PlanStatus = Literal["draft", "approved", "superseded", "cancelled"]
 ReconciliationStatus = Literal["pending", "approved", "reverted", "superseded"]
 ApplyMode = Literal["all_non_rejected", "accepted_only"]
+AgentModeKey = Literal["execute", "plan", "grill", "reconcile"]
 
 
 def utc_now_iso() -> str:
@@ -156,6 +157,8 @@ class PromptEntry(CamelModel):
     answered_by_entry_id: str | None = None
     plan: PlanDocument | None = None
     reconciliation: ReconciliationDocument | None = None
+    agent_id: str | None = None
+    agent_name: str | None = None
     created_at: str = Field(default_factory=utc_now_iso)
 
 
@@ -187,6 +190,7 @@ class Project(CamelModel):
     id: str
     name: str
     repo_path: str | None = None
+    agent_id: str | None = None
     nodes: list[GraphNode] = Field(default_factory=list)
     edges: list[GraphEdge] = Field(default_factory=list)
     staged_changes: list[StagedChange] = Field(default_factory=list)
@@ -221,6 +225,7 @@ class CreateProjectRequest(CamelModel):
 class UpdateProjectRequest(CamelModel):
     name: str | None = None
     repo_path: str | None = None
+    agent_id: str | None = None
 
 
 class CreateNodeRequest(CamelModel):
@@ -350,3 +355,64 @@ class ProjectedGraphResponse(CamelModel):
 class StageChangeResponse(CamelModel):
     staged: list[StagedChange]
     staged_changes: list[StagedChange]
+
+
+class AgentSkill(CamelModel):
+    id: str
+    name: str
+    description: str = ""
+    enabled: bool = True
+    content: str = ""
+
+
+class AgentModes(CamelModel):
+    execute: str = ""
+    plan: str = ""
+    grill: str = ""
+    reconcile: str = ""
+
+
+class AgentDefinition(CamelModel):
+    id: str
+    name: str
+    description: str = ""
+    is_built_in: bool = False
+    system_prompt: str = ""
+    modes: AgentModes = Field(default_factory=AgentModes)
+    skills: list[AgentSkill] = Field(default_factory=list)
+    created_at: str = Field(default_factory=utc_now_iso)
+    updated_at: str = Field(default_factory=utc_now_iso)
+
+
+class AgentListResponse(CamelModel):
+    agents: list[AgentDefinition]
+
+
+class CreateAgentRequest(CamelModel):
+    name: str
+    description: str = ""
+    system_prompt: str = ""
+    modes: AgentModes | None = None
+    skills: list[AgentSkill] = Field(default_factory=list)
+
+
+class UpdateAgentRequest(CamelModel):
+    name: str
+    description: str = ""
+    system_prompt: str = ""
+    modes: AgentModes = Field(default_factory=AgentModes)
+    skills: list[AgentSkill] = Field(default_factory=list)
+
+
+class DuplicateAgentRequest(CamelModel):
+    name: str | None = None
+
+
+class DeleteAgentResponse(CamelModel):
+    deleted: bool = True
+    id: str
+
+
+class ResetSessionResponse(CamelModel):
+    reset: bool = True
+    project_id: str

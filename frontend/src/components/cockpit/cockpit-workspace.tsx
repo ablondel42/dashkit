@@ -3,6 +3,7 @@ import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import type { PanelSize } from "react-resizable-panels";
 import { ActivityBar } from "@/components/cockpit/activity-bar";
 import { AgentPanel } from "@/components/cockpit/agent-panel";
+import { AgentStudioEditor } from "@/components/cockpit/agents/agent-studio-editor";
 import { BottomPanel } from "@/components/cockpit/bottom-panel";
 import { CockpitCanvas } from "@/components/cockpit/cockpit-canvas";
 import { SidePanel } from "@/components/cockpit/side-panel";
@@ -38,7 +39,11 @@ export function CockpitWorkspace() {
   );
   const setRightPanelOpen = useCockpitStore((state) => state.setRightPanelOpen);
   const activeTab = useCockpitStore((state) => state.activeTab);
+  const agentEditorOpen = useCockpitStore((state) => state.agentEditorOpen);
   const setActiveTab = useCockpitStore((state) => state.setActiveTab);
+  const setAgentEditorOpen = useCockpitStore(
+    (state) => state.setAgentEditorOpen,
+  );
   const setDiagramView = useCockpitStore((state) => state.setDiagramView);
 
   const horizontalLayout = useDefaultLayout({
@@ -100,13 +105,14 @@ export function CockpitWorkspace() {
     lastHandledEmptyCheckKeyRef.current = checkKey;
 
     if (
+      activeTab !== "agents" &&
       (activeProjectId === null || isProjectEmpty) &&
       leftPanelRef.current &&
       !leftPanelRef.current.isCollapsed()
     ) {
       leftPanelRef.current.collapse();
     }
-  }, [activeProjectId, isProjectEmpty, leftPanelRef, loading]);
+  }, [activeProjectId, activeTab, isProjectEmpty, leftPanelRef, loading]);
 
   useEffect(() => {
     if (expandNodePanelsRequestId === lastExpandRequestRef.current) return;
@@ -186,10 +192,15 @@ export function CockpitWorkspace() {
   const handleActivityBarSelect = useCallback(
     (tab: CockpitTab) => {
       const syncViewForTab = (nextTab: CockpitTab) => {
-        if (nextTab === "inspector") {
-          setDiagramView("architecture");
-        } else if (nextTab === "connections") {
-          setDiagramView("graph");
+        if (nextTab === "agents") {
+          setAgentEditorOpen(true);
+        } else {
+          setAgentEditorOpen(false);
+          if (nextTab === "inspector") {
+            setDiagramView("architecture");
+          } else if (nextTab === "connections") {
+            setDiagramView("graph");
+          }
         }
       };
 
@@ -210,7 +221,13 @@ export function CockpitWorkspace() {
         syncViewForTab(tab);
       }
     },
-    [activeTab, leftPanelRef, setActiveTab, setDiagramView],
+    [
+      activeTab,
+      leftPanelRef,
+      setActiveTab,
+      setAgentEditorOpen,
+      setDiagramView,
+    ],
   );
 
   return (
@@ -277,7 +294,11 @@ export function CockpitWorkspace() {
             className="flex h-full min-h-0 min-w-0 flex-col"
           >
             <main className="relative h-full min-h-0 w-full min-w-0 overflow-hidden">
-              <CockpitCanvas />
+              {activeTab === "agents" && agentEditorOpen ? (
+                <AgentStudioEditor />
+              ) : (
+                <CockpitCanvas />
+              )}
             </main>
           </ResizablePanel>
 

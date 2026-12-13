@@ -18,22 +18,11 @@ _REPORT_TIMEOUT_SECONDS = 2.0
 
 _ConciseNodeName = Annotated[
     str,
-    Field(
-        description=(
-            "Concise, scannable component name (2-4 words max, e.g. 'API Gateway', "
-            "'KPI Strip', 'Document Table', 'SignalR Hub'). Put technologies, "
-            "parentheticals, and explanations in description or tags, never in name."
-        )
-    ),
+    Field(description="Concise component name (2-4 words max)."),
 ]
 _OptionalConciseNodeName = Annotated[
     str | None,
-    Field(
-        description=(
-            "Optional concise component name (2-4 words max). Put details or "
-            "parentheticals in description or tags, never in name."
-        )
-    ),
+    Field(description="Optional updated component name."),
 ]
 _CreatedNodeKind = Annotated[
     Literal["component"],
@@ -46,8 +35,7 @@ _OptionalContainerType = Annotated[
     ContainerType | None,
     Field(
         description=(
-            "Optional coarse category metadata: frontend, service, database, queue, or external. "
-            "Never use this to flatten ownership hierarchy."
+            "Optional container category metadata: frontend, service, database, queue, or external."
         )
     ),
 ]
@@ -55,14 +43,15 @@ _EdgeKindParam = Annotated[
     EdgeKind,
     Field(
         description=(
-            "Edge kind: 'relation' for data/event flow or 'hierarchy' for parent->child ownership."
+            "Edge kind: 'relation' for directed links between components or 'hierarchy' for "
+            "parent->child links."
         )
     ),
 ]
 
 
 class _QuestionInput(BaseModel):
-    question: str = Field(description="Clear, concise architectural question to ask the user.")
+    question: str = Field(description="Clear, concise question to ask the user.")
     options: list[str] = Field(
         description=(
             "2 to 5 concrete answer choices; put the recommended choice first prefixed "
@@ -158,21 +147,13 @@ class _ReportingMCPServer(MCPServer):
 server = _ReportingMCPServer(
     name="dashkit",
     instructions=(
-        "Graph architecture tools for Dashkit. Read the current projected graph with get_graph. "
-        "Keep component names concise and scannable (2-4 words max, putting technologies and "
-        "details in description or tags). Model parent_id as real module/layout ownership at "
-        "natural depth (typically 3-5 levels: e.g. Root -> App Shell -> Main Workspace -> Views "
-        "-> Sections -> Widgets, with cross-cutting non-UI modules and an optional External "
-        "Services branch as siblings under root). Keep container_type optional metadata only. "
-        "Reparent existing nodes or subtrees via stage_update_node(node_id=..., parent_id=...) "
-        "instead of deleting and recreating. Wire directed producer->consumer relation (Flow) "
-        "edges directly to functional subcomponents and leaf nodes without redundant roll-ups "
-        "onto pure layout wrappers unless stateful. Remove stale preview items via "
-        "unstage_changes. In read-only Plan/Grill mode, stage_* tools are disabled — use "
-        "ask_question and save_plan (opening with an indented parent -> child hierarchy tree). "
-        "In interactive Reconciliation mode on committed graphs, stage live preview diffs with "
-        "stage_*, align ambiguities via ask_question, refine via unstage_changes, and publish "
-        "the diff summary via save_reconciliation."
+        "Graph staging tools for Dashkit. Read the current projected graph with get_graph. "
+        "Stage component and edge changes via stage_create_node, stage_update_node, "
+        "stage_delete_node, stage_connect_nodes, and stage_disconnect_nodes, and remove "
+        "unwanted staged diffs via unstage_changes. In read-only Plan/Grill mode, stage_* "
+        "tools are disabled — use ask_question and save_plan. In Reconciliation mode on "
+        "committed graphs, stage preview diffs with stage_*, refine via unstage_changes, "
+        "and publish the summary via save_reconciliation."
     ),
 )
 
@@ -227,12 +208,10 @@ async def get_graph() -> str:
 
 @server.tool(
     description=(
-        "Stage creation of a new component node (and optional parent hierarchy link). Always "
-        "use kind='component'. Set parent_id to the node's real layout region or module owner "
-        "at any depth rather than flattening peer components directly under root. On an empty "
-        "graph, omit parent_id to create the root component; once a root exists, omit parent_id "
-        "to attach under the focused node (or root) or pass an explicit parent_id. Optional "
-        "container_type is metadata only."
+        "Stage creation of a new component node. Always use kind='component'. "
+        "On an empty graph, omit parent_id to create the root component; once a root exists, "
+        "pass parent_id to attach beneath a specific parent or omit it to attach under the "
+        "focused node (or root)."
     )
 )
 async def stage_create_node(
@@ -279,10 +258,9 @@ async def stage_create_node(
 
 @server.tool(
     description=(
-        "Stage updates to an existing committed or staged node's metadata or hierarchy parent. "
-        "Pass parent_id to reparent or move an existing node or subtree cleanly without deleting "
-        "and recreating it. Optional container_type: frontend, service, database, queue, or "
-        "external."
+        "Stage updates to an existing committed or staged node's metadata or parent_id. "
+        "Pass parent_id to reparent or move an existing node or subtree without deleting "
+        "and recreating it."
     )
 )
 async def stage_update_node(
@@ -338,12 +316,7 @@ async def stage_delete_node(
 
 @server.tool(
     description=(
-        "Stage a directed hierarchy or relation edge between two nodes. "
-        "Relation edges must follow Producer -> Consumer data/event flow "
-        "(source_id -> target_id); stage both directions for genuinely two-way links. "
-        "Wire relation edges directly at the true producer/consumer level down to functional "
-        "subcomponents and leaf nodes, and skip redundant roll-ups onto pure layout wrappers "
-        "unless the wrapper itself consumes state or enforces guards."
+        "Stage a directed relation or hierarchy edge between two nodes (source_id -> target_id)."
     )
 )
 async def stage_connect_nodes(
@@ -518,10 +491,8 @@ async def ask_question(questions: list[_QuestionInput]) -> str:
 
 @server.tool(
     description=(
-        "Save or update the Markdown architecture plan in Plan mode so the user can review "
-        "it and click Proceed to stage the architecture. Begin markdown with an explicit "
-        "indented parent -> child component hierarchy tree at full ownership depth before "
-        "component specs and flows."
+        "Save or update the Markdown plan in Plan mode so the user can review it and click "
+        "Proceed."
     )
 )
 async def save_plan(title: str, markdown: str) -> str:

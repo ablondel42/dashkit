@@ -1,4 +1,11 @@
 import type {
+  AgentDefinition,
+  CreateAgentInput,
+  DeleteAgentResponse,
+  ResetSessionResponse,
+  UpdateAgentInput,
+} from "@/types/agents";
+import type {
   ApplyStagedResponse,
   CreateProjectInput,
   DeleteProjectResponse,
@@ -6,6 +13,7 @@ import type {
   ProjectSummary,
   StagedStatus,
   UpdateNodeInput,
+  UpdateProjectInput,
   WsClientCommand,
   WsConnectionStatus,
   WsServerEvent,
@@ -106,6 +114,89 @@ export function deleteProject(
   return requestJson<DeleteProjectResponse>(projectPath(projectId), {
     method: "DELETE",
   });
+}
+
+export function updateProject(
+  projectId: string,
+  input: UpdateProjectInput,
+): Promise<Project> {
+  return requestJson<Project>(projectPath(projectId), {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function resetProjectSession(
+  projectId: string,
+): Promise<ResetSessionResponse> {
+  return requestJson<ResetSessionResponse>(
+    `${projectPath(projectId)}/session/reset`,
+    {
+      method: "POST",
+    },
+  );
+}
+
+export async function listAgents(): Promise<AgentDefinition[]> {
+  const data = await requestJson<{ agents: AgentDefinition[] }>("/api/agents");
+  return data.agents;
+}
+
+export function getAgent(agentId: string): Promise<AgentDefinition> {
+  return requestJson<AgentDefinition>(
+    `/api/agents/${encodeURIComponent(agentId)}`,
+  );
+}
+
+export function createAgent(input: CreateAgentInput): Promise<AgentDefinition> {
+  return requestJson<AgentDefinition>("/api/agents", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateAgent(
+  agentId: string,
+  input: UpdateAgentInput,
+): Promise<AgentDefinition> {
+  return requestJson<AgentDefinition>(
+    `/api/agents/${encodeURIComponent(agentId)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(input),
+    },
+  );
+}
+
+export function duplicateAgent(
+  agentId: string,
+  name?: string,
+): Promise<AgentDefinition> {
+  return requestJson<AgentDefinition>(
+    `/api/agents/${encodeURIComponent(agentId)}/duplicate`,
+    {
+      method: "POST",
+      body: JSON.stringify(name !== undefined ? { name } : {}),
+    },
+  );
+}
+
+export function deleteAgent(agentId: string): Promise<DeleteAgentResponse> {
+  return requestJson<DeleteAgentResponse>(
+    `/api/agents/${encodeURIComponent(agentId)}`,
+    {
+      method: "DELETE",
+    },
+  );
+}
+
+export function resetAgent(agentId: string): Promise<AgentDefinition> {
+  return requestJson<AgentDefinition>(
+    `/api/agents/${encodeURIComponent(agentId)}/reset`,
+    {
+      method: "POST",
+    },
+  );
 }
 
 export function updateNode(

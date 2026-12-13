@@ -1,5 +1,10 @@
 import type { StoreApi } from "zustand";
 import type {
+  AgentDefinition,
+  AgentEditorSection,
+  CreateAgentInput,
+} from "@/types/agents";
+import type {
   ApplyStagedResponse,
   CockpitTab,
   CreateProjectInput,
@@ -53,6 +58,36 @@ export interface CockpitState {
   flowLayoutDirection: LayoutDirection;
   runningNodeIds: Record<string, boolean>;
   clearedContextMarkers: Record<string, string>;
+  agents: AgentDefinition[];
+  agentsLoading: boolean;
+  selectedAgentId: string | null;
+  selectedAgentSection: AgentEditorSection;
+  selectedSkillId: string | null;
+  agentEditorOpen: boolean;
+  agentDraft: AgentDefinition | null;
+  agentSaving: boolean;
+
+  loadAgents: () => Promise<void>;
+  selectAgent: (agentId: string) => void;
+  selectAgentSection: (
+    section: AgentEditorSection,
+    skillId?: string | null,
+  ) => void;
+  setAgentEditorOpen: (open: boolean) => void;
+  updateAgentDraft: (
+    updater: (draft: AgentDefinition) => AgentDefinition,
+  ) => void;
+  saveAgentDraft: () => Promise<boolean>;
+  discardAgentDraft: () => void;
+  createAgent: (input: CreateAgentInput) => Promise<AgentDefinition | null>;
+  duplicateAgent: (
+    agentId: string,
+    name?: string,
+  ) => Promise<AgentDefinition | null>;
+  deleteAgent: (agentId: string) => Promise<boolean>;
+  resetAgent: (agentId: string) => Promise<boolean>;
+  setProjectAgent: (agentId: string) => Promise<boolean>;
+  resetProjectSession: () => Promise<boolean>;
 
   loadProjects: () => Promise<void>;
   selectProject: (projectId: string) => Promise<void>;

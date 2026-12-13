@@ -23,7 +23,13 @@ from acp.schema import (
 )
 
 from dashkit.acp_client import DashkitACPClient
+from dashkit.agent_store import (
+    AgentStore,
+    build_default_software_architect_agent,
+    compute_agent_fingerprint,
+)
 from dashkit.models import (
+    AgentDefinition,
     AskQuestionPayload,
     GraphNode,
     PlanDocument,
@@ -132,52 +138,6 @@ def _build_fallback_reconciliation_content(
     return title, summary, "\n".join(lines)
 
 
-_HIERARCHY_MODELING_RULES = (
-    "- `parent_id` represents real codebase/module ownership and ownership-first composition "
-    "at natural depth (typically 3-5 levels), NOT flat feature or category buckets under root.",
-    "- Frontend / UI apps: `App Shell` (or the top-level layout root) owns its layout regions "
-    "(`Sidebar`, `Header`, `Main Workspace`, `Drawer`, `Toasts`), and layout/router regions own "
-    "the views, sections, and widgets they mount (e.g. `Root -> App Shell -> Main Workspace -> "
-    "Overview View -> KPI Strip -> Throughput Card`). Cross-cutting non-UI modules "
-    "(`Data & State`, `Auth & RBAC`) sit as siblings of `App Shell` under the root.",
-    "- Backend services & full-stack monorepos: nest as `Root -> Deployable App / Service / "
-    "Package -> Domain Module / Router / Subsystem -> Handler / Worker / Store`.",
-    "- External / pre-existing systems: group third-party or upstream infrastructure under one "
-    "dedicated sibling branch under root (e.g. `External Services`) at boundary level only — "
-    "never invent speculative internals inside external systems.",
-    "- Natural depth & readable fan-out: nest as deep as real ownership requires, stop at "
-    "meaningful cohesive components rather than splitting trivial primitives, and keep "
-    "per-parent fan-out readable (~2-6 direct children when a natural intermediate layout "
-    "region or module owner exists — do not dump 8-10 peer feature buckets directly under root).",
-    "- Reparenting: when reorganizing an existing graph, prefer "
-    "`stage_update_node(node_id=..., parent_id=...)` to move existing nodes or subtrees "
-    "rather than deleting and recreating them.",
-)
-
-_FLOW_EDGE_RULES = (
-    "- Direct every `relation` (Flow) edge along `producer/sender -> consumer/receiver` "
-    "(e.g. Gateway -> Dashboard for pushed telemetry). For genuinely two-way links, stage both "
-    "directed relation edges with distinct labels.",
-    "- Wire `relation` edges directly at the true producer/consumer level down to functional "
-    "subcomponents and leaf nodes too — never leave leaf subcomponents (such as individual "
-    "charts, KPI cards, tables, panels, or handlers) disconnected from runtime data flows while "
-    "only connecting their parent container. Connect each subcomponent directly to the specific "
-    "data store, service, API, parent dispatcher, or peer it actually reads from or writes to "
-    'using concise 2-4 word labels (e.g. "error breakdown series", "live throughput points", '
-    '"HTTP API"), without speculative cross-wiring onto unrelated components.',
-    "- Avoid redundant roll-ups onto pure layout wrappers (`App Shell`, `Main Workspace`, "
-    "`Overview View`, etc.) — skip wiring leaf data flows onto structural wrappers unless the "
-    "wrapper itself consumes state or enforces guards (e.g. `RBAC Guard -> Workspace Router`, "
-    "`Sidebar Navigation -> Workspace Router`).",
-)
-
-_METADATA_RULES = (
-    '- Keep `kind="component"` (never `"container"` or `"system"`). `container_type` '
-    "(`frontend`, `service`, `database`, `queue`, `external`) is optional metadata only — "
-    "never let it dictate hierarchy levels or flatten ownership.",
-)
-
-
 def _build_ancestry_path(nodes_by_id: dict[str, GraphNode], target: GraphNode) -> str:
     parts: list[str] = []
     visited: set[str] = set()
@@ -263,7 +223,9 @@ def build_prompt_envelope(
     approved_plan: PlanDocument | None = None,
     active_reconciliation: ReconciliationDocument | None = None,
     context_notes: list[str] | None = None,
+    agent: AgentDefinition | None = None,
 ) -> str:
+    resolved_agent = agent or build_default_software_architect_agent()
     view = "graph" if diagram_view == "graph" else "architecture"
     proj_nodes, proj_edges = compute_projected_graph(project)
     nodes_by_id = {n.id: n for n in proj_nodes}
@@ -276,17 +238,13 @@ def build_prompt_envelope(
     )
 
     if node is None and not proj_nodes:
-        view_title = f"{base_title} (Empty Project — Initial Architecture)"
+        view_title = f"{base_title} (Empty Project)"
         view_rules = [
             "- The graph is currently EMPTY (no nodes exist yet).",
             "- First call `stage_create_node` with `parent_id` omitted (`None`) to stage ONE "
-            "root component representing the primary application, product, or system requested "
-            "by the user.",
-            "- Beneath that root, attach top-level owned boundaries (e.g. `App Shell`, "
-            "`Data & State`, `Auth & RBAC`, or deployable services/packages) and an optional "
-            "`External Services` branch, then nest layout regions, mounted views, modules, "
-            "and cohesive leaves to natural ownership depth.",
-            *_METADATA_RULES,
+            "root component for the graph.",
+            "- Attach all subsequent components directly or indirectly beneath that root using "
+            "`parent_id`.",
         ]
         context_lines = [
             f"Project: {project.name} (id={project.id})",
@@ -347,11 +305,8 @@ def build_prompt_envelope(
                 f"- A single root component {target.id!r} ({target.name}) already exists; "
                 "do NOT stage another parentless root node unless explicitly asked to "
                 "replace it.",
-                f"- Attach top-level owned boundaries or `External Services` directly under "
-                f"{target.id!r} (`parent_id={target.id!r}`), and nest views, modules, and "
-                "widgets beneath their real layout or module owners at natural depth rather "
-                "than flattening peer components under root.",
-                *_METADATA_RULES,
+                f"- Attach new components beneath {target.id!r} (`parent_id={target.id!r}`) or "
+                "beneath another existing or newly staged component using `parent_id`.",
             ]
             view_rules = [
                 *proposed_rule,
@@ -374,7 +329,6 @@ def build_prompt_envelope(
                 f"- Do NOT create extra top-level sibling nodes under {root_ref!r} unless the user "
                 "explicitly asks to restructure the top-level graph.",
                 f"- NEVER delete or replace the focused node {target.id!r} itself.",
-                *_METADATA_RULES,
                 f"- Always pass source_node_id={target.id!r} when calling staging tools.",
             ]
 
@@ -406,73 +360,29 @@ def build_prompt_envelope(
         ]
 
     if turn_mode == "grill":
+        mode_body = resolved_agent.modes.grill.strip()
         mode_rules = [
             "ACTIVE MODE — STRICT PLAN/GRILL MODE (READ-ONLY):",
-            "- All `stage_*` mutation tools are BLOCKED in this mode. NEVER attempt to stage "
-            "nodes or edges yet.",
-            "- Use ONLY `get_graph`, `ask_question`, and `save_plan`.",
-            "- Interview the user to resolve architectural and ownership ambiguities one decision "
-            "at a time using `ask_question` (1 focused question per turn, 2-5 concise options, "
-            "placing your recommended option first prefixed with `(Recommended)`). Clarify layout "
-            "and module ownership boundaries (how `App Shell` / layout regions own views or how "
-            "apps/modules split) alongside transport, auth, and state when ambiguous.",
-            "- After calling `ask_question`, end your turn right away with a brief 1-line note "
-            "so the user can click an option on the interactive card.",
-            "- Once aligned, call `save_plan(title=..., markdown=...)` with a Markdown plan "
-            "opening with an explicit **indented `parent -> child` hierarchy tree** at full "
-            "ownership depth (showing root, owned boundaries, layout regions, mounted views, "
-            "modules, cohesive leaves, and any `External Services` branch), followed by concise "
-            "component specs and directed relation flows (including subcomponent-level data flows, "
-            "skipping redundant roll-ups on pure layout wrappers). Keep your final chat reply to "
-            "a concise 1-sentence note.",
+            *([mode_body] if mode_body else []),
         ]
     elif turn_mode == "plan":
+        mode_body = resolved_agent.modes.plan.strip()
         mode_rules = [
             "ACTIVE MODE — STRICT PLAN MODE (READ-ONLY):",
-            "- All `stage_*` mutation tools are BLOCKED until the user clicks Proceed. NEVER "
-            "call `stage_create_node`, `stage_update_node`, `stage_delete_node`, "
-            "`stage_connect_nodes`, or `stage_disconnect_nodes`.",
-            "- Use ONLY `get_graph`, `save_plan`, and (only when a critical ambiguity blocks "
-            "planning) `ask_question`.",
-            "- Draft or revise the architecture plan by calling `save_plan(title=..., "
-            "markdown=...)` with Markdown opening with an explicit **indented `parent -> child` "
-            "hierarchy tree** at full ownership depth (showing root, owned boundaries, layout "
-            "regions, mounted views, modules, cohesive leaves, and any `External Services` "
-            "branch), followed by concise component specs and directed data flows (including ",
-            "subcomponent-level flows, skipping redundant roll-ups on pure layout wrappers).",
-            "- When `save_plan` succeeds, Dashkit renders the Plan card with a Proceed button "
-            "automatically — do NOT repeat the full Markdown plan in chat prose; summarize your "
-            "update in 1 concise sentence.",
+            *([mode_body] if mode_body else []),
         ]
     elif turn_mode == "reconcile":
+        mode_body = resolved_agent.modes.reconcile.strip()
         mode_rules = [
             "ACTIVE MODE — INTERACTIVE MODIFICATION & RECONCILIATION:",
-            "- Start by calling `get_graph` to inspect the full committed + staged graph.",
-            "- If the user is asking a pure read-only question with NO modification intent, "
-            "answer concisely in plain prose without calling `stage_*` or `save_reconciliation`.",
-            "- When modifying the committed graph:",
-            "  1. Stage preview diffs immediately via `stage_*` (`stage_create_node`, "
-            "`stage_update_node`, `stage_delete_node`, `stage_connect_nodes`, "
-            "`stage_disconnect_nodes`) and remove superseded/unwanted preview diffs via "
-            "`unstage_changes(change_ids=[...])` so the user sees dashed diffs live on the "
-            "canvas and Diff panel. Use `stage_update_node(node_id=..., parent_id=...)` to "
-            "reparent or reorganize existing nodes and subtrees rather than deleting and "
-            "recreating them.",
-            "  2. If scope, ripple effects across sibling/connected nodes, or architectural "
-            "trade-offs need alignment, call `ask_question` with 1 focused question (2-5 "
-            "choices, `(Recommended)` first) and end your turn with a brief 1-line note.",
-            "  3. Once aligned (or immediately if the modification is unambiguous), call "
-            "`save_reconciliation(title=..., summary=..., markdown=...)` detailing every "
-            "staged change and cascading impact. Do NOT repeat the full Markdown diff in "
-            "chat prose; end with a concise 1-sentence note.",
+            *([mode_body] if mode_body else []),
             *view_rules,
         ]
     else:
+        mode_body = resolved_agent.modes.execute.strip()
         mode_rules = [
             "STRICT RULES:",
-            "- Use ONLY the `dashkit` MCP tools (`get_graph`, `stage_create_node`, "
-            "`stage_update_node`, `stage_delete_node`, `stage_connect_nodes`, "
-            "`stage_disconnect_nodes`, `unstage_changes`) to inspect and propose changes.",
+            *([mode_body] if mode_body else []),
             *view_rules,
         ]
 
@@ -523,24 +433,31 @@ def build_prompt_envelope(
                 f"Approved Architecture Plan (v{approved_plan.version}: {approved_plan.title}):",
                 approved_plan.markdown,
                 "",
-                "The user approved this plan and clicked Proceed. Execute it now by staging "
-                "the exact multi-level `parent_id` hierarchy from the plan's indented tree, "
-                "all planned components and cohesive leaves, and all directed relation edges "
-                "(including subcomponent-level data flows) via the `stage_*` MCP tools.",
+                "The user approved this plan and clicked Proceed. Execute the approved plan now "
+                "by staging all planned components, hierarchy `parent_id` links, and relation "
+                "edges via the `stage_*` MCP tools.",
             ]
         )
 
+    enabled_skills = [
+        skill for skill in resolved_agent.skills if skill.enabled and skill.content.strip()
+    ]
+    skill_lines: list[str] = []
+    if enabled_skills:
+        skill_lines.append("")
+        skill_lines.append("Enabled Skills:")
+        for skill in enabled_skills:
+            skill_lines.append(f"## {skill.name}")
+            skill_lines.append(skill.content.strip())
+
+    system_prompt = resolved_agent.system_prompt.strip()
+    header_lines = [system_prompt] if system_prompt else []
+
     return "\n".join(
         [
-            "You are assisting inside Dashkit, a visual system architecture cockpit.",
+            *header_lines,
             f"Active Diagram View: {view_title}",
-            "- Dashkit runs in strict graph-only mode. NEVER read/write files or run "
-            "shell/terminal commands.",
-            "- Keep component names concise and scannable (2-4 words max, e.g. 'API Gateway', "
-            "'KPI Strip', 'Document Table', 'SignalR Hub') — place technologies, parentheticals, "
-            "and details in `description` or `tags`, never in `name`.",
-            *_HIERARCHY_MODELING_RULES,
-            *_FLOW_EDGE_RULES,
+            *skill_lines,
             *mode_rules,
             "",
             *context_lines,
@@ -579,6 +496,8 @@ class _ManagedSession:
     stderr_task: asyncio.Task[None] | None = None
     active_node_id: str | None = None
     active_entry_id: str | None = None
+    agent_id: str | None = None
+    agent_fingerprint: str | None = None
 
 
 class SessionManager:
@@ -588,12 +507,16 @@ class SessionManager:
         ws_hub: WebSocketHub,
         internal_token: str,
         *,
+        agent_store: AgentStore | None = None,
         api_base_url: str | None = None,
         acp_cmd: list[str] | None = None,
     ) -> None:
         self.store = store
         self.ws_hub = ws_hub
         self.internal_token = internal_token
+        self.agent_store = (
+            agent_store if agent_store is not None else AgentStore(data_dir=store.data_dir)
+        )
         self.api_base_url = (
             api_base_url or os.environ.get("DASHKIT_API_URL", "http://127.0.0.1:8000")
         ).rstrip("/")
@@ -893,6 +816,8 @@ class SessionManager:
         session.stderr_task = None
         session.active_node_id = None
         session.active_entry_id = None
+        session.agent_id = None
+        session.agent_fingerprint = None
 
         if conn is not None:
             with suppress(Exception):
@@ -921,13 +846,21 @@ class SessionManager:
             with suppress(asyncio.CancelledError, Exception):
                 await stderr_task
 
-    async def _ensure_session_started(self, session: _ManagedSession) -> None:
+    async def _ensure_session_started(
+        self,
+        session: _ManagedSession,
+        *,
+        agent_id: str,
+        agent_fingerprint: str,
+    ) -> None:
         if (
             session.conn is not None
             and session.process is not None
             and session.process.returncode is None
             and session.session_id is not None
             and session.client is not None
+            and session.agent_id == agent_id
+            and session.agent_fingerprint == agent_fingerprint
         ):
             return
 
@@ -973,6 +906,8 @@ class SessionManager:
             mcp_server = self._build_mcp_server_spec(session.project_id, session.scope)
             created = await conn.new_session(cwd=str(workspace), mcp_servers=[mcp_server])
             session.session_id = created.session_id
+            session.agent_id = agent_id
+            session.agent_fingerprint = agent_fingerprint
         except Exception:
             await self._reap_session(session)
             raise
@@ -1036,6 +971,7 @@ class SessionManager:
     ]:
         async with self.store.get_lock(project_id):
             project = self.store.load_unlocked(project_id)
+            agent = await self.agent_store.resolve_agent(project.agent_id)
             if node_id is not None:
                 node, _ = _find_node_for_prompt(project, node_id)
                 if node is None:
@@ -1108,6 +1044,8 @@ class SessionManager:
                 can_revert=True,
                 mode=turn_mode,
                 commands=commands,
+                agent_id=agent.id,
+                agent_name=agent.name,
             )
 
             self.store.save_prompt_checkpoint_unlocked(project, entry.id)
@@ -1262,12 +1200,20 @@ class SessionManager:
             session = self._get_or_create_slot(project_id, scope)
             async with session.lock:
                 try:
-                    await self._ensure_session_started(session)
+                    fresh_project = await self.store.get_project(project_id)
+                    active_agent = await self.agent_store.resolve_agent(fresh_project.agent_id)
+                    agent_fingerprint = compute_agent_fingerprint(active_agent)
+                    entry.agent_id = active_agent.id
+                    entry.agent_name = active_agent.name
+                    await self._ensure_session_started(
+                        session,
+                        agent_id=active_agent.id,
+                        agent_fingerprint=agent_fingerprint,
+                    )
                     assert session.client is not None
                     assert session.conn is not None
                     assert session.session_id is not None
 
-                    fresh_project = await self.store.get_project(project_id)
                     if resolved_node_id is not None:
                         found_fresh, is_proposed = _find_node_for_prompt(
                             fresh_project, resolved_node_id
@@ -1287,6 +1233,7 @@ class SessionManager:
                         approved_plan=approved_plan,
                         active_reconciliation=active_reconciliation_doc,
                         context_notes=consumed_notes,
+                        agent=active_agent,
                     )
 
                     session.active_entry_id = entry.id
@@ -1682,6 +1629,32 @@ class SessionManager:
         session = self._sessions.pop((project_id, f"node:{node_id}"), None)
         if session is not None:
             await self._reap_session(session)
+
+    async def invalidate_agent_sessions(self, agent_id: str) -> None:
+        matching_keys = [
+            key
+            for key, session in list(self._sessions.items())
+            if session.agent_id == agent_id
+            and session.active_entry_id is None
+            and not session.lock.locked()
+        ]
+        for key in matching_keys:
+            session = self._sessions.pop(key, None)
+            if session is not None:
+                await self._reap_session(session)
+
+    async def invalidate_project_idle_sessions(self, project_id: str) -> None:
+        matching_keys = [
+            key
+            for key, session in list(self._sessions.items())
+            if key[0] == project_id
+            and session.active_entry_id is None
+            and not session.lock.locked()
+        ]
+        for key in matching_keys:
+            session = self._sessions.pop(key, None)
+            if session is not None:
+                await self._reap_session(session)
 
     async def close_project_sessions(self, project_id: str) -> None:
         keys = [key for key in self._sessions if key[0] == project_id]

@@ -28,7 +28,7 @@ export type LayoutDirection = "DOWN" | "RIGHT";
 export type LayoutMode = "radial" | "tree";
 export type GhostDiffKind = "proposed" | "modified" | "deleted";
 export type WsConnectionStatus = "connecting" | "connected" | "disconnected";
-export type CockpitTab = "inspector" | "connections" | "review";
+export type CockpitTab = "inspector" | "connections" | "review" | "agents";
 
 export interface GraphNode {
   id: string;
@@ -139,6 +139,8 @@ export interface PromptEntry {
   answeredByEntryId?: string | null;
   plan?: PlanDocument | null;
   reconciliation?: ReconciliationDocument | null;
+  agentId?: string | null;
+  agentName?: string | null;
   createdAt: string;
 }
 
@@ -156,6 +158,7 @@ export interface Project {
   id: string;
   name: string;
   repoPath: string | null;
+  agentId?: string | null;
   nodes: GraphNode[];
   edges: GraphEdge[];
   stagedChanges: StagedChange[];
@@ -230,6 +233,12 @@ export interface CockpitEdgeData extends Record<string, unknown> {
 export interface CreateProjectInput {
   name?: string;
   repoPath?: string | null;
+}
+
+export interface UpdateProjectInput {
+  name?: string;
+  repoPath?: string | null;
+  agentId?: string | null;
 }
 
 export interface DeleteProjectResponse {

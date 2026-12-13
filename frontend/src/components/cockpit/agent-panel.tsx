@@ -12,11 +12,20 @@ import { ScrollArea as ScrollAreaPrimitive } from "@base-ui/react/scroll-area";
 import {
   AlertCircle,
   ArrowRight,
+  Check,
+  ChevronDown,
   MessageCircleDashed,
+  RotateCcw,
   Sparkles,
   Square,
   X,
 } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   AgentTurnMessages,
   ContextUsageIndicator,
@@ -684,6 +693,12 @@ export function AgentPanel() {
   const wsStatus = useCockpitStore((state) => state.wsStatus);
   const activeProject = useCockpitStore((state) => state.activeProject);
   const runningNodeIds = useCockpitStore((state) => state.runningNodeIds);
+  const agents = useCockpitStore((state) => state.agents);
+  const setProjectAgent = useCockpitStore((state) => state.setProjectAgent);
+  const resetProjectSession = useCockpitStore(
+    (state) => state.resetProjectSession,
+  );
+  const [resettingSession, setResettingSession] = useState(false);
   const { preview, selectedNode } = useSelectedNode();
 
   const nodeNamesById = useMemo(() => {
@@ -699,50 +714,124 @@ export function AgentPanel() {
     Object.values(runningNodeIds).some(Boolean) ||
     history.some((entry) => entry.status === "running");
 
+  const activeAgentId = activeProject?.agentId ?? "software-architect";
+  const activeAgentName = useMemo(() => {
+    const found = agents.find((item) => item.id === activeAgentId);
+    return found?.name ?? "Software Architect";
+  }, [activeAgentId, agents]);
+
+  const handleSelectProjectAgent = (agentId: string): void => {
+    if (isRunning || agentId === activeAgentId) return;
+    void setProjectAgent(agentId);
+  };
+
+  const handleResetSession = (): void => {
+    if (!activeProject || isRunning || resettingSession) return;
+    setResettingSession(true);
+    void resetProjectSession().finally(() => {
+      setResettingSession(false);
+    });
+  };
+
   return (
     <aside
       aria-label="Agent prompt and activity panel"
       className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-card text-card-foreground"
     >
       <div className="flex min-h-12.25 shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2">
-        <h2 className="text-sm font-semibold text-foreground">Agent</h2>
+        {activeProject && agents.length > 0 ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              type="button"
+              disabled={isRunning}
+              className="flex min-w-0 cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-sm font-semibold text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <span className="truncate">{activeAgentName}</span>
+              <ChevronDown
+                className="size-3.5 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" side="bottom" sideOffset={6}>
+              {agents.map((agent) => (
+                <DropdownMenuItem
+                  key={agent.id}
+                  onClick={() => handleSelectProjectAgent(agent.id)}
+                  className="gap-2"
+                >
+                  <Check
+                    className={cn(
+                      "size-3.5 shrink-0",
+                      agent.id === activeAgentId ? "opacity-100" : "opacity-0",
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span>{agent.name}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <h2 className="text-sm font-semibold text-foreground">Agent</h2>
+        )}
 
-        <span
-          title={
-            wsStatus === "connected"
-              ? "ACP connected"
-              : wsStatus === "connecting"
-                ? "ACP connecting…"
-                : "ACP disconnected"
-          }
-          aria-label={
-            wsStatus === "connected"
-              ? "ACP connected"
-              : wsStatus === "connecting"
-                ? "ACP connecting…"
-                : "ACP disconnected"
-          }
-          className={cn(
-            "inline-flex shrink-0 items-center gap-1.5 text-[11px]",
-            wsStatus === "connected"
-              ? "text-emerald-600 dark:text-emerald-400"
-              : wsStatus === "connecting"
-                ? "text-amber-600 dark:text-amber-400"
-                : "text-destructive",
+        <div className="flex shrink-0 items-center gap-1.5">
+          {activeProject && (
+            <button
+              type="button"
+              disabled={isRunning || wsStatus !== "connected" || resettingSession}
+              onClick={handleResetSession}
+              aria-label="Reset ACP session"
+              title="Reset session"
+              className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <RotateCcw
+                className={cn(
+                  "size-3.5",
+                  resettingSession && "animate-spin",
+                )}
+                aria-hidden="true"
+              />
+            </button>
           )}
-        >
+
           <span
-            className={cn(
-              "size-1.5 rounded-full",
+            title={
               wsStatus === "connected"
-                ? "bg-emerald-500"
+                ? "ACP connected"
                 : wsStatus === "connecting"
-                  ? "animate-pulse bg-amber-500"
-                  : "bg-destructive",
+                  ? "ACP connecting…"
+                  : "ACP disconnected"
+            }
+            aria-label={
+              wsStatus === "connected"
+                ? "ACP connected"
+                : wsStatus === "connecting"
+                  ? "ACP connecting…"
+                  : "ACP disconnected"
+            }
+            className={cn(
+              "inline-flex shrink-0 items-center gap-1.5 text-[11px]",
+              wsStatus === "connected"
+                ? "text-emerald-600 dark:text-emerald-400"
+                : wsStatus === "connecting"
+                  ? "text-amber-600 dark:text-amber-400"
+                  : "text-destructive",
             )}
-          />
-          ACP
-        </span>
+          >
+            <span
+              className={cn(
+                "size-1.5 rounded-full",
+                wsStatus === "connected"
+                  ? "bg-emerald-500"
+                  : wsStatus === "connecting"
+                    ? "animate-pulse bg-amber-500"
+                    : "bg-destructive",
+              )}
+            />
+            ACP
+          </span>
+        </div>
       </div>
 
       {!activeProject ? (

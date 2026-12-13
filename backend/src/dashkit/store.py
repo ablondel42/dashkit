@@ -517,6 +517,9 @@ class ProjectStore:
                 project.name = cleaned
             if "repo_path" in req.model_fields_set:
                 project.repo_path = req.repo_path
+            if "agent_id" in req.model_fields_set:
+                cleaned_agent_id = req.agent_id.strip() if isinstance(req.agent_id, str) else None
+                project.agent_id = cleaned_agent_id or None
             return self.save_unlocked(project)
 
     async def delete_project(self, project_id: str) -> None:
