@@ -12,6 +12,15 @@ import type {
   PreviewNode,
 } from "@/types/layout";
 
+export function compareNodesByName(
+  left: Pick<PreviewNode, "id" | "name">,
+  right: Pick<PreviewNode, "id" | "name">,
+): number {
+  const nameDiff = left.name.localeCompare(right.name);
+  if (nameDiff !== 0) return nameDiff;
+  return left.id.localeCompare(right.id);
+}
+
 export function projectArchitectureGraph(
   preview: PreviewGraph,
   focusNodeId?: string | null,
@@ -139,9 +148,18 @@ export function projectArchitectureGraph(
     }
   }
 
+  for (const bucket of childrenByParent.values()) {
+    bucket.sort(compareNodesByName);
+  }
+
   const allChildren = focusNode
     ? (childrenByParent.get(focusNode.id) ?? [])
     : [];
+
+  const countActiveDirectChildren = (parentId: string): number =>
+    (childrenByParent.get(parentId) ?? []).filter(
+      (child) => child.ghostState !== "deleted",
+    ).length;
 
   const countStrictDescendants = (rootId: string): number => {
     const descendants = new Set<string>();
@@ -165,117 +183,17 @@ export function projectArchitectureGraph(
     return descendants.size;
   };
 
-  const depthCache = new Map<string, number>();
-  const visitingDepth = new Set<string>();
-  const computeSubtreeDepth = (rootId: string): number => {
-    const cached = depthCache.get(rootId);
-    if (cached !== undefined) return cached;
-    if (visitingDepth.has(rootId)) return 0;
-    visitingDepth.add(rootId);
-    let maxChildDepth = -1;
-    for (const child of childrenByParent.get(rootId) ?? []) {
-      const childDepth = computeSubtreeDepth(child.id);
-      if (childDepth > maxChildDepth) {
-        maxChildDepth = childDepth;
-      }
-    }
-    visitingDepth.delete(rootId);
-    const result = maxChildDepth + 1;
-    depthCache.set(rootId, result);
-    return result;
-  };
-
-  const rankChildrenByDepth = (kids: readonly PreviewNode[]): PreviewNode[] =>
-    kids
-      .map((node, index) => ({
-        node,
-        index,
-        depth: computeSubtreeDepth(node.id),
-        descendants: countStrictDescendants(node.id),
-      }))
-      .sort((a, b) => {
-        if (b.depth !== a.depth) return b.depth - a.depth;
-        if (b.descendants !== a.descendants) return b.descendants - a.descendants;
-        return a.index - b.index;
-      })
-      .map((item) => item.node);
-
-  const orderRadialRingChildren = (
-    kids: readonly PreviewNode[],
-  ): PreviewNode[] => {
-    const sorted = rankChildrenByDepth(kids);
-    const n = sorted.length;
-    if (n <= 2) return sorted;
-    const orderIndices: number[] = [0];
-    const used = new Set<number>([0]);
-    const bottomIdx = Math.floor(n / 2);
-    if (!used.has(bottomIdx)) {
-      orderIndices.push(bottomIdx);
-      used.add(bottomIdx);
-    }
-    for (let offset = 1; orderIndices.length < n; offset += 1) {
-      const rightIdx = offset % n;
-      const leftIdx = (n - offset) % n;
-      if (!used.has(rightIdx)) {
-        orderIndices.push(rightIdx);
-        used.add(rightIdx);
-      }
-      if (orderIndices.length < n && !used.has(leftIdx)) {
-        orderIndices.push(leftIdx);
-        used.add(leftIdx);
-      }
-    }
-    const slots = new Array<PreviewNode>(n);
-    sorted.forEach((node, rank) => {
-      slots[orderIndices[rank]] = node;
-    });
-    return slots;
-  };
-
-  const orderForwardFanChildren = (
-    kids: readonly PreviewNode[],
-    currentDir: number,
-  ): PreviewNode[] => {
-    const sorted = rankChildrenByDepth(kids);
-    const n = sorted.length;
-    if (n <= 1) return sorted;
-    const cosD = Math.cos(currentDir);
-    const sinD = Math.sin(currentDir);
-    const preferHigherIndex = sinD < 0 ? cosD < 0 : cosD > 0;
-    const centerIdx =
-      n % 2 === 1
-        ? (n - 1) / 2
-        : preferHigherIndex
-          ? n / 2
-          : n / 2 - 1;
-    const indices: number[] = [centerIdx];
-    for (let step = 1; indices.length < n; step += 1) {
-      const first = preferHigherIndex ? centerIdx - step : centerIdx + step;
-      const second = preferHigherIndex ? centerIdx + step : centerIdx - step;
-      if (first >= 0 && first < n) {
-        indices.push(first);
-      }
-      if (indices.length < n && second >= 0 && second < n) {
-        indices.push(second);
-      }
-    }
-    const slots = new Array<PreviewNode>(n);
-    sorted.forEach((node, rank) => {
-      slots[indices[rank]] = node;
-    });
-    return slots;
-  };
-
   if (expandedAll && systemNode) {
     const directChildCountById = new Map<string, number>();
     const internalChildCountById = new Map<string, number>();
     const containers: PreviewNode[] = [];
     const edges: PreviewEdge[] = [];
 
-    const rootKids = orderRadialRingChildren(
-      childrenByParent.get(systemNode.id) ?? [],
+    const rootKids = childrenByParent.get(systemNode.id) ?? [];
+    directChildCountById.set(
+      systemNode.id,
+      countActiveDirectChildren(systemNode.id),
     );
-    directChildCountById.set(systemNode.id, rootKids.length);
     internalChildCountById.set(
       systemNode.id,
       countStrictDescendants(systemNode.id),
@@ -285,16 +203,14 @@ export function projectArchitectureGraph(
     const bfsQueue: PreviewNode[] = [systemNode];
     for (let i = 0; i < bfsQueue.length; i += 1) {
       const parent = bfsQueue[i];
-      const rawKids = childrenByParent.get(parent.id) ?? [];
-      const kids =
-        parent.id === systemNode.id
-          ? rootKids
-          : orderForwardFanChildren(rawKids, -Math.PI / 2);
+      const kids = childrenByParent.get(parent.id) ?? [];
       for (const child of kids) {
         if (visited.has(child.id)) continue;
         visited.add(child.id);
-        const grandKids = childrenByParent.get(child.id) ?? [];
-        directChildCountById.set(child.id, grandKids.length);
+        directChildCountById.set(
+          child.id,
+          countActiveDirectChildren(child.id),
+        );
         internalChildCountById.set(child.id, countStrictDescendants(child.id));
         containers.push(child);
         const existingEdge = hierarchyEdgeByPair.get(`${parent.id}->${child.id}`);
@@ -347,11 +263,7 @@ export function projectArchitectureGraph(
     for (let i = 0; i < breadcrumbs.length - 1; i += 1) {
       const parentCrumb = breadcrumbs[i];
       const childCrumb = breadcrumbs[i + 1];
-      const rawSiblings = childrenByParent.get(parentCrumb.id) ?? [];
-      const siblings: PreviewNode[] =
-        currentDir === null
-          ? orderRadialRingChildren(rawSiblings)
-          : orderForwardFanChildren(rawSiblings, currentDir);
+      const siblings = childrenByParent.get(parentCrumb.id) ?? [];
       const angles: number[] =
         currentDir === null
           ? computeRadialRingAngles(siblings.length)
@@ -365,13 +277,13 @@ export function projectArchitectureGraph(
     directionAngle = currentDir ?? -Math.PI / 2;
   }
 
-  const orderedChildren =
-    isSubtree && directionAngle !== null
-      ? orderForwardFanChildren(allChildren, directionAngle)
-      : orderRadialRingChildren(allChildren);
+  const orderedChildren = allChildren;
 
   if (focusNode) {
-    directChildCountById.set(focusNode.id, orderedChildren.length);
+    directChildCountById.set(
+      focusNode.id,
+      countActiveDirectChildren(focusNode.id),
+    );
     internalChildCountById.set(
       focusNode.id,
       countStrictDescendants(focusNode.id),
@@ -379,8 +291,7 @@ export function projectArchitectureGraph(
   }
 
   for (const child of orderedChildren) {
-    const subChildren = childrenByParent.get(child.id) ?? [];
-    directChildCountById.set(child.id, subChildren.length);
+    directChildCountById.set(child.id, countActiveDirectChildren(child.id));
     internalChildCountById.set(child.id, countStrictDescendants(child.id));
   }
 
@@ -439,8 +350,7 @@ export function projectArchitectureGraph(
     }
 
     for (const anc of ancestors) {
-      const rawChildren = childrenByParent.get(anc.id) ?? [];
-      directChildCountById.set(anc.id, rawChildren.length);
+      directChildCountById.set(anc.id, countActiveDirectChildren(anc.id));
       internalChildCountById.set(anc.id, countStrictDescendants(anc.id));
     }
   }
@@ -602,13 +512,18 @@ export function projectFlowFocusGraph(
     }
   }
 
+  const totalNeighborCount =
+    incomingOnly.length + bidirectional.length + outgoingOnly.length;
   const biTopCount = Math.ceil(bidirectional.length / 2);
-  const neighbors = [
-    ...bidirectional.slice(0, biTopCount),
-    ...outgoingOnly,
-    ...bidirectional.slice(biTopCount),
-    ...incomingOnly,
-  ];
+  const neighbors =
+    totalNeighborCount === 2
+      ? [...incomingOnly, ...bidirectional, ...outgoingOnly]
+      : [
+          ...bidirectional.slice(0, biTopCount),
+          ...outgoingOnly,
+          ...bidirectional.slice(biTopCount),
+          ...incomingOnly,
+        ];
 
   return {
     focusNode,

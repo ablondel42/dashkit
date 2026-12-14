@@ -27,7 +27,11 @@ interface UseArchTransitionOptions {
   displayEdges: CockpitFlowEdge[];
   isLiveGeneration: boolean;
   activeTransitionScopeKeyRef: RefObject<string | null>;
-  onCommitSettledScope: (scopeKey: string, nodes: CockpitCanvasNode[]) => void;
+  onCommitSettledScope: (
+    scopeKey: string,
+    nodes: CockpitCanvasNode[],
+    fittedCanvasSize?: { width: number; height: number },
+  ) => void;
 }
 
 interface ScopeSnapshot {
@@ -198,7 +202,10 @@ export function useArchTransition({
         edgeIds: completedPlan.settledEdgeIds,
       });
       setActivePlan(null);
-      onCommitSettledScope(completedPlan.toScopeKey, completedPlan.toNodes);
+      onCommitSettledScope(completedPlan.toScopeKey, completedPlan.toNodes, {
+        width: completedPlan.canvasWidth,
+        height: completedPlan.canvasHeight,
+      });
     },
     [activeTransitionScopeKeyRef, onCommitSettledScope],
   );

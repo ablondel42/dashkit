@@ -1,7 +1,6 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import type { RefObject } from "react";
 import { useReactFlow } from "@xyflow/react";
-import { Check, X } from "lucide-react";
 import { CockpitNodeCardContent } from "@/components/nodes/cockpit-node-card-content";
 import { DashedNodeBorder } from "@/components/nodes/dashed-node-border";
 import {
@@ -112,16 +111,13 @@ function renderCardReadOnlyContent(node: CockpitFlowNode) {
     node: graphNode,
     isFocusedSubtreeRoot = false,
     isAncestor = false,
-    internalChildCount = 0,
+    directChildCount = 0,
     isRunning = false,
     ghostState,
-    stagedChangeId = null,
   } = node.data;
   const isTopRoot = !graphNode.parentId;
   const isRootCard = (!isAncestor && isTopRoot) || isFocusedSubtreeRoot;
-  const showCountBadge = internalChildCount > 0;
-  const showStagedActions =
-    !isAncestor && ghostState !== null && Boolean(stagedChangeId);
+  const showCountBadge = directChildCount > 0;
 
   return (
     <CockpitNodeCardContent
@@ -131,24 +127,11 @@ function renderCardReadOnlyContent(node: CockpitFlowNode) {
       compactHeaderOnly={isAncestor}
       isRunning={isRunning}
       ghostState={ghostState}
-      hasEndActions={showStagedActions}
       headerActions={
         showCountBadge ? (
           <span className="inline-flex h-5 items-center rounded-md border border-border bg-muted/70 px-1.5 text-[10px] font-medium tabular-nums text-muted-foreground">
-            {internalChildCount}
+            {directChildCount}
           </span>
-        ) : undefined
-      }
-      footerActions={
-        showStagedActions ? (
-          <div className="ml-auto flex shrink-0 items-center gap-1">
-            <span className="inline-flex size-5 items-center justify-center rounded-md border border-emerald-500/40 bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
-              <Check className="size-3" />
-            </span>
-            <span className="inline-flex size-5 items-center justify-center rounded-md border border-destructive/40 bg-destructive/10 text-destructive">
-              <X className="size-3" />
-            </span>
-          </div>
         ) : undefined
       }
     />

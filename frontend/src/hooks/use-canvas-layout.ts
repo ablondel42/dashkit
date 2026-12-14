@@ -8,7 +8,12 @@ import {
   useReactFlow,
   useStoreApi,
 } from "@xyflow/react";
-import type { OnEdgesChange, OnNodesChange } from "@xyflow/react";
+import type {
+  OnEdgesChange,
+  OnMoveStart,
+  OnNodesChange,
+  Viewport,
+} from "@xyflow/react";
 import {
   ANCESTOR_NODE_HEIGHT,
   ANCESTOR_NODE_WIDTH,
@@ -73,9 +78,37 @@ interface UseCanvasLayoutOptions {
   layoutMode: LayoutMode;
   layoutDirection: LayoutDirection;
   canvasScopeKey: string;
+  canvasContainerRef: RefObject<HTMLDivElement | null>;
   activeTransitionScopeKeyRef?: RefObject<string | null>;
   setArchitectureFocusNodeId: (nodeId: string | null) => void;
   setFlowFocusNodeId: (nodeId: string | null) => void;
+}
+
+function easeOutCubic(t: number): number {
+  return 1 - Math.pow(1 - t, 3);
+}
+
+function interpolateViewport(
+  vp0: Viewport,
+  vp1: Viewport,
+  width: number,
+  height: number,
+  p: number,
+): Viewport {
+  if (p <= 0) return vp0;
+  if (p >= 1) return vp1;
+  const wcx0 = (width / 2 - vp0.x) / vp0.zoom;
+  const wcy0 = (height / 2 - vp0.y) / vp0.zoom;
+  const wcx1 = (width / 2 - vp1.x) / vp1.zoom;
+  const wcy1 = (height / 2 - vp1.y) / vp1.zoom;
+  const wcx = wcx0 + (wcx1 - wcx0) * p;
+  const wcy = wcy0 + (wcy1 - wcy0) * p;
+  const zoom = vp0.zoom * Math.pow(vp1.zoom / vp0.zoom, p);
+  return {
+    x: width / 2 - wcx * zoom,
+    y: height / 2 - wcy * zoom,
+    zoom,
+  };
 }
 
 export function useCanvasLayout({
@@ -92,6 +125,7 @@ export function useCanvasLayout({
   layoutMode,
   layoutDirection,
   canvasScopeKey,
+  canvasContainerRef,
   activeTransitionScopeKeyRef,
   setArchitectureFocusNodeId,
   setFlowFocusNodeId,
@@ -101,7 +135,12 @@ export function useCanvasLayout({
   handleNodesChange: OnNodesChange<CockpitCanvasNode>;
   handleEdgesChange: OnEdgesChange<CockpitFlowEdge>;
   handleFitView: () => void;
-  markArchScopeReady: (scopeKey: string, nodes: CockpitCanvasNode[]) => void;
+  handleViewportMoveStart: OnMoveStart;
+  markArchScopeReady: (
+    scopeKey: string,
+    nodes: CockpitCanvasNode[],
+    fittedCanvasSize?: { width: number; height: number },
+  ) => void;
 } {
   const { setViewport } = useReactFlow();
   const nodesInitialized = useNodesInitialized();
@@ -134,18 +173,54 @@ export function useCanvasLayout({
   const archEntranceTrackerRef = useRef<ArchEntranceTracker | null>(null);
   const pendingArchEntranceCommitRef = useRef<ArchEntranceCommit | null>(null);
   const nodeOrderRef = useRef<Map<string, number>>(new Map());
+  const lastFittedCanvasSizeRef = useRef<{
+    width: number;
+    height: number;
+  } | null>(null);
+  const prevCanvasRectRef = useRef<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const resizeGlideRef = useRef<{
+    rafId: number;
+    startTime: number;
+    durationMs: number;
+    startVp: Viewport;
+    nodes: CockpitCanvasNode[];
+  } | null>(null);
+  const liveResizeStateRef = useRef<{
+    isReady: boolean;
+    activeProjectId: string | null;
+    layoutProjectId: string | null;
+    nodes: CockpitCanvasNode[];
+    canvasScopeKey: string;
+  }>({
+    isReady: false,
+    activeProjectId: null,
+    layoutProjectId: null,
+    nodes: [],
+    canvasScopeKey: "",
+  });
 
-  const fitCanvasViewport = useCallback(
-    (
-      nodes: CockpitCanvasNode[],
-      duration: number,
-      skipIfUnchanged: boolean,
-    ) => {
-      const { width, height, minZoom, maxZoom, transform } =
-        storeApi.getState();
-      if (width <= 0 || height <= 0) return;
+  const readCanvasSize = useCallback(() => {
+    const el = canvasContainerRef.current;
+    if (el) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        return { width: rect.width, height: rect.height };
+      }
+    }
+    const { width, height } = storeApi.getState();
+    return { width, height };
+  }, [canvasContainerRef, storeApi]);
+
+  const computeFitViewport = useCallback(
+    (nodes: CockpitCanvasNode[], width: number, height: number): Viewport => {
+      const { minZoom, maxZoom } = storeApi.getState();
       const bounds = computeArchitectureViewportBounds(nodes);
-      const viewport = getViewportForBounds(
+      return getViewportForBounds(
         bounds,
         width,
         height,
@@ -153,6 +228,82 @@ export function useCanvasLayout({
         Math.min(maxZoom, ARCH_AUTO_FIT_MAX_ZOOM),
         CANVAS_FIT_VIEW_OPTIONS.padding ?? 0.1,
       );
+    },
+    [storeApi],
+  );
+
+  const cancelResizeGlide = useCallback(() => {
+    if (resizeGlideRef.current) {
+      cancelAnimationFrame(resizeGlideRef.current.rafId);
+      resizeGlideRef.current = null;
+    }
+  }, []);
+
+  const startViewportGlide = useCallback(
+    (nodes: CockpitCanvasNode[], startVp: Viewport, durationMs: number) => {
+      cancelResizeGlide();
+      const startTime = performance.now();
+
+      const step = (now: number) => {
+        const glide = resizeGlideRef.current;
+        if (!glide) return;
+        const { width, height } = readCanvasSize();
+        if (width <= 0 || height <= 0) {
+          resizeGlideRef.current = null;
+          return;
+        }
+        const t = Math.min(1, (now - glide.startTime) / glide.durationMs);
+        const targetVp = computeFitViewport(glide.nodes, width, height);
+        const nextVp = interpolateViewport(
+          glide.startVp,
+          targetVp,
+          width,
+          height,
+          easeOutCubic(t),
+        );
+        void setViewport(nextVp, { duration: 0 });
+        lastFittedCanvasSizeRef.current = { width, height };
+        if (t >= 1) {
+          resizeGlideRef.current = null;
+          return;
+        }
+        glide.rafId = requestAnimationFrame(step);
+      };
+
+      const glideState = {
+        rafId: 0,
+        startTime,
+        durationMs: Math.max(1, durationMs),
+        startVp,
+        nodes,
+      };
+      resizeGlideRef.current = glideState;
+      glideState.rafId = requestAnimationFrame(step);
+    },
+    [cancelResizeGlide, computeFitViewport, readCanvasSize, setViewport],
+  );
+
+  const handleViewportMoveStart: OnMoveStart = useCallback(
+    (event) => {
+      if (event !== null) {
+        cancelResizeGlide();
+      }
+    },
+    [cancelResizeGlide],
+  );
+
+  const fitCanvasViewport = useCallback(
+    (
+      nodes: CockpitCanvasNode[],
+      duration: number,
+      skipIfUnchanged: boolean,
+    ) => {
+      const { width, height } = readCanvasSize();
+      if (width <= 0 || height <= 0) return;
+      cancelResizeGlide();
+      lastFittedCanvasSizeRef.current = { width, height };
+      const { transform } = storeApi.getState();
+      const viewport = computeFitViewport(nodes, width, height);
       if (
         skipIfUnchanged &&
         Math.abs(transform[0] - viewport.x) < 2 &&
@@ -161,15 +312,35 @@ export function useCanvasLayout({
       ) {
         return;
       }
-      void setViewport(viewport, { duration });
+      const reducedMotion =
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (duration <= 0 || reducedMotion) {
+        void setViewport(viewport, { duration: 0 });
+        return;
+      }
+      startViewportGlide(
+        nodes,
+        { x: transform[0], y: transform[1], zoom: transform[2] },
+        duration,
+      );
     },
-    [setViewport, storeApi],
+    [
+      cancelResizeGlide,
+      computeFitViewport,
+      readCanvasSize,
+      setViewport,
+      startViewportGlide,
+      storeApi,
+    ],
   );
 
   useEffect(() => {
     measuredDimsRef.current.clear();
     nodeOrderRef.current.clear();
-  }, [activeProjectId]);
+    lastFittedCanvasSizeRef.current = null;
+    cancelResizeGlide();
+  }, [activeProjectId, cancelResizeGlide]);
 
   useEffect(() => {
     return () => {
@@ -177,8 +348,9 @@ export function useCanvasLayout({
         cancelAnimationFrame(dimsRafRef.current);
         dimsRafRef.current = null;
       }
+      cancelResizeGlide();
     };
-  }, []);
+  }, [cancelResizeGlide]);
 
   const commitLayoutResult = useCallback(
     (
@@ -499,6 +671,7 @@ export function useCanvasLayout({
 
       void computeElkLayout(archTree.initialNodes, archTree.nextEdges, {
         direction: layoutDirection,
+        preserveNodeOrder: true,
       }).then((laid) => {
         commitLayoutResult(gen, activeProjectId, isLiveGeneration, {
           nodes: laid.nodes,
@@ -686,6 +859,137 @@ export function useCanvasLayout({
     layoutState.scopeKey.startsWith(expectedViewPrefix) &&
     readyScopeKey === layoutState.scopeKey;
 
+  useLayoutEffect(() => {
+    liveResizeStateRef.current = {
+      isReady: isArchEntranceReady,
+      activeProjectId,
+      layoutProjectId: layoutState.projectId,
+      nodes: layoutState.nodes,
+      canvasScopeKey,
+    };
+  }, [
+    activeProjectId,
+    canvasScopeKey,
+    isArchEntranceReady,
+    layoutState.nodes,
+    layoutState.projectId,
+  ]);
+
+  useLayoutEffect(() => {
+    const el = canvasContainerRef.current;
+    if (!el) return;
+
+    const initialRect = el.getBoundingClientRect();
+    if (initialRect.width > 0 && initialRect.height > 0) {
+      prevCanvasRectRef.current = {
+        left: initialRect.left,
+        top: initialRect.top,
+        width: initialRect.width,
+        height: initialRect.height,
+      };
+    }
+
+    const observer = new ResizeObserver(() => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const prev = prevCanvasRectRef.current;
+      prevCanvasRectRef.current = {
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+      };
+
+      const live = liveResizeStateRef.current;
+      if (
+        !prev ||
+        !live.isReady ||
+        !live.activeProjectId ||
+        live.layoutProjectId !== live.activeProjectId ||
+        live.nodes.length === 0 ||
+        activeTransitionScopeKeyRef?.current === live.canvasScopeKey
+      ) {
+        return;
+      }
+
+      const deltaLeft = rect.left - prev.left;
+      const deltaTop = rect.top - prev.top;
+      if (
+        Math.abs(rect.width - prev.width) < 0.5 &&
+        Math.abs(rect.height - prev.height) < 0.5 &&
+        Math.abs(deltaLeft) < 0.5 &&
+        Math.abs(deltaTop) < 0.5
+      ) {
+        return;
+      }
+
+      const targetVp = computeFitViewport(live.nodes, rect.width, rect.height);
+      lastFittedCanvasSizeRef.current = {
+        width: rect.width,
+        height: rect.height,
+      };
+
+      const activeGlide = resizeGlideRef.current;
+      if (activeGlide) {
+        activeGlide.startVp = {
+          x: activeGlide.startVp.x - deltaLeft,
+          y: activeGlide.startVp.y - deltaTop,
+          zoom: activeGlide.startVp.zoom,
+        };
+        activeGlide.nodes = live.nodes;
+        const t = Math.min(
+          1,
+          (performance.now() - activeGlide.startTime) / activeGlide.durationMs,
+        );
+        const frameVp = interpolateViewport(
+          activeGlide.startVp,
+          targetVp,
+          rect.width,
+          rect.height,
+          easeOutCubic(t),
+        );
+        void setViewport(frameVp, { duration: 0 });
+        return;
+      }
+
+      const [vx, vy, vz] = storeApi.getState().transform;
+      const prevFit = computeFitViewport(live.nodes, prev.width, prev.height);
+      const wasAlreadyFitted =
+        Math.abs(vx - prevFit.x) < 4 &&
+        Math.abs(vy - prevFit.y) < 4 &&
+        Math.abs(vz - prevFit.zoom) < 0.015;
+      const reducedMotion =
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      if (wasAlreadyFitted || reducedMotion) {
+        void setViewport(targetVp, { duration: 0 });
+        return;
+      }
+
+      const anchoredStart: Viewport = {
+        x: vx - deltaLeft,
+        y: vy - deltaTop,
+        zoom: vz,
+      };
+      void setViewport(anchoredStart, { duration: 0 });
+      startViewportGlide(live.nodes, anchoredStart, 240);
+    });
+
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+    };
+  }, [
+    activeTransitionScopeKeyRef,
+    canvasContainerRef,
+    computeFitViewport,
+    setViewport,
+    startViewportGlide,
+    storeApi,
+  ]);
+
   const handleNodesChange: OnNodesChange<CockpitCanvasNode> = useCallback(
     (changes) => {
       let dimsSignificantlyChanged = false;
@@ -769,7 +1073,11 @@ export function useCanvasLayout({
   }, [fitCanvasViewport, layoutState.nodes]);
 
   const markArchScopeReady = useCallback(
-    (scopeKey: string, nodes: CockpitCanvasNode[]) => {
+    (
+      scopeKey: string,
+      nodes: CockpitCanvasNode[],
+      fittedCanvasSize?: { width: number; height: number },
+    ) => {
       const commit = pendingArchEntranceCommitRef.current;
       if (commit && commit.scopeKey === scopeKey) {
         archEntranceTrackerRef.current = createArchEntranceTracker(
@@ -780,9 +1088,21 @@ export function useCanvasLayout({
       lastArchBoundsKeyRef.current = formatViewportBoundsKey(
         computeArchitectureViewportBounds(nodes),
       );
+      const { width, height } = readCanvasSize();
+      if (
+        fittedCanvasSize &&
+        width > 0 &&
+        height > 0 &&
+        (Math.abs(fittedCanvasSize.width - width) >= 2 ||
+          Math.abs(fittedCanvasSize.height - height) >= 2)
+      ) {
+        fitCanvasViewport(nodes, 240, true);
+      } else if (width > 0 && height > 0) {
+        lastFittedCanvasSizeRef.current = { width, height };
+      }
       setReadyScopeKey(scopeKey);
     },
-    [],
+    [fitCanvasViewport, readCanvasSize],
   );
 
   return {
@@ -791,6 +1111,7 @@ export function useCanvasLayout({
     handleNodesChange,
     handleEdgesChange,
     handleFitView,
+    handleViewportMoveStart,
     markArchScopeReady,
   };
 }

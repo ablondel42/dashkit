@@ -17,9 +17,7 @@ interface CockpitNodeCardContentProps {
   compactHeaderOnly?: boolean;
   isRunning?: boolean;
   ghostState: GhostDiffKind | null;
-  hasEndActions?: boolean;
   headerActions?: ReactNode;
-  footerActions?: ReactNode;
 }
 
 export function CockpitNodeCardContent({
@@ -29,9 +27,7 @@ export function CockpitNodeCardContent({
   compactHeaderOnly = false,
   isRunning = false,
   ghostState,
-  hasEndActions = false,
   headerActions,
-  footerActions,
 }: CockpitNodeCardContentProps) {
   const hasDescription = node.description.trim().length > 0;
 
@@ -135,15 +131,13 @@ export function CockpitNodeCardContent({
             </span>
           )}
 
-          {(node.tags.length > 0 || footerActions) && (
+          {node.tags.length > 0 && (
             <div className="flex h-5 shrink-0 items-center justify-between gap-2">
               <SingleLineTags
                 tags={node.tags}
                 isExpandedWidth={isRootCard}
-                hasEndActions={hasEndActions}
                 className="min-w-0 flex-1"
               />
-              {footerActions}
             </div>
           )}
         </BaseNodeContent>

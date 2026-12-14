@@ -20,6 +20,8 @@ const RIGHT_PANEL_MIN_WIDTH_PX = 400;
 const ACTIVITY_BAR_WIDTH_PX = 48;
 const LEFT_PANEL_MIN_WIDTH_PX =
   RIGHT_PANEL_MIN_WIDTH_PX - ACTIVITY_BAR_WIDTH_PX;
+const BOTTOM_PANEL_MIN_HEIGHT_PX = 200;
+const PANEL_TRANSITION_CLEANUP_MS = 260;
 
 export function CockpitWorkspace() {
   const activeProject = useCockpitStore((state) => state.activeProject);
@@ -58,6 +60,14 @@ export function CockpitWorkspace() {
   const leftPanelRef = usePanelRef();
   const bottomPanelRef = usePanelRef();
   const rightPanelRef = usePanelRef();
+  const horizontalGroupElRef = useRef<HTMLDivElement | null>(null);
+  const verticalGroupElRef = useRef<HTMLDivElement | null>(null);
+  const horizontalTransitionTimerRef = useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null);
+  const verticalTransitionTimerRef = useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null);
 
   const [leftCollapsed, setLeftCollapsed] = useState(
     () => (horizontalLayout.defaultLayout?.left ?? 1) <= 0,
@@ -68,6 +78,8 @@ export function CockpitWorkspace() {
   const [bottomCollapsed, setBottomCollapsed] = useState(
     () => (verticalLayout.defaultLayout?.bottom ?? 1) <= 0,
   );
+  const [horizontalAnimating, setHorizontalAnimating] = useState(false);
+  const [verticalAnimating, setVerticalAnimating] = useState(false);
 
   const initialLeftCollapsedRef = useRef(leftCollapsed);
   const initialBottomCollapsedRef = useRef(bottomCollapsed);
@@ -83,6 +95,89 @@ export function CockpitWorkspace() {
     activeProject !== null &&
     activeProject.nodes.length === 0 &&
     activeProject.stagedChanges.every((change) => change.status === "rejected");
+
+  const cancelPanelTransition = useCallback((axis: "horizontal" | "vertical") => {
+    const timerRef =
+      axis === "horizontal"
+        ? horizontalTransitionTimerRef
+        : verticalTransitionTimerRef;
+    const groupEl =
+      axis === "horizontal"
+        ? horizontalGroupElRef.current
+        : verticalGroupElRef.current;
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (groupEl) {
+      delete groupEl.dataset.panelTransition;
+    }
+    if (axis === "horizontal") {
+      setHorizontalAnimating(false);
+    } else {
+      setVerticalAnimating(false);
+    }
+  }, []);
+
+  const beginPanelTransition = useCallback(
+    (axis: "horizontal" | "vertical") => {
+      if (
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ) {
+        return;
+      }
+      const groupEl =
+        axis === "horizontal"
+          ? horizontalGroupElRef.current
+          : verticalGroupElRef.current;
+      if (!groupEl) return;
+
+      const timerRef =
+        axis === "horizontal"
+          ? horizontalTransitionTimerRef
+          : verticalTransitionTimerRef;
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+
+      groupEl.dataset.panelTransition = "true";
+      void groupEl.offsetWidth;
+
+      if (axis === "horizontal") {
+        setHorizontalAnimating(true);
+      } else {
+        setVerticalAnimating(true);
+      }
+
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        delete groupEl.dataset.panelTransition;
+        if (axis === "horizontal") {
+          setHorizontalAnimating(false);
+        } else {
+          setVerticalAnimating(false);
+        }
+      }, PANEL_TRANSITION_CLEANUP_MS);
+    },
+    [],
+  );
+
+  const handleHorizontalHandlePointerDown = useCallback(() => {
+    cancelPanelTransition("horizontal");
+  }, [cancelPanelTransition]);
+
+  const handleVerticalHandlePointerDown = useCallback(() => {
+    cancelPanelTransition("vertical");
+  }, [cancelPanelTransition]);
+
+  useEffect(() => {
+    return () => {
+      cancelPanelTransition("horizontal");
+      cancelPanelTransition("vertical");
+    };
+  }, [cancelPanelTransition]);
 
   useEffect(() => {
     setLeftPanelOpen(!initialLeftCollapsedRef.current);
@@ -118,22 +213,28 @@ export function CockpitWorkspace() {
     if (expandNodePanelsRequestId === lastExpandRequestRef.current) return;
     lastExpandRequestRef.current = expandNodePanelsRequestId;
 
-    if (leftPanelRef.current?.isCollapsed()) {
-      leftPanelRef.current.expand();
+    const shouldExpandLeft = Boolean(leftPanelRef.current?.isCollapsed());
+    const shouldExpandRight = Boolean(rightPanelRef.current?.isCollapsed());
+    if (shouldExpandLeft || shouldExpandRight) {
+      beginPanelTransition("horizontal");
     }
-    if (rightPanelRef.current?.isCollapsed()) {
-      rightPanelRef.current.expand();
+    if (shouldExpandLeft) {
+      leftPanelRef.current?.expand();
     }
-  }, [expandNodePanelsRequestId, leftPanelRef, rightPanelRef]);
+    if (shouldExpandRight) {
+      rightPanelRef.current?.expand();
+    }
+  }, [beginPanelTransition, expandNodePanelsRequestId, leftPanelRef, rightPanelRef]);
 
   useEffect(() => {
     if (focusPromptRequestId === lastFocusPromptRequestRef.current) return;
     lastFocusPromptRequestRef.current = focusPromptRequestId;
 
     if (rightPanelRef.current?.isCollapsed()) {
+      beginPanelTransition("horizontal");
       rightPanelRef.current.expand();
     }
-  }, [focusPromptRequestId, rightPanelRef]);
+  }, [beginPanelTransition, focusPromptRequestId, rightPanelRef]);
 
   useEffect(() => {
     if (
@@ -152,12 +253,21 @@ export function CockpitWorkspace() {
           : rightPanelRef;
     const panel = targetRef.current;
     if (!panel) return;
+    beginPanelTransition(
+      panelToggleRequest.panel === "bottom" ? "vertical" : "horizontal",
+    );
     if (panel.isCollapsed()) {
       panel.expand();
     } else {
       panel.collapse();
     }
-  }, [bottomPanelRef, leftPanelRef, panelToggleRequest, rightPanelRef]);
+  }, [
+    beginPanelTransition,
+    bottomPanelRef,
+    leftPanelRef,
+    panelToggleRequest,
+    rightPanelRef,
+  ]);
 
   const handleLeftResize = useCallback(
     (size: PanelSize) => {
@@ -213,8 +323,10 @@ export function CockpitWorkspace() {
       if (panel.isCollapsed()) {
         setActiveTab(tab);
         syncViewForTab(tab);
+        beginPanelTransition("horizontal");
         panel.expand();
       } else if (activeTab === tab) {
+        beginPanelTransition("horizontal");
         panel.collapse();
       } else {
         setActiveTab(tab);
@@ -223,6 +335,7 @@ export function CockpitWorkspace() {
     },
     [
       activeTab,
+      beginPanelTransition,
       leftPanelRef,
       setActiveTab,
       setAgentEditorOpen,
@@ -241,6 +354,7 @@ export function CockpitWorkspace() {
       <ResizablePanelGroup
         id="dashkit-workspace-horizontal-v2"
         orientation="horizontal"
+        elementRef={horizontalGroupElRef}
         defaultLayout={horizontalLayout.defaultLayout}
         onLayoutChanged={horizontalLayout.onLayoutChanged}
         className="min-h-0 flex-1 overflow-hidden"
@@ -259,9 +373,13 @@ export function CockpitWorkspace() {
       >
         <div
           aria-hidden={leftCollapsed}
+          style={{ minWidth: LEFT_PANEL_MIN_WIDTH_PX }}
           className={cn(
             "flex h-full min-h-0 w-full flex-col overflow-hidden",
-            leftCollapsed && "invisible pointer-events-none",
+            leftCollapsed &&
+              (horizontalAnimating
+                ? "pointer-events-none"
+                : "invisible pointer-events-none"),
           )}
         >
           <SidePanel />
@@ -269,6 +387,7 @@ export function CockpitWorkspace() {
       </ResizablePanel>
 
       <ResizableHandle
+        onPointerDown={handleHorizontalHandlePointerDown}
         className={cn(leftCollapsed ? "w-0 bg-transparent" : "w-1")}
       />
 
@@ -282,6 +401,7 @@ export function CockpitWorkspace() {
         <ResizablePanelGroup
           id="dashkit-workspace-vertical"
           orientation="vertical"
+          elementRef={verticalGroupElRef}
           defaultLayout={verticalLayout.defaultLayout}
           onLayoutChanged={verticalLayout.onLayoutChanged}
           className="min-h-0 flex-1 overflow-hidden"
@@ -303,6 +423,7 @@ export function CockpitWorkspace() {
           </ResizablePanel>
 
           <ResizableHandle
+            onPointerDown={handleVerticalHandlePointerDown}
             className={cn(
               bottomCollapsed
                 ? "bg-transparent aria-[orientation=horizontal]:h-0"
@@ -313,8 +434,8 @@ export function CockpitWorkspace() {
           <ResizablePanel
             id="bottom"
             panelRef={bottomPanelRef}
-            defaultSize="200px"
-            minSize="200px"
+            defaultSize={`${BOTTOM_PANEL_MIN_HEIGHT_PX}px`}
+            minSize={`${BOTTOM_PANEL_MIN_HEIGHT_PX}px`}
             collapsible
             collapsedSize={0}
             groupResizeBehavior="preserve-pixel-size"
@@ -324,9 +445,13 @@ export function CockpitWorkspace() {
           >
             <div
               aria-hidden={bottomCollapsed}
+              style={{ minHeight: BOTTOM_PANEL_MIN_HEIGHT_PX }}
               className={cn(
                 "flex h-full min-h-0 w-full flex-col overflow-hidden",
-                bottomCollapsed && "invisible pointer-events-none",
+                bottomCollapsed &&
+                  (verticalAnimating
+                    ? "pointer-events-none"
+                    : "invisible pointer-events-none"),
               )}
             >
               <BottomPanel />
@@ -336,6 +461,7 @@ export function CockpitWorkspace() {
       </ResizablePanel>
 
       <ResizableHandle
+        onPointerDown={handleHorizontalHandlePointerDown}
         className={cn(rightCollapsed ? "w-0 bg-transparent" : "w-1")}
       />
 
@@ -353,9 +479,13 @@ export function CockpitWorkspace() {
       >
         <div
           aria-hidden={rightCollapsed}
+          style={{ minWidth: RIGHT_PANEL_MIN_WIDTH_PX }}
           className={cn(
             "flex h-full min-h-0 w-full flex-col overflow-hidden",
-            rightCollapsed && "invisible pointer-events-none",
+            rightCollapsed &&
+              (horizontalAnimating
+                ? "pointer-events-none"
+                : "invisible pointer-events-none"),
           )}
         >
           <AgentPanel />

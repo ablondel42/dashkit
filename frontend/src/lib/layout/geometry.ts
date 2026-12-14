@@ -56,7 +56,7 @@ export function shrinkDimensionDown(
 
 export function computeRadialRingAngles(count: number): number[] {
   if (count <= 0) return [];
-  if (count === 2) return [0, Math.PI];
+  if (count === 2) return [Math.PI, 0];
   return Array.from(
     { length: count },
     (_, index) => -Math.PI / 2 + (2 * Math.PI * index) / count,

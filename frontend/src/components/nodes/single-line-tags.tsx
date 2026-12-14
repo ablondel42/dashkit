@@ -5,14 +5,12 @@ import { cn } from "@/lib/utils";
 interface SingleLineTagsProps {
   tags: string[];
   isExpandedWidth?: boolean;
-  hasEndActions?: boolean;
   className?: string;
 }
 
 export function SingleLineTags({
   tags,
   isExpandedWidth = false,
-  hasEndActions = false,
   className,
 }: SingleLineTagsProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -87,7 +85,7 @@ export function SingleLineTags({
       cancelled = true;
       resizeObserver?.disconnect();
     };
-  }, [tags, isExpandedWidth, hasEndActions]);
+  }, [tags, isExpandedWidth]);
 
   if (tags.length === 0) return null;
 

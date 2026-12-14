@@ -64,6 +64,8 @@ export async function computeElkLayout<
 
   const direction: LayoutDirection =
     typeof options === "string" ? options : (options.direction ?? "DOWN");
+  const preserveNodeOrder =
+    typeof options === "string" ? false : Boolean(options.preserveNodeOrder);
 
   const nodeIds = new Set(rfNodes.map((node) => node.id));
   const validEdges = rfEdges.filter(
@@ -88,7 +90,15 @@ export async function computeElkLayout<
       "elk.layered.mergeEdges": "false",
       "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
       "elk.layered.crossingMinimization.strategy": "LAYER_SWEEP",
-      "elk.layered.crossingMinimization.greedySwitch.type": "TWO_SIDED",
+      "elk.layered.crossingMinimization.greedySwitch.type": preserveNodeOrder
+        ? "OFF"
+        : "TWO_SIDED",
+      ...(preserveNodeOrder
+        ? {
+            "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
+            "elk.layered.crossingMinimization.forceNodeModelOrder": "true",
+          }
+        : {}),
       "elk.layered.thoroughness": "20",
       "elk.spacing.nodeNode": "64",
       "elk.spacing.edgeNode": "28",

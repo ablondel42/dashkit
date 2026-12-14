@@ -35,6 +35,7 @@ export interface CollapsedSubtreeResult<
 
 export interface ElkLayoutOptions {
   direction?: LayoutDirection;
+  preserveNodeOrder?: boolean;
 }
 
 export interface ElkLayoutResult<

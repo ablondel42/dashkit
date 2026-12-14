@@ -106,6 +106,7 @@ function CockpitCanvasInner() {
   );
 
   const activeTransitionScopeKeyRef = useRef<string | null>(null);
+  const canvasContainerRef = useRef<HTMLDivElement | null>(null);
 
   const modeSegment = `${activeLayoutMode}:${
     activeLayoutMode === "tree" ? activeLayoutDirection : "radial"
@@ -140,6 +141,7 @@ function CockpitCanvasInner() {
     handleNodesChange,
     handleEdgesChange,
     handleFitView,
+    handleViewportMoveStart,
     markArchScopeReady,
   } = useCanvasLayout({
     activeProjectId,
@@ -155,6 +157,7 @@ function CockpitCanvasInner() {
     layoutMode: activeLayoutMode,
     layoutDirection: activeLayoutDirection,
     canvasScopeKey,
+    canvasContainerRef,
     activeTransitionScopeKeyRef,
     setArchitectureFocusNodeId,
     setFlowFocusNodeId,
@@ -340,6 +343,7 @@ function CockpitCanvasInner() {
 
   return (
     <div
+      ref={canvasContainerRef}
       className={cn(
         "relative h-full w-full bg-background",
         activePlan !== null && "dashkit-arch-transitioning",
@@ -369,6 +373,7 @@ function CockpitCanvasInner() {
             onNodeMouseLeave={handleNodeMouseLeave}
             onSelectionChange={handleSelectionChange}
             onPaneClick={handlePaneClick}
+            onMoveStart={handleViewportMoveStart}
             minZoom={0.08}
             zoomOnDoubleClick={false}
             nodesDraggable={false}

@@ -6,6 +6,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import { compareNodesByName } from "@/lib/diagrams";
 import { cn } from "@/lib/utils";
 import type { PreviewNode } from "@/types/layout";
 
@@ -30,12 +31,6 @@ interface NodeExplorerTree {
   activeCount: number;
   hasRootBranches: boolean;
   hasNestedBranches: boolean;
-}
-
-function compareNodesByName(left: PreviewNode, right: PreviewNode): number {
-  const nameDiff = left.name.localeCompare(right.name);
-  if (nameDiff !== 0) return nameDiff;
-  return left.id.localeCompare(right.id);
 }
 
 function buildNodeExplorerTree(nodes: PreviewNode[]): NodeExplorerTree {

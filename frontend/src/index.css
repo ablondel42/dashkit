@@ -290,6 +290,10 @@
   max-height: 14px;
 }
 
+[data-panel-transition="true"] > [data-slot="resizable-panel"] {
+  transition: flex-grow 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .dashkit-edge-sweep-root,
   .dashkit-root-border-pulse {
@@ -301,5 +305,8 @@
   .dashkit-edge-fade-in,
   .dashkit-node-enter {
     animation: none;
+  }
+  [data-panel-transition="true"] > [data-slot="resizable-panel"] {
+    transition: none;
   }
 }
