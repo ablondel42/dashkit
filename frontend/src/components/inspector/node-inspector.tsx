@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { Component, MousePointerClick } from "lucide-react";
-import { NodeInspectorEditor } from "@/components/inspector-panel/node-inspector-editor";
+import { NodeInspectorEditor } from "@/components/inspector/node-inspector-editor";
 import { useSelectedNode } from "@/hooks/use-selected-node";
 import { findRootNode } from "@/store/helpers";
 import { useCockpitStore } from "@/store/useCockpitStore";

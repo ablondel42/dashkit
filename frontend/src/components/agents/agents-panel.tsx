@@ -4,7 +4,7 @@ import { ChevronRight, MoreHorizontal, Plus } from "lucide-react";
 import {
   isAgentDraftDirty,
   makeUniqueSkillId,
-} from "@/components/agents-panel/prompt-preview";
+} from "@/components/agents/prompt-preview";
 import { HoverScrollArea } from "@/components/layout/hover-scroll-area";
 import { Button } from "@/components/ui/button";
 import {

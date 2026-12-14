@@ -4,7 +4,7 @@ import { Trash2, X } from "lucide-react";
 import {
   compileAgentPromptPreview,
   isAgentDraftDirty,
-} from "@/components/agents-panel/prompt-preview";
+} from "@/components/agents/prompt-preview";
 import { HoverScrollArea } from "@/components/layout/hover-scroll-area";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

@@ -3,7 +3,7 @@ import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import type { PanelSize } from "react-resizable-panels";
 import { ActivityBar } from "@/components/layout/activity-bar";
 import { AgentPanel } from "@/components/chat/agent-message-list";
-import { AgentStudioEditor } from "@/components/agents-panel/agents-editor";
+import { AgentStudioEditor } from "@/components/agents/agents-editor";
 import { BottomPanel } from "@/components/layout/bottom-panel";
 import { CockpitCanvas } from "@/components/canvas/canvas-flow";
 import { SidePanel } from "@/components/layout/side-panel";

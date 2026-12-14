@@ -1,4 +1,4 @@
-import { AgentsPanel } from "@/components/agents-panel/agents-panel";
+import { AgentsPanel } from "@/components/agents/agents-panel";
 import { ConnectionsPanel } from "@/components/connections/connections-panel";
 import { NodeInspector } from "@/components/inspector/node-inspector";
 import { CanvasMenu } from "@/components/canvas/canvas-menu";
