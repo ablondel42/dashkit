@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import type { PanelSize } from "react-resizable-panels";
-import { ActivityBar } from "@/components/cockpit/activity-bar";
-import { AgentPanel } from "@/components/cockpit/agent-panel";
-import { AgentStudioEditor } from "@/components/cockpit/agents/agent-studio-editor";
-import { BottomPanel } from "@/components/cockpit/bottom-panel";
-import { CockpitCanvas } from "@/components/cockpit/cockpit-canvas";
-import { SidePanel } from "@/components/cockpit/side-panel";
+import { ActivityBar } from "@/components/layout/activity-bar";
+import { AgentPanel } from "@/components/chat/agent-message-list";
+import { AgentStudioEditor } from "@/components/agents-panel/agents-editor";
+import { BottomPanel } from "@/components/layout/bottom-panel";
+import { CockpitCanvas } from "@/components/canvas/canvas-flow";
+import { SidePanel } from "@/components/layout/side-panel";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -23,7 +23,7 @@ const LEFT_PANEL_MIN_WIDTH_PX =
 const BOTTOM_PANEL_MIN_HEIGHT_PX = 200;
 const PANEL_TRANSITION_CLEANUP_MS = 260;
 
-export function CockpitWorkspace() {
+export function Workspace() {
   const activeProject = useCockpitStore((state) => state.activeProject);
   const loading = useCockpitStore((state) => state.loading);
   const expandNodePanelsRequestId = useCockpitStore(
@@ -96,28 +96,31 @@ export function CockpitWorkspace() {
     activeProject.nodes.length === 0 &&
     activeProject.stagedChanges.every((change) => change.status === "rejected");
 
-  const cancelPanelTransition = useCallback((axis: "horizontal" | "vertical") => {
-    const timerRef =
-      axis === "horizontal"
-        ? horizontalTransitionTimerRef
-        : verticalTransitionTimerRef;
-    const groupEl =
-      axis === "horizontal"
-        ? horizontalGroupElRef.current
-        : verticalGroupElRef.current;
-    if (timerRef.current !== null) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    if (groupEl) {
-      delete groupEl.dataset.panelTransition;
-    }
-    if (axis === "horizontal") {
-      setHorizontalAnimating(false);
-    } else {
-      setVerticalAnimating(false);
-    }
-  }, []);
+  const cancelPanelTransition = useCallback(
+    (axis: "horizontal" | "vertical") => {
+      const timerRef =
+        axis === "horizontal"
+          ? horizontalTransitionTimerRef
+          : verticalTransitionTimerRef;
+      const groupEl =
+        axis === "horizontal"
+          ? horizontalGroupElRef.current
+          : verticalGroupElRef.current;
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      if (groupEl) {
+        delete groupEl.dataset.panelTransition;
+      }
+      if (axis === "horizontal") {
+        setHorizontalAnimating(false);
+      } else {
+        setVerticalAnimating(false);
+      }
+    },
+    [],
+  );
 
   const beginPanelTransition = useCallback(
     (axis: "horizontal" | "vertical") => {
@@ -224,7 +227,12 @@ export function CockpitWorkspace() {
     if (shouldExpandRight) {
       rightPanelRef.current?.expand();
     }
-  }, [beginPanelTransition, expandNodePanelsRequestId, leftPanelRef, rightPanelRef]);
+  }, [
+    beginPanelTransition,
+    expandNodePanelsRequestId,
+    leftPanelRef,
+    rightPanelRef,
+  ]);
 
   useEffect(() => {
     if (focusPromptRequestId === lastFocusPromptRequestRef.current) return;
@@ -359,139 +367,139 @@ export function CockpitWorkspace() {
         onLayoutChanged={horizontalLayout.onLayoutChanged}
         className="min-h-0 flex-1 overflow-hidden"
       >
-      <ResizablePanel
-        id="left"
-        panelRef={leftPanelRef}
-        defaultSize={`${LEFT_PANEL_MIN_WIDTH_PX}px`}
-        minSize={`${LEFT_PANEL_MIN_WIDTH_PX}px`}
-        collapsible
-        collapsedSize={0}
-        groupResizeBehavior="preserve-pixel-size"
-        onResize={handleLeftResize}
-        style={{ overflow: "hidden" }}
-        className="flex h-full min-h-0 min-w-0 flex-col"
-      >
-        <div
-          aria-hidden={leftCollapsed}
-          style={{ minWidth: LEFT_PANEL_MIN_WIDTH_PX }}
-          className={cn(
-            "flex h-full min-h-0 w-full flex-col overflow-hidden",
-            leftCollapsed &&
-              (horizontalAnimating
-                ? "pointer-events-none"
-                : "invisible pointer-events-none"),
-          )}
+        <ResizablePanel
+          id="left"
+          panelRef={leftPanelRef}
+          defaultSize={`${LEFT_PANEL_MIN_WIDTH_PX}px`}
+          minSize={`${LEFT_PANEL_MIN_WIDTH_PX}px`}
+          collapsible
+          collapsedSize={0}
+          groupResizeBehavior="preserve-pixel-size"
+          onResize={handleLeftResize}
+          style={{ overflow: "hidden" }}
+          className="flex h-full min-h-0 min-w-0 flex-col"
         >
-          <SidePanel />
-        </div>
-      </ResizablePanel>
-
-      <ResizableHandle
-        onPointerDown={handleHorizontalHandlePointerDown}
-        className={cn(leftCollapsed ? "w-0 bg-transparent" : "w-1")}
-      />
-
-      <ResizablePanel
-        id="center"
-        minSize="240px"
-        groupResizeBehavior="preserve-relative-size"
-        style={{ overflow: "hidden" }}
-        className="flex h-full min-h-0 min-w-0 flex-col"
-      >
-        <ResizablePanelGroup
-          id="dashkit-workspace-vertical"
-          orientation="vertical"
-          elementRef={verticalGroupElRef}
-          defaultLayout={verticalLayout.defaultLayout}
-          onLayoutChanged={verticalLayout.onLayoutChanged}
-          className="min-h-0 flex-1 overflow-hidden"
-        >
-          <ResizablePanel
-            id="flow"
-            minSize="200px"
-            groupResizeBehavior="preserve-relative-size"
-            style={{ overflow: "hidden" }}
-            className="flex h-full min-h-0 min-w-0 flex-col"
-          >
-            <main className="relative h-full min-h-0 w-full min-w-0 overflow-hidden">
-              {activeTab === "agents" && agentEditorOpen ? (
-                <AgentStudioEditor />
-              ) : (
-                <CockpitCanvas />
-              )}
-            </main>
-          </ResizablePanel>
-
-          <ResizableHandle
-            onPointerDown={handleVerticalHandlePointerDown}
+          <div
+            aria-hidden={leftCollapsed}
+            style={{ minWidth: LEFT_PANEL_MIN_WIDTH_PX }}
             className={cn(
-              bottomCollapsed
-                ? "bg-transparent aria-[orientation=horizontal]:h-0"
-                : "aria-[orientation=horizontal]:h-1",
+              "flex h-full min-h-0 w-full flex-col overflow-hidden",
+              leftCollapsed &&
+                (horizontalAnimating
+                  ? "pointer-events-none"
+                  : "invisible pointer-events-none"),
             )}
-          />
-
-          <ResizablePanel
-            id="bottom"
-            panelRef={bottomPanelRef}
-            defaultSize={`${BOTTOM_PANEL_MIN_HEIGHT_PX}px`}
-            minSize={`${BOTTOM_PANEL_MIN_HEIGHT_PX}px`}
-            collapsible
-            collapsedSize={0}
-            groupResizeBehavior="preserve-pixel-size"
-            onResize={handleBottomResize}
-            style={{ overflow: "hidden" }}
-            className="flex h-full min-h-0 min-w-0 flex-col"
           >
-            <div
-              aria-hidden={bottomCollapsed}
-              style={{ minHeight: BOTTOM_PANEL_MIN_HEIGHT_PX }}
-              className={cn(
-                "flex h-full min-h-0 w-full flex-col overflow-hidden",
-                bottomCollapsed &&
-                  (verticalAnimating
-                    ? "pointer-events-none"
-                    : "invisible pointer-events-none"),
-              )}
-            >
-              <BottomPanel />
-            </div>
-          </ResizablePanel>
-        </ResizablePanelGroup>
-      </ResizablePanel>
+            <SidePanel />
+          </div>
+        </ResizablePanel>
 
-      <ResizableHandle
-        onPointerDown={handleHorizontalHandlePointerDown}
-        className={cn(rightCollapsed ? "w-0 bg-transparent" : "w-1")}
-      />
+        <ResizableHandle
+          onPointerDown={handleHorizontalHandlePointerDown}
+          className={cn(leftCollapsed ? "w-0 bg-transparent" : "w-1")}
+        />
 
-      <ResizablePanel
-        id="right"
-        panelRef={rightPanelRef}
-        defaultSize={`${RIGHT_PANEL_MIN_WIDTH_PX}px`}
-        minSize={`${RIGHT_PANEL_MIN_WIDTH_PX}px`}
-        collapsible
-        collapsedSize={0}
-        groupResizeBehavior="preserve-pixel-size"
-        onResize={handleRightResize}
-        style={{ overflow: "hidden" }}
-        className="flex h-full min-h-0 min-w-0 flex-col"
-      >
-        <div
-          aria-hidden={rightCollapsed}
-          style={{ minWidth: RIGHT_PANEL_MIN_WIDTH_PX }}
-          className={cn(
-            "flex h-full min-h-0 w-full flex-col overflow-hidden",
-            rightCollapsed &&
-              (horizontalAnimating
-                ? "pointer-events-none"
-                : "invisible pointer-events-none"),
-          )}
+        <ResizablePanel
+          id="center"
+          minSize="240px"
+          groupResizeBehavior="preserve-relative-size"
+          style={{ overflow: "hidden" }}
+          className="flex h-full min-h-0 min-w-0 flex-col"
         >
-          <AgentPanel />
-        </div>
-      </ResizablePanel>
-    </ResizablePanelGroup>
+          <ResizablePanelGroup
+            id="dashkit-workspace-vertical"
+            orientation="vertical"
+            elementRef={verticalGroupElRef}
+            defaultLayout={verticalLayout.defaultLayout}
+            onLayoutChanged={verticalLayout.onLayoutChanged}
+            className="min-h-0 flex-1 overflow-hidden"
+          >
+            <ResizablePanel
+              id="flow"
+              minSize="200px"
+              groupResizeBehavior="preserve-relative-size"
+              style={{ overflow: "hidden" }}
+              className="flex h-full min-h-0 min-w-0 flex-col"
+            >
+              <main className="relative h-full min-h-0 w-full min-w-0 overflow-hidden">
+                {activeTab === "agents" && agentEditorOpen ? (
+                  <AgentStudioEditor />
+                ) : (
+                  <CockpitCanvas />
+                )}
+              </main>
+            </ResizablePanel>
+
+            <ResizableHandle
+              onPointerDown={handleVerticalHandlePointerDown}
+              className={cn(
+                bottomCollapsed
+                  ? "bg-transparent aria-[orientation=horizontal]:h-0"
+                  : "aria-[orientation=horizontal]:h-1",
+              )}
+            />
+
+            <ResizablePanel
+              id="bottom"
+              panelRef={bottomPanelRef}
+              defaultSize={`${BOTTOM_PANEL_MIN_HEIGHT_PX}px`}
+              minSize={`${BOTTOM_PANEL_MIN_HEIGHT_PX}px`}
+              collapsible
+              collapsedSize={0}
+              groupResizeBehavior="preserve-pixel-size"
+              onResize={handleBottomResize}
+              style={{ overflow: "hidden" }}
+              className="flex h-full min-h-0 min-w-0 flex-col"
+            >
+              <div
+                aria-hidden={bottomCollapsed}
+                style={{ minHeight: BOTTOM_PANEL_MIN_HEIGHT_PX }}
+                className={cn(
+                  "flex h-full min-h-0 w-full flex-col overflow-hidden",
+                  bottomCollapsed &&
+                    (verticalAnimating
+                      ? "pointer-events-none"
+                      : "invisible pointer-events-none"),
+                )}
+              >
+                <BottomPanel />
+              </div>
+            </ResizablePanel>
+          </ResizablePanelGroup>
+        </ResizablePanel>
+
+        <ResizableHandle
+          onPointerDown={handleHorizontalHandlePointerDown}
+          className={cn(rightCollapsed ? "w-0 bg-transparent" : "w-1")}
+        />
+
+        <ResizablePanel
+          id="right"
+          panelRef={rightPanelRef}
+          defaultSize={`${RIGHT_PANEL_MIN_WIDTH_PX}px`}
+          minSize={`${RIGHT_PANEL_MIN_WIDTH_PX}px`}
+          collapsible
+          collapsedSize={0}
+          groupResizeBehavior="preserve-pixel-size"
+          onResize={handleRightResize}
+          style={{ overflow: "hidden" }}
+          className="flex h-full min-h-0 min-w-0 flex-col"
+        >
+          <div
+            aria-hidden={rightCollapsed}
+            style={{ minWidth: RIGHT_PANEL_MIN_WIDTH_PX }}
+            className={cn(
+              "flex h-full min-h-0 w-full flex-col overflow-hidden",
+              rightCollapsed &&
+                (horizontalAnimating
+                  ? "pointer-events-none"
+                  : "invisible pointer-events-none"),
+            )}
+          >
+            <AgentPanel />
+          </div>
+        </ResizablePanel>
+      </ResizablePanelGroup>
     </div>
   );
 }

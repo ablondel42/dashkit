@@ -1,6 +1,6 @@
 import { useEffect } from "react";
-import { CockpitWorkspace } from "@/components/cockpit/cockpit-workspace";
-import { ProjectHeader } from "@/components/cockpit/project-header";
+import { Workspace } from "@/components/layout/workspace";
+import { ProjectHeader } from "@/components/layout/project-header";
 import { useCockpitStore } from "@/store/useCockpitStore";
 
 export default function App() {
@@ -21,7 +21,7 @@ export default function App() {
       <ProjectHeader />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <CockpitWorkspace />
+        <Workspace />
       </div>
     </div>
   );

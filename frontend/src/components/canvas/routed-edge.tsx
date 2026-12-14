@@ -33,9 +33,10 @@ function combineArrowPaths(
   return endArrow ?? startArrow;
 }
 
-function getTargetPositionTangent(
-  position: Position,
-): { ux: number; uy: number } {
+function getTargetPositionTangent(position: Position): {
+  ux: number;
+  uy: number;
+} {
   if (position === Position.Top) return { ux: 0, uy: 1 };
   if (position === Position.Bottom) return { ux: 0, uy: -1 };
   if (position === Position.Left) return { ux: 1, uy: 0 };
@@ -273,7 +274,7 @@ function RoutedEdgeInner({
           <span
             className={cn(
               "block truncate rounded border border-border/70 bg-background/90 px-1.5 py-0.5 text-[10px] leading-tight text-muted-foreground shadow-2xs transition-colors",
-              isBidirectional ? "max-w-[240px]" : "max-w-[160px]",
+              isBidirectional ? "max-w-60" : "max-w-40",
               isEdgeHighlighted &&
                 !ghostState &&
                 "border-foreground/30 text-foreground",

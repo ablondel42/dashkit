@@ -29,8 +29,8 @@ import {
 import {
   AgentTurnMessages,
   ContextUsageIndicator,
-} from "@/components/cockpit/agent/agent-turn-messages";
-import { SlashCommandMenu } from "@/components/cockpit/agent/slash-command-menu";
+} from "@/components/chat/agent-turn-messages";
+import { SlashCommandMenu } from "@/components/chat/slash-command-menu";
 import {
   composePromptWithCommands,
   consumeSlashTrigger,
@@ -40,14 +40,11 @@ import {
   getSlashCommandById,
   mergeSlashCommandIds,
 } from "@/lib/slash-commands";
-import type {
-  SlashCommandId,
-  SlashCommandItem,
-} from "@/lib/slash-commands";
+import type { SlashCommandId, SlashCommandItem } from "@/lib/slash-commands";
 import {
   HoverScrollBar,
   HoverScrollBottomBlur,
-} from "@/components/cockpit/hover-scroll-area";
+} from "@/components/layout/hover-scroll-area";
 import {
   Empty,
   EmptyDescription,
@@ -355,7 +352,11 @@ function AgentPanelBody({
   };
 
   const handleSubmitQuestionAnswers = useCallback(
-    (answeredEntryId: string, answers: QuestionAnswer[], text: string): void => {
+    (
+      answeredEntryId: string,
+      answers: QuestionAnswer[],
+      text: string,
+    ): void => {
       if (!canInteract) return;
       sendPrompt(
         selectedNode?.id ?? null,
@@ -364,12 +365,7 @@ function AgentPanelBody({
         { answeredEntryId, questionAnswers: answers },
       );
     },
-    [
-      canInteract,
-      selectedNode?.id,
-      selectedNode?.isolatedSession,
-      sendPrompt,
-    ],
+    [canInteract, selectedNode?.id, selectedNode?.isolatedSession, sendPrompt],
   );
 
   const handleProceedPlan = useCallback(
@@ -497,7 +493,9 @@ function AgentPanelBody({
     setCaretIndex(target.selectionStart ?? target.value.length);
   };
 
-  const handlePromptChange = (event: ChangeEvent<HTMLTextAreaElement>): void => {
+  const handlePromptChange = (
+    event: ChangeEvent<HTMLTextAreaElement>,
+  ): void => {
     const rawValue = event.target.value;
     const rawCaret = event.target.selectionStart ?? rawValue.length;
     const { extracted, remainingText } = extractLeadingSlashCommands(rawValue);
@@ -634,9 +632,15 @@ function AgentPanelBody({
                     ref={textareaRef}
                     value={promptText}
                     onChange={handlePromptChange}
-                    onClick={(event) => syncCaretFromTarget(event.currentTarget)}
-                    onKeyUp={(event) => syncCaretFromTarget(event.currentTarget)}
-                    onSelect={(event) => syncCaretFromTarget(event.currentTarget)}
+                    onClick={(event) =>
+                      syncCaretFromTarget(event.currentTarget)
+                    }
+                    onKeyUp={(event) =>
+                      syncCaretFromTarget(event.currentTarget)
+                    }
+                    onSelect={(event) =>
+                      syncCaretFromTarget(event.currentTarget)
+                    }
                     onKeyDown={handlePromptKeyDown}
                     placeholder={`Message ${targetName}…`}
                     aria-label={`Message ${targetName}`}
@@ -752,7 +756,11 @@ export function AgentPanel() {
                 aria-hidden="true"
               />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" side="bottom" sideOffset={6}>
+            <DropdownMenuContent
+              align="start"
+              side="bottom"
+              sideOffset={6}
+            >
               {agents.map((agent) => (
                 <DropdownMenuItem
                   key={agent.id}
@@ -779,17 +787,16 @@ export function AgentPanel() {
           {activeProject && (
             <button
               type="button"
-              disabled={isRunning || wsStatus !== "connected" || resettingSession}
+              disabled={
+                isRunning || wsStatus !== "connected" || resettingSession
+              }
               onClick={handleResetSession}
               aria-label="Reset ACP session"
               title="Reset session"
               className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
             >
               <RotateCcw
-                className={cn(
-                  "size-3.5",
-                  resettingSession && "animate-spin",
-                )}
+                className={cn("size-3.5", resettingSession && "animate-spin")}
                 aria-hidden="true"
               />
             </button>

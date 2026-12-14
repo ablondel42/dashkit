@@ -7,8 +7,8 @@ import {
   Plus,
   Undo2,
 } from "lucide-react";
-import { HoverScrollArea } from "@/components/cockpit/hover-scroll-area";
-import { StagedChangeRow } from "@/components/cockpit/review/staged-change-row";
+import { HoverScrollArea } from "@/components/layout/hover-scroll-area";
+import { StagedChangeRow } from "@/components/changes/staged-change-row";
 import { resolveExplorerFocusPlan } from "@/lib/canvas/focus";
 import { buildPreviewGraph } from "@/lib/layout/preview";
 import { readTrimmedString } from "@/lib/payload";
@@ -50,8 +50,9 @@ export function ReviewDiffPanel() {
   const [isDiscarding, setIsDiscarding] = useState(false);
   const [nestedExpanded, setNestedExpanded] = useState(false);
   const [rootsExpanded, setRootsExpanded] = useState(false);
-  const [bulkCommand, setBulkCommand] =
-    useState<StagedTreeBulkCommand | null>(null);
+  const [bulkCommand, setBulkCommand] = useState<StagedTreeBulkCommand | null>(
+    null,
+  );
 
   const stagedChanges = useMemo(() => projectStaged ?? [], [projectStaged]);
 
@@ -105,7 +106,11 @@ export function ReviewDiffPanel() {
         previewParentHasChildren: parentSet,
       };
     }
-    const preview = buildPreviewGraph(projectNodes, projectEdges, stagedChanges);
+    const preview = buildPreviewGraph(
+      projectNodes,
+      projectEdges,
+      stagedChanges,
+    );
     for (const node of preview.nodes) {
       if (node.ghostState === "deleted") continue;
       nodeMap.set(node.id, node);
@@ -120,8 +125,7 @@ export function ReviewDiffPanel() {
   }, [projectNodes, projectEdges, stagedChanges]);
 
   const tree = useMemo(
-    () =>
-      buildStagedChangeTree(projectNodes ?? [], nodeChanges, nodeNameById),
+    () => buildStagedChangeTree(projectNodes ?? [], nodeChanges, nodeNameById),
     [projectNodes, nodeChanges, nodeNameById],
   );
 
@@ -267,9 +271,15 @@ export function ReviewDiffPanel() {
               className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
             >
               {isApplying ? (
-                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                <Loader2
+                  className="size-3.5 animate-spin"
+                  aria-hidden="true"
+                />
               ) : (
-                <Plus className="size-4" aria-hidden="true" />
+                <Plus
+                  className="size-4"
+                  aria-hidden="true"
+                />
               )}
             </button>
 
@@ -282,9 +292,15 @@ export function ReviewDiffPanel() {
               className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
             >
               {isDiscarding ? (
-                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                <Loader2
+                  className="size-3.5 animate-spin"
+                  aria-hidden="true"
+                />
               ) : (
-                <Undo2 className="size-4" aria-hidden="true" />
+                <Undo2
+                  className="size-4"
+                  aria-hidden="true"
+                />
               )}
             </button>
 
@@ -301,9 +317,15 @@ export function ReviewDiffPanel() {
                 className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 {isAllExpanded ? (
-                  <ChevronsDownUp className="size-4" aria-hidden="true" />
+                  <ChevronsDownUp
+                    className="size-4"
+                    aria-hidden="true"
+                  />
                 ) : (
-                  <ChevronsUpDown className="size-4" aria-hidden="true" />
+                  <ChevronsUpDown
+                    className="size-4"
+                    aria-hidden="true"
+                  />
                 )}
               </button>
             )}

@@ -2,17 +2,17 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
-interface SingleLineTagsProps {
+interface TagsRowProps {
   tags: string[];
   isExpandedWidth?: boolean;
   className?: string;
 }
 
-export function SingleLineTags({
+export function TagsRow({
   tags,
   isExpandedWidth = false,
   className,
-}: SingleLineTagsProps) {
+}: TagsRowProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLDivElement>(null);
   const overflowRef = useRef<HTMLSpanElement>(null);
@@ -105,7 +105,11 @@ export function SingleLineTags({
         className="pointer-events-none invisible absolute top-0 left-0 flex flex-nowrap items-center gap-1 whitespace-nowrap"
       >
         {tags.map((tag) => (
-          <span key={tag} data-tag-measure="" className="inline-flex shrink-0">
+          <span
+            key={tag}
+            data-tag-measure=""
+            className="inline-flex shrink-0"
+          >
             <Badge
               variant="secondary"
               className="h-4 shrink-0 px-1.5 text-[10px] font-normal"
@@ -114,7 +118,10 @@ export function SingleLineTags({
             </Badge>
           </span>
         ))}
-        <span ref={overflowRef} className="inline-flex shrink-0">
+        <span
+          ref={overflowRef}
+          className="inline-flex shrink-0"
+        >
           <Badge
             variant="outline"
             className="h-4 shrink-0 px-1.5 text-[10px] font-normal"

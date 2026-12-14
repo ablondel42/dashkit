@@ -6,15 +6,15 @@ import {
   ReactFlowProvider,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { ArchTransitionLayer } from "@/components/cockpit/canvas/arch-transition-layer";
-import { CanvasControls } from "@/components/cockpit/canvas/canvas-controls";
+import { CanvasTransition } from "@/components/canvas/canvas-transition";
+import { CanvasControls } from "@/components/canvas/canvas-controls";
 import {
-  CanvasEmptyState,
+  CanvasEmpty,
   EmptyFlowGraphOverlay,
   EmptyProjectCanvasOverlay,
-} from "@/components/cockpit/canvas/canvas-empty-state";
-import { RoutedEdge } from "@/components/edges/routed-edge";
-import { CockpitNode } from "@/components/nodes/cockpit-node";
+} from "@/components/canvas/canvas-empty";
+import { RoutedEdge } from "@/components/canvas/routed-edge";
+import { CockpitNode } from "@/components/canvas/cockpit-node";
 import { useTheme } from "@/components/theme/theme-provider";
 import { CANVAS_FIT_VIEW_OPTIONS } from "@/constants/layout";
 import { useArchTransition } from "@/hooks/use-arch-transition";
@@ -39,7 +39,7 @@ const edgeTypes = {
   routed: RoutedEdge,
 };
 
-function CockpitCanvasInner() {
+function CanvasFlow() {
   const { theme } = useTheme();
 
   const activeProjectId = useCockpitStore(
@@ -257,22 +257,18 @@ function CockpitCanvasInner() {
     [runningNodeIds],
   );
 
-  const {
-    activePlan,
-    settledScope,
-    latestFrameRef,
-    handleTransitionComplete,
-  } = useArchTransition({
-    activeProjectId,
-    diagramView,
-    scopeKey: layoutState.scopeKey,
-    breadcrumbs: layoutState.breadcrumbs,
-    displayNodes: preDecoratedNodes,
-    displayEdges: preDecoratedEdges,
-    isLiveGeneration,
-    activeTransitionScopeKeyRef,
-    onCommitSettledScope: markArchScopeReady,
-  });
+  const { activePlan, settledScope, latestFrameRef, handleTransitionComplete } =
+    useArchTransition({
+      activeProjectId,
+      diagramView,
+      scopeKey: layoutState.scopeKey,
+      breadcrumbs: layoutState.breadcrumbs,
+      displayNodes: preDecoratedNodes,
+      displayEdges: preDecoratedEdges,
+      isLiveGeneration,
+      activeTransitionScopeKeyRef,
+      onCommitSettledScope: markArchScopeReady,
+    });
 
   const displayNodes = useMemo(() => {
     if (layoutState.projectId !== activeProjectId) {
@@ -350,7 +346,7 @@ function CockpitCanvasInner() {
       )}
     >
       {activeProjectId === null ? (
-        <CanvasEmptyState
+        <CanvasEmpty
           loading={loading}
           onCreateProject={() =>
             void createProject({ name: "Untitled Project" })
@@ -402,7 +398,7 @@ function CockpitCanvasInner() {
             />
           )}
           {activePlan && (
-            <ArchTransitionLayer
+            <CanvasTransition
               key={activePlan.id}
               plan={activePlan}
               latestFrameRef={latestFrameRef}
@@ -418,7 +414,7 @@ function CockpitCanvasInner() {
 export function CockpitCanvas() {
   return (
     <ReactFlowProvider>
-      <CockpitCanvasInner />
+      <CanvasFlow />
     </ReactFlowProvider>
   );
 }

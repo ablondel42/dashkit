@@ -1,8 +1,8 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import type { RefObject } from "react";
 import { useReactFlow } from "@xyflow/react";
-import { CockpitNodeCardContent } from "@/components/nodes/cockpit-node-card-content";
-import { DashedNodeBorder } from "@/components/nodes/dashed-node-border";
+import { CockpitNodeCardContent } from "@/components/canvas/cockpit-node-card-content";
+import { DashedNodeBorder } from "@/components/canvas/dashed-node-border";
 import {
   ANCESTOR_NODE_HEIGHT,
   ANCESTOR_NODE_WIDTH,
@@ -24,7 +24,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { CockpitFlowNode } from "@/types/canvas";
 
-interface ArchTransitionLayerProps {
+interface CanvasTransitionProps {
   plan: ArchTransitionPlan;
   latestFrameRef: RefObject<{
     plan: ArchTransitionPlan;
@@ -138,11 +138,11 @@ function renderCardReadOnlyContent(node: CockpitFlowNode) {
   );
 }
 
-export function ArchTransitionLayer({
+export function CanvasTransition({
   plan,
   latestFrameRef,
   onComplete,
-}: ArchTransitionLayerProps) {
+}: CanvasTransitionProps) {
   const { setViewport } = useReactFlow();
   const worldRef = useRef<HTMLDivElement | null>(null);
   const nodeRefs = useRef<Map<string, NodeDomRefs>>(new Map());

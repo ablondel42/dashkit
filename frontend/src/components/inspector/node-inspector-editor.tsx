@@ -1,6 +1,6 @@
-import { HoverScrollArea } from "@/components/cockpit/hover-scroll-area";
-import { NodeExplorer } from "@/components/cockpit/inspector/node-explorer";
-import { NodeSpecSection } from "@/components/cockpit/inspector/node-spec-section";
+import { HoverScrollArea } from "@/components/layout/hover-scroll-area";
+import { NodeExplorer } from "@/components/inspector-panel/node-explorer";
+import { NodeSpecSection } from "@/components/inspector-panel/node-spec-section";
 import { resolveExplorerFocusPlan } from "@/lib/canvas/focus";
 import { useCockpitStore } from "@/store/useCockpitStore";
 import type { GraphNode } from "@/types/cockpit";

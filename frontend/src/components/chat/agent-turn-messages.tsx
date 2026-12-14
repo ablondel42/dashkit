@@ -21,12 +21,12 @@ import {
   Maximize2,
   Undo2,
 } from "lucide-react";
-import { PlanSummaryCard } from "@/components/cockpit/agent/plan-card";
-import { QuestionCard } from "@/components/cockpit/agent/question-card";
-import { ReconciliationSummaryCard } from "@/components/cockpit/agent/reconciliation-card";
-import { HoverScrollArea } from "@/components/cockpit/hover-scroll-area";
-import { MarkdownContent } from "@/components/cockpit/markdown-content";
-import { ResponseInspectorDialog } from "@/components/cockpit/response-inspector-dialog";
+import { PlanSummaryCard } from "@/components/chat/plan-card";
+import { QuestionCard } from "@/components/chat/question-card";
+import { ReconciliationSummaryCard } from "@/components/chat/reconciliation-card";
+import { HoverScrollArea } from "@/components/layout/hover-scroll-area";
+import { MarkdownContent } from "@/components/chat/markdown-content";
+import { ResponseInspectorDialog } from "@/components/chat/response-inspector-dialog";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import {
   HoverCard,
@@ -147,7 +147,10 @@ export const ContextUsageIndicator = memo(function ContextUsageIndicator({
       usage.thoughtTokens != null;
     if (hasBreakdown) {
       if (usage.inputTokens != null) {
-        rows.push({ label: "Input", value: formatTokenCount(usage.inputTokens) });
+        rows.push({
+          label: "Input",
+          value: formatTokenCount(usage.inputTokens),
+        });
       }
       if (usage.outputTokens != null) {
         rows.push({
@@ -353,14 +356,11 @@ const ReasoningBody = memo(function ReasoningBody({
   const stickToBottomRef = useRef(true);
   const prevTextLengthRef = useRef(text.length);
 
-  const handleViewportScroll = useCallback(
-    (event: UIEvent<HTMLDivElement>) => {
-      const el = event.currentTarget;
-      stickToBottomRef.current =
-        el.scrollHeight - el.clientHeight - el.scrollTop <= 24;
-    },
-    [],
-  );
+  const handleViewportScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
+    const el = event.currentTarget;
+    stickToBottomRef.current =
+      el.scrollHeight - el.clientHeight - el.scrollTop <= 24;
+  }, []);
 
   useLayoutEffect(() => {
     const el = viewportRef.current;
@@ -472,8 +472,7 @@ const ToolCallDetails = memo(function ToolCallDetails({
     [hasOutput, rawOutput],
   );
   const isFinished = toolCall.status !== "running";
-  const isFailure =
-    toolCall.status === "error" || toolCall.status === "denied";
+  const isFailure = toolCall.status === "error" || toolCall.status === "denied";
 
   return (
     <>
@@ -854,7 +853,8 @@ const ResponseSummaryCard = memo(function ResponseSummaryCard({
   );
 });
 
-const LEADING_COMMAND_CHUNK_RE = /^(\s*)((?:\/(?:plan|grill-me)(?=\s|$)\s*)+)([\s\S]*)$/i;
+const LEADING_COMMAND_CHUNK_RE =
+  /^(\s*)((?:\/(?:plan|grill-me)(?=\s|$)\s*)+)([\s\S]*)$/i;
 const COMMAND_TOKEN_SPLIT_RE = /(\/(?:plan|grill-me))/gi;
 
 function UserPromptText({

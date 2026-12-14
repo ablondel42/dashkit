@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy, LoaderCircle, RotateCcw, X } from "lucide-react";
-import { HoverScrollArea } from "@/components/cockpit/hover-scroll-area";
-import { MarkdownContent } from "@/components/cockpit/markdown-content";
+import { HoverScrollArea } from "@/components/layout/hover-scroll-area";
+import { MarkdownContent } from "@/components/chat/markdown-content";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -93,7 +93,10 @@ export function ResponseInspectorDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+    >
       <DialogContent
         showCloseButton={false}
         className="flex h-[85vh] max-h-[85vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl lg:max-w-4xl"
@@ -182,7 +185,9 @@ export function ResponseInspectorDialog({
               variant="ghost"
               size="sm"
               onClick={() => void handleCopy()}
-              aria-label={plan ? "Copy plan markdown" : "Copy response markdown"}
+              aria-label={
+                plan ? "Copy plan markdown" : "Copy response markdown"
+              }
               className="gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
             >
               {copied ? (
@@ -216,7 +221,10 @@ export function ResponseInspectorDialog({
 
         <HoverScrollArea className="min-h-0 flex-1 overflow-hidden">
           <div className="min-w-0 p-5">
-            <MarkdownContent content={markdownContent} variant="reader" />
+            <MarkdownContent
+              content={markdownContent}
+              variant="reader"
+            />
           </div>
         </HoverScrollArea>
       </DialogContent>

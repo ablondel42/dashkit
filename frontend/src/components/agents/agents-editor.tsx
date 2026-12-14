@@ -4,8 +4,8 @@ import { Trash2, X } from "lucide-react";
 import {
   compileAgentPromptPreview,
   isAgentDraftDirty,
-} from "@/components/cockpit/agents/prompt-preview";
-import { HoverScrollArea } from "@/components/cockpit/hover-scroll-area";
+} from "@/components/agents-panel/prompt-preview";
+import { HoverScrollArea } from "@/components/layout/hover-scroll-area";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -269,7 +269,9 @@ export function AgentStudioEditor() {
             type="button"
             variant="default"
             size="sm"
-            disabled={!isDirty || agentSaving || agentDraft.name.trim().length === 0}
+            disabled={
+              !isDirty || agentSaving || agentDraft.name.trim().length === 0
+            }
             onClick={handleSave}
           >
             {agentSaving ? "Saving…" : "Save"}
@@ -282,7 +284,10 @@ export function AgentStudioEditor() {
             title="Back to canvas"
             className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
-            <X className="size-4" aria-hidden="true" />
+            <X
+              className="size-4"
+              aria-hidden="true"
+            />
           </button>
         </div>
       </div>
@@ -395,7 +400,10 @@ export function AgentStudioEditor() {
                     onClick={handleDeleteSkill}
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-destructive"
                   >
-                    <Trash2 className="size-3.5" aria-hidden="true" />
+                    <Trash2
+                      className="size-3.5"
+                      aria-hidden="true"
+                    />
                     <span>Delete skill</span>
                   </button>
                 </div>

@@ -1,8 +1,8 @@
-import { AgentsPanel } from "@/components/cockpit/agents/agents-panel";
-import { ConnectionsPanel } from "@/components/cockpit/connections-panel";
-import { NodeInspector } from "@/components/cockpit/node-inspector";
-import { PanelChartMenu } from "@/components/cockpit/panel-chart-menu";
-import { ReviewDiffPanel } from "@/components/cockpit/review-diff-panel";
+import { AgentsPanel } from "@/components/agents-panel/agents-panel";
+import { ConnectionsPanel } from "@/components/connections/connections-panel";
+import { NodeInspector } from "@/components/inspector/node-inspector";
+import { CanvasMenu } from "@/components/canvas/canvas-menu";
+import { ReviewDiffPanel } from "@/components/changes/review-diff-panel";
 import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
 import type { CockpitTab } from "@/types/cockpit";
@@ -25,7 +25,7 @@ export function SidePanel() {
           <h2 className="text-sm font-semibold text-foreground">
             {TAB_TITLES[activeTab]}
           </h2>
-          <PanelChartMenu
+          <CanvasMenu
             view={activeTab === "connections" ? "graph" : "architecture"}
           />
         </div>

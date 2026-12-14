@@ -4,7 +4,7 @@ import { Check, Trash2 } from "lucide-react";
 import {
   AppbarMenuContent,
   AppbarMenuTrigger,
-} from "@/components/cockpit/appbar-menu";
+} from "@/components/layout/appbar-menu";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -77,8 +77,14 @@ export function ProjectSelector() {
 
   return (
     <>
-      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-        <AppbarMenuTrigger type="button" aria-label="Project menu">
+      <DropdownMenu
+        open={menuOpen}
+        onOpenChange={setMenuOpen}
+      >
+        <AppbarMenuTrigger
+          type="button"
+          aria-label="Project menu"
+        >
           Project
         </AppbarMenuTrigger>
         <AppbarMenuContent className={projects.length > 0 ? "w-72" : "w-48"}>
@@ -154,7 +160,10 @@ export function ProjectSelector() {
         </AppbarMenuContent>
       </DropdownMenu>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      <Dialog
+        open={dialogOpen}
+        onOpenChange={setDialogOpen}
+      >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Create Architecture Project</DialogTitle>
@@ -162,7 +171,10 @@ export function ProjectSelector() {
               Starts with an empty canvas ready to prompt the agent.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleCreateSubmit} className="grid gap-4">
+          <form
+            onSubmit={handleCreateSubmit}
+            className="grid gap-4"
+          >
             <div className="grid gap-1.5">
               <label
                 htmlFor="new-project-name"
@@ -200,12 +212,18 @@ export function ProjectSelector() {
             <DialogFooter>
               <DialogClose
                 render={
-                  <Button type="button" variant="outline">
+                  <Button
+                    type="button"
+                    variant="outline"
+                  >
                     Cancel
                   </Button>
                 }
               />
-              <Button type="submit" disabled={submitting}>
+              <Button
+                type="submit"
+                disabled={submitting}
+              >
                 {submitting ? "Creating..." : "Create Project"}
               </Button>
             </DialogFooter>

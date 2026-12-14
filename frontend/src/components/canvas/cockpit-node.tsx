@@ -2,9 +2,9 @@ import { memo } from "react";
 import type { CSSProperties, MouseEvent } from "react";
 import { Handle, Position } from "@xyflow/react";
 import type { NodeProps } from "@xyflow/react";
-import { BaseNode } from "@/components/base/base-node";
-import { CockpitNodeCardContent } from "@/components/nodes/cockpit-node-card-content";
-import { DashedNodeBorder } from "@/components/nodes/dashed-node-border";
+import { BaseNode } from "@/components/canvas/base-node";
+import { CockpitNodeCardContent } from "@/components/canvas/cockpit-node-card-content";
+import { DashedNodeBorder } from "@/components/canvas/dashed-node-border";
 import {
   getCockpitCardFrameClasses,
   getCockpitGhostBorderStrokeClass,

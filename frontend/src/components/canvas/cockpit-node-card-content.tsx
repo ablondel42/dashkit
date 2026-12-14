@@ -4,8 +4,8 @@ import {
   BaseNodeContent,
   BaseNodeHeader,
   BaseNodeHeaderTitle,
-} from "@/components/base/base-node";
-import { SingleLineTags } from "@/components/nodes/single-line-tags";
+} from "@/components/canvas/base-node";
+import { TagsRow } from "@/components/canvas/tags-row";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import type { GhostDiffKind, GraphNode } from "@/types/cockpit";
@@ -95,7 +95,10 @@ export function CockpitNodeCardContent({
           )}
 
           {ghostState === "deleted" && (
-            <Badge variant="destructive" className="h-4 px-1.5 text-[10px]">
+            <Badge
+              variant="destructive"
+              className="h-4 px-1.5 text-[10px]"
+            >
               Remove?
             </Badge>
           )}
@@ -133,7 +136,7 @@ export function CockpitNodeCardContent({
 
           {node.tags.length > 0 && (
             <div className="flex h-5 shrink-0 items-center justify-between gap-2">
-              <SingleLineTags
+              <TagsRow
                 tags={node.tags}
                 isExpandedWidth={isRootCard}
                 className="min-w-0 flex-1"

@@ -1,5 +1,5 @@
 import { Menubar } from "@base-ui/react/menubar";
-import { ProjectSelector } from "@/components/cockpit/project-selector";
+import { ProjectSelector } from "@/components/layout/project-selector";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
@@ -126,7 +126,10 @@ export function ProjectHeader() {
                 : "text-muted-foreground hover:text-foreground",
             )}
           >
-            <PanelToggleIcon panel={panel} open={open} />
+            <PanelToggleIcon
+              panel={panel}
+              open={open}
+            />
           </Button>
         ))}
       </div>

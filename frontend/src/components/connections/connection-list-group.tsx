@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import { ConnectionChainRow } from "@/components/cockpit/inspector/connection-chain-row";
+import { ConnectionChainRow } from "@/components/connections/connection-chain-row";
 import {
   Collapsible,
   CollapsibleContent,
@@ -33,7 +33,11 @@ export function ConnectionListGroup({
   if (edges.length === 0) return null;
 
   return (
-    <Collapsible open={open} onOpenChange={onOpenChange} className="space-y-1.5">
+    <Collapsible
+      open={open}
+      onOpenChange={onOpenChange}
+      className="space-y-1.5"
+    >
       <CollapsibleTrigger className="group/dir-trigger flex w-full cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left text-[10px] font-medium uppercase tracking-wider text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground">
         <ChevronRight className="size-3 shrink-0 transition-transform duration-150 group-aria-expanded/dir-trigger:rotate-90" />
         <span>{direction === "outgoing" ? "Outgoing" : "Incoming"}</span>

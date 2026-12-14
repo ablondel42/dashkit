@@ -1,15 +1,12 @@
 import { GraphPath, Loader2, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-interface CanvasEmptyStateProps {
+interface CanvasEmptyProps {
   loading: boolean;
   onCreateProject: () => void;
 }
 
-export function CanvasEmptyState({
-  loading,
-  onCreateProject,
-}: CanvasEmptyStateProps) {
+export function CanvasEmpty({ loading, onCreateProject }: CanvasEmptyProps) {
   return (
     <div className="flex h-full w-full flex-col items-center justify-center p-8 text-center">
       <div className="flex max-w-sm flex-col items-center gap-4 rounded-xl border border-border bg-card p-6 shadow-xs">

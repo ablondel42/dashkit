@@ -12,11 +12,11 @@ import { cn } from "@/lib/utils";
 import { useCockpitStore } from "@/store/useCockpitStore";
 import type { DiagramViewId } from "@/types/cockpit";
 
-interface PanelChartMenuProps {
+interface CanvasMenuProps {
   view: DiagramViewId;
 }
 
-export function PanelChartMenu({ view }: PanelChartMenuProps) {
+export function CanvasMenu({ view }: CanvasMenuProps) {
   const activeProjectId = useCockpitStore(
     (state) => state.activeProject?.id ?? null,
   );
@@ -88,7 +88,10 @@ export function PanelChartMenu({ view }: PanelChartMenuProps) {
         title="Chart options"
         className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-40"
       >
-        <SlidersHorizontal className="size-4" aria-hidden="true" />
+        <SlidersHorizontal
+          className="size-4"
+          aria-hidden="true"
+        />
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"

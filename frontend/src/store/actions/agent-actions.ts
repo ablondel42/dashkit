@@ -1,4 +1,4 @@
-import { cloneAgentDefinition } from "@/components/cockpit/agents/prompt-preview";
+import { cloneAgentDefinition } from "@/components/agents-panel/prompt-preview";
 import * as api from "@/lib/api";
 import { toErrorMessage, upsertProjectSummary } from "@/store/helpers";
 import type { AgentDefinition } from "@/types/agents";

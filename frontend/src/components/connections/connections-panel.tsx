@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { GraphPath } from "lucide-react";
-import { HoverScrollArea } from "@/components/cockpit/hover-scroll-area";
-import { ConnectionChainRow } from "@/components/cockpit/inspector/connection-chain-row";
-import { ConnectionListGroup } from "@/components/cockpit/inspector/connection-list-group";
+import { HoverScrollArea } from "@/components/layout/hover-scroll-area";
+import { ConnectionChainRow } from "@/components/connections/connection-chain-row";
+import { ConnectionListGroup } from "@/components/connections/connection-list-group";
 import { Badge } from "@/components/ui/badge";
 import { useSelectedNode } from "@/hooks/use-selected-node";
 import { buildConnectionGraphIndex } from "@/lib/connection-chains";

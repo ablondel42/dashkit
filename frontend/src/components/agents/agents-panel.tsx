@@ -4,8 +4,8 @@ import { ChevronRight, MoreHorizontal, Plus } from "lucide-react";
 import {
   isAgentDraftDirty,
   makeUniqueSkillId,
-} from "@/components/cockpit/agents/prompt-preview";
-import { HoverScrollArea } from "@/components/cockpit/hover-scroll-area";
+} from "@/components/agents-panel/prompt-preview";
+import { HoverScrollArea } from "@/components/layout/hover-scroll-area";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -174,7 +174,9 @@ export function AgentsPanel() {
     }));
   };
 
-  const handleStopSwitchPropagation = (event: MouseEvent<HTMLElement>): void => {
+  const handleStopSwitchPropagation = (
+    event: MouseEvent<HTMLElement>,
+  ): void => {
     event.stopPropagation();
   };
 
@@ -189,7 +191,10 @@ export function AgentsPanel() {
           title="New agent"
           className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         >
-          <Plus className="size-4" aria-hidden="true" />
+          <Plus
+            className="size-4"
+            aria-hidden="true"
+          />
         </button>
       </div>
 
@@ -210,7 +215,10 @@ export function AgentsPanel() {
               isSelected && agentDraft ? agentDraft.name : agent.name;
 
             return (
-              <div key={agent.id} className="space-y-0.5">
+              <div
+                key={agent.id}
+                className="space-y-0.5"
+              >
                 <div
                   className={cn(
                     "group flex items-center gap-1 rounded-md px-1 py-1 transition-colors",
@@ -254,9 +262,16 @@ export function AgentsPanel() {
                       aria-label={`Actions for ${agent.name}`}
                       className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100 data-popup-open:opacity-100"
                     >
-                      <MoreHorizontal className="size-3.5" aria-hidden="true" />
+                      <MoreHorizontal
+                        className="size-3.5"
+                        aria-hidden="true"
+                      />
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" side="bottom" sideOffset={4}>
+                    <DropdownMenuContent
+                      align="end"
+                      side="bottom"
+                      sideOffset={4}
+                    >
                       <DropdownMenuItem
                         onClick={() =>
                           runWithUnsavedGuard({
@@ -313,7 +328,10 @@ export function AgentsPanel() {
                             title="Add skill"
                             className="flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                           >
-                            <Plus className="size-3.5" aria-hidden="true" />
+                            <Plus
+                              className="size-3.5"
+                              aria-hidden="true"
+                            />
                           </button>
                         </div>
 

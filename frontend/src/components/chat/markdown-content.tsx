@@ -132,7 +132,9 @@ function buildMarkdownComponents(variant: "compact" | "reader"): Components {
       <pre
         className={cn(
           "my-2 max-w-full overflow-x-auto rounded-md border border-border bg-muted/50 font-mono text-foreground/90",
-          isReader ? "p-3 text-xs leading-relaxed" : "p-2 text-[11px] leading-relaxed",
+          isReader
+            ? "p-3 text-xs leading-relaxed"
+            : "p-2 text-[11px] leading-relaxed",
         )}
       >
         {children}
@@ -141,7 +143,7 @@ function buildMarkdownComponents(variant: "compact" | "reader"): Components {
     code: ({ className, children }) => (
       <code
         className={cn(
-          "rounded bg-muted px-1 py-0.5 font-mono text-[0.9em] text-foreground [pre_&]:rounded-none [pre_&]:bg-transparent [pre_&]:p-0 [pre_&]:text-inherit",
+          "rounded bg-muted px-1 py-0.5 font-mono text-[0.9em] text-foreground in-[pre]:rounded-none in-[pre]:bg-transparent in-[pre]:p-0 in-[pre]:text-inherit",
           className,
         )}
       >
@@ -175,7 +177,7 @@ function MarkdownContentInner({
   return (
     <div
       className={cn(
-        "min-w-0 max-w-full break-words text-foreground",
+        "min-w-0 max-w-full wrap-break-word text-foreground",
         variant === "reader"
           ? "space-y-3 text-sm leading-relaxed"
           : "space-y-2 text-xs leading-relaxed",
@@ -184,7 +186,9 @@ function MarkdownContentInner({
     >
       <Markdown
         remarkPlugins={REMARK_PLUGINS}
-        components={variant === "reader" ? READER_COMPONENTS : COMPACT_COMPONENTS}
+        components={
+          variant === "reader" ? READER_COMPONENTS : COMPACT_COMPONENTS
+        }
       >
         {content}
       </Markdown>
