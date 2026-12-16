@@ -1,10 +1,7 @@
 import { useMemo, useState } from "react";
 import type { MouseEvent } from "react";
 import { ChevronRight, MoreHorizontal, Plus } from "lucide-react";
-import {
-  isAgentDraftDirty,
-  makeUniqueSkillId,
-} from "@/components/agents/prompt-preview";
+import { isAgentDraftDirty, makeUniqueSkillId } from "@/lib/prompt-preview";
 import { HoverScrollArea } from "@/components/layout/hover-scroll-area";
 import { Button } from "@/components/ui/button";
 import {
