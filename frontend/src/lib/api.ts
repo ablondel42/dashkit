@@ -1,23 +1,24 @@
 import type {
-  AgentDefinition,
+  Agent,
   CreateAgentInput,
   DeleteAgentResponse,
   ResetSessionResponse,
   UpdateAgentInput,
 } from "@/types/agents";
+import type { ApplyChangesResponse, ChangeStatus } from "@/types/changes";
 import type {
-  ApplyStagedResponse,
   CreateProjectInput,
   DeleteProjectResponse,
   Project,
   ProjectSummary,
-  StagedStatus,
   UpdateNodeInput,
   UpdateProjectInput,
+} from "@/types/project";
+import type {
   WsClientCommand,
   WsConnectionStatus,
   WsServerEvent,
-} from "@/types/cockpit";
+} from "@/types/ws";
 
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 25_000;
 const DEFAULT_INITIAL_RECONNECT_DELAY_MS = 500;
@@ -137,19 +138,19 @@ export function resetProjectSession(
   );
 }
 
-export async function listAgents(): Promise<AgentDefinition[]> {
-  const data = await requestJson<{ agents: AgentDefinition[] }>("/api/agents");
+export async function listAgents(): Promise<Agent[]> {
+  const data = await requestJson<{ agents: Agent[] }>("/api/agents");
   return data.agents;
 }
 
-export function getAgent(agentId: string): Promise<AgentDefinition> {
-  return requestJson<AgentDefinition>(
+export function getAgent(agentId: string): Promise<Agent> {
+  return requestJson<Agent>(
     `/api/agents/${encodeURIComponent(agentId)}`,
   );
 }
 
-export function createAgent(input: CreateAgentInput): Promise<AgentDefinition> {
-  return requestJson<AgentDefinition>("/api/agents", {
+export function createAgent(input: CreateAgentInput): Promise<Agent> {
+  return requestJson<Agent>("/api/agents", {
     method: "POST",
     body: JSON.stringify(input),
   });
@@ -158,8 +159,8 @@ export function createAgent(input: CreateAgentInput): Promise<AgentDefinition> {
 export function updateAgent(
   agentId: string,
   input: UpdateAgentInput,
-): Promise<AgentDefinition> {
-  return requestJson<AgentDefinition>(
+): Promise<Agent> {
+  return requestJson<Agent>(
     `/api/agents/${encodeURIComponent(agentId)}`,
     {
       method: "PUT",
@@ -171,8 +172,8 @@ export function updateAgent(
 export function duplicateAgent(
   agentId: string,
   name?: string,
-): Promise<AgentDefinition> {
-  return requestJson<AgentDefinition>(
+): Promise<Agent> {
+  return requestJson<Agent>(
     `/api/agents/${encodeURIComponent(agentId)}/duplicate`,
     {
       method: "POST",
@@ -190,8 +191,8 @@ export function deleteAgent(agentId: string): Promise<DeleteAgentResponse> {
   );
 }
 
-export function resetAgent(agentId: string): Promise<AgentDefinition> {
-  return requestJson<AgentDefinition>(
+export function resetAgent(agentId: string): Promise<Agent> {
+  return requestJson<Agent>(
     `/api/agents/${encodeURIComponent(agentId)}/reset`,
     {
       method: "POST",
@@ -213,13 +214,13 @@ export function updateNode(
   );
 }
 
-export function setStagedChangeStatus(
+export function setChangeStatus(
   projectId: string,
   changeId: string,
-  status: StagedStatus,
+  status: ChangeStatus,
 ): Promise<Project> {
   return requestJson<Project>(
-    `${projectPath(projectId)}/staging/${encodeURIComponent(changeId)}`,
+    `${projectPath(projectId)}/changes/${encodeURIComponent(changeId)}`,
     {
       method: "PATCH",
       body: JSON.stringify({ status }),
@@ -227,35 +228,35 @@ export function setStagedChangeStatus(
   );
 }
 
-export function setStagedChangesStatus(
+export function setChangesStatus(
   projectId: string,
   changeIds: string[],
-  status: StagedStatus,
+  status: ChangeStatus,
 ): Promise<Project> {
-  return requestJson<Project>(`${projectPath(projectId)}/staging/status`, {
+  return requestJson<Project>(`${projectPath(projectId)}/changes/status`, {
     method: "PATCH",
     body: JSON.stringify({ changeIds, status }),
   });
 }
 
-export function acceptStagedChange(
+export function acceptChange(
   projectId: string,
   changeId: string,
-): Promise<ApplyStagedResponse> {
-  return requestJson<ApplyStagedResponse>(
-    `${projectPath(projectId)}/staging/${encodeURIComponent(changeId)}/accept`,
+): Promise<ApplyChangesResponse> {
+  return requestJson<ApplyChangesResponse>(
+    `${projectPath(projectId)}/changes/${encodeURIComponent(changeId)}/accept`,
     {
       method: "POST",
     },
   );
 }
 
-export function acceptStagedChanges(
+export function acceptChanges(
   projectId: string,
   changeIds: string[],
-): Promise<ApplyStagedResponse> {
-  return requestJson<ApplyStagedResponse>(
-    `${projectPath(projectId)}/staging/accept`,
+): Promise<ApplyChangesResponse> {
+  return requestJson<ApplyChangesResponse>(
+    `${projectPath(projectId)}/changes/accept`,
     {
       method: "POST",
       body: JSON.stringify({ changeIds }),
@@ -263,11 +264,11 @@ export function acceptStagedChanges(
   );
 }
 
-export function applyStagedChanges(
+export function applyChanges(
   projectId: string,
-): Promise<ApplyStagedResponse> {
-  return requestJson<ApplyStagedResponse>(
-    `${projectPath(projectId)}/staging/apply`,
+): Promise<ApplyChangesResponse> {
+  return requestJson<ApplyChangesResponse>(
+    `${projectPath(projectId)}/changes/apply`,
     {
       method: "POST",
       body: JSON.stringify({ mode: "all_non_rejected" }),
@@ -275,18 +276,18 @@ export function applyStagedChanges(
   );
 }
 
-export function discardStagedChanges(projectId: string): Promise<Project> {
-  return requestJson<Project>(`${projectPath(projectId)}/staging/discard`, {
+export function discardChanges(projectId: string): Promise<Project> {
+  return requestJson<Project>(`${projectPath(projectId)}/changes/discard`, {
     method: "POST",
   });
 }
 
-export function revertPrompt(
+export function revertMessage(
   projectId: string,
-  entryId: string,
+  messageId: string,
 ): Promise<Project> {
   return requestJson<Project>(
-    `${projectPath(projectId)}/prompts/${encodeURIComponent(entryId)}/revert`,
+    `${projectPath(projectId)}/messages/${encodeURIComponent(messageId)}/revert`,
     {
       method: "POST",
     },
@@ -314,8 +315,8 @@ export function exitPlanMode(projectId: string): Promise<Project> {
 export function applyReconciliation(
   projectId: string,
   reconciliationId: string,
-): Promise<ApplyStagedResponse> {
-  return requestJson<ApplyStagedResponse>(
+): Promise<ApplyChangesResponse> {
+  return requestJson<ApplyChangesResponse>(
     `${projectPath(projectId)}/reconciliation/${encodeURIComponent(reconciliationId)}/apply`,
     {
       method: "POST",
@@ -335,7 +336,7 @@ export function revertReconciliation(
   );
 }
 
-interface CockpitSocketOptions {
+interface WorkspaceSocketOptions {
   projectId: string;
   onEvent: (event: WsServerEvent) => void;
   onStatusChange?: (status: WsConnectionStatus) => void;
@@ -357,7 +358,7 @@ function isWsServerEvent(value: unknown): value is WsServerEvent {
   );
 }
 
-export class CockpitSocket {
+export class WorkspaceSocket {
   private readonly projectId: string;
   private readonly onEvent: (event: WsServerEvent) => void;
   private readonly onStatusChange?: (status: WsConnectionStatus) => void;
@@ -372,7 +373,7 @@ export class CockpitSocket {
   private closed = false;
   private status: WsConnectionStatus = "disconnected";
 
-  constructor(options: CockpitSocketOptions) {
+  constructor(options: WorkspaceSocketOptions) {
     this.projectId = options.projectId;
     this.onEvent = options.onEvent;
     this.onStatusChange = options.onStatusChange;

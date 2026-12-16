@@ -8,11 +8,11 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group";
 import { cn } from "@/lib/utils";
-import type { QuestionAnswer, QuestionItem } from "@/types/cockpit";
+import type { QuestionAnswer, Question } from "@/types/chat";
 
 interface QuestionCardProps {
   entryId: string;
-  questions: QuestionItem[];
+  questions: Question[];
   questionAnswers?: QuestionAnswer[];
   interactive: boolean;
   onSubmit: (
@@ -23,7 +23,7 @@ interface QuestionCardProps {
 }
 
 function formatAnswersPrompt(
-  questions: QuestionItem[],
+  questions: Question[],
   answers: QuestionAnswer[],
 ): string {
   if (questions.length === 1 && answers.length === 1) {
@@ -82,7 +82,7 @@ export const QuestionCard = memo(function QuestionCard({
     }));
   };
 
-  const handleOptionClick = (q: QuestionItem, optionRaw: string): void => {
+  const handleOptionClick = (q: Question, optionRaw: string): void => {
     if (!interactive || hasRecordedAnswers) return;
     if (isSingleQuickPick) {
       const answers: QuestionAnswer[] = [
@@ -106,7 +106,7 @@ export const QuestionCard = memo(function QuestionCard({
     });
   };
 
-  const handleOtherSubmitSingle = (q: QuestionItem): void => {
+  const handleOtherSubmitSingle = (q: Question): void => {
     if (!interactive || hasRecordedAnswers) return;
     const text = getDraft(q.id).other.trim();
     if (!text) return;

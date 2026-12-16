@@ -82,13 +82,13 @@ export function EmptyProjectCanvasOverlay({
   );
 }
 
-interface EmptyFlowGraphOverlayProps {
+interface EmptyConnectionsOverlayProps {
   onSwitchToComponents: () => void;
 }
 
-export function EmptyFlowGraphOverlay({
+export function EmptyConnectionsOverlay({
   onSwitchToComponents,
-}: EmptyFlowGraphOverlayProps) {
+}: EmptyConnectionsOverlayProps) {
   return (
     <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6">
       <div className="pointer-events-auto flex max-w-xs flex-col items-center gap-3 rounded-xl border border-border/80 bg-card/90 p-5 text-center shadow-xs backdrop-blur-xs">

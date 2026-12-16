@@ -212,8 +212,8 @@
   --dashkit-scroll-fade-end-alpha: 0.35;
 }
 
-.dashkit-arch-transitioning .react-flow__nodes,
-.dashkit-arch-transitioning .react-flow__edges {
+.dashkit-hierarchy-transitioning .react-flow__nodes,
+.dashkit-hierarchy-transitioning .react-flow__edges {
   opacity: 0 !important;
   pointer-events: none !important;
 }

@@ -285,8 +285,8 @@ class MockACPAgent:
                     session_id=session_id,
                     tool_call=ToolCallUpdate(
                         tool_call_id=f"tc-stage-denied-{session.turn_count}",
-                        name="dashkit:stage_create_node",
-                        title="stage_create_node",
+                        name="dashkit:create_node",
+                        title="create_node",
                         kind="other",
                         status="pending",
                         raw_input={"name": "Blocked Node"},
@@ -299,7 +299,7 @@ class MockACPAgent:
                 if perm.outcome.outcome != "cancelled" and (
                     getattr(perm.outcome, "option_id", None) == "allow"
                 ):
-                    raise RuntimeError("Expected stage_create_node denial during Plan mode")
+                    raise RuntimeError("Expected create_node denial during Plan mode")
 
             if is_reconcile_mode and "pure_question" in text:
                 summary = (
@@ -311,7 +311,7 @@ class MockACPAgent:
                     session_id,
                     mcp_session,
                     f"tc-rec-upd-{session.turn_count}",
-                    "stage_update_node",
+                    "update_node",
                     {
                         "node_id": "api-gateway",
                         "description": "Updated API Gateway with rate limits",
@@ -343,7 +343,7 @@ class MockACPAgent:
             elif is_reconcile_mode and "reconcile_unstage" in text:
                 auth_chg_ids = [
                     c["id"]
-                    for c in graph.get("stagedChanges", [])
+                    for c in graph.get("pendingChanges", [])
                     if c.get("op") == "update_node" and c.get("targetId") == "auth-service"
                 ]
                 if auth_chg_ids:
@@ -351,7 +351,7 @@ class MockACPAgent:
                         session_id,
                         mcp_session,
                         f"tc-rec-unstage-{session.turn_count}",
-                        "unstage_changes",
+                        "discard_changes",
                         {"change_ids": auth_chg_ids},
                     )
                 saved_rec = await self._call_tracked_mcp_tool(
@@ -374,7 +374,7 @@ class MockACPAgent:
                     session_id,
                     mcp_session,
                     f"tc-rec-auth-{session.turn_count}",
-                    "stage_update_node",
+                    "update_node",
                     {
                         "node_id": "auth-service",
                         "description": "Auth Service enforcing rate-limit JWT claims",
@@ -460,7 +460,7 @@ class MockACPAgent:
                     session_id,
                     mcp_session,
                     f"tc-refine-{session.turn_count}",
-                    "stage_update_node",
+                    "update_node",
                     {
                         "node_id": focused_id,
                         "description": "Refined API gateway before acceptance",
@@ -483,7 +483,7 @@ class MockACPAgent:
                     session_id,
                     mcp_session,
                     f"tc-create-sub-{session.turn_count}",
-                    "stage_create_node",
+                    "create_node",
                     {
                         "node_id": sub_id,
                         "name": "Metrics Strip",
@@ -504,7 +504,7 @@ class MockACPAgent:
                         session_id,
                         mcp_session,
                         f"tc-create-root-{session.turn_count}",
-                        "stage_create_node",
+                        "create_node",
                         {
                             "node_id": "react-dashboard",
                             "name": "React Dashboard",
@@ -526,7 +526,7 @@ class MockACPAgent:
                     session_id,
                     mcp_session,
                     f"tc-create-1-{session.turn_count}",
-                    "stage_create_node",
+                    "create_node",
                     {
                         "node_id": api_id,
                         "name": "API Gateway",
@@ -541,7 +541,7 @@ class MockACPAgent:
                     session_id,
                     mcp_session,
                     f"tc-create-2-{session.turn_count}",
-                    "stage_create_node",
+                    "create_node",
                     {
                         "node_id": auth_id,
                         "name": "Auth Service",
@@ -556,12 +556,12 @@ class MockACPAgent:
                     session_id,
                     mcp_session,
                     f"tc-connect-{session.turn_count}",
-                    "stage_connect_nodes",
+                    "connect_nodes",
                     {
                         "source_id": created_api["nodeId"],
                         "target_id": created_auth["nodeId"],
                         "label": "validates tokens",
-                        "kind": "relation",
+                        "kind": "connection",
                         "summary": "Connect API Gateway to Auth Service",
                     },
                 )

@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import type { PanelSize } from "react-resizable-panels";
 import { ActivityBar } from "@/components/layout/activity-bar";
-import { AgentPanel } from "@/components/chat/agent-message-list";
-import { AgentStudioEditor } from "@/components/agents/agents-editor";
+import { ChatPanel } from "@/components/chat/chat-panel";
+import { AgentEditor } from "@/components/agents/agent-editor";
 import { BottomPanel } from "@/components/layout/bottom-panel";
-import { CockpitCanvas } from "@/components/canvas/canvas-flow";
+import { Canvas } from "@/components/canvas/canvas";
 import { SidePanel } from "@/components/layout/side-panel";
 import {
   ResizableHandle,
@@ -13,8 +13,8 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
 import { cn } from "@/lib/utils";
-import { useCockpitStore } from "@/store/useCockpitStore";
-import type { CockpitTab } from "@/types/cockpit";
+import { useWorkspaceStore } from "@/store/use-workspace-store";
+import type { SidebarTab } from "@/types/store";
 
 const RIGHT_PANEL_MIN_WIDTH_PX = 400;
 const ACTIVITY_BAR_WIDTH_PX = 48;
@@ -24,29 +24,29 @@ const BOTTOM_PANEL_MIN_HEIGHT_PX = 200;
 const PANEL_TRANSITION_CLEANUP_MS = 260;
 
 export function Workspace() {
-  const activeProject = useCockpitStore((state) => state.activeProject);
-  const loading = useCockpitStore((state) => state.loading);
-  const expandNodePanelsRequestId = useCockpitStore(
+  const activeProject = useWorkspaceStore((state) => state.activeProject);
+  const loading = useWorkspaceStore((state) => state.loading);
+  const expandNodePanelsRequestId = useWorkspaceStore(
     (state) => state.expandNodePanelsRequestId,
   );
-  const focusPromptRequestId = useCockpitStore(
-    (state) => state.focusPromptRequestId,
+  const focusChatRequestId = useWorkspaceStore(
+    (state) => state.focusChatRequestId,
   );
-  const panelToggleRequest = useCockpitStore(
+  const panelToggleRequest = useWorkspaceStore(
     (state) => state.panelToggleRequest,
   );
-  const setLeftPanelOpen = useCockpitStore((state) => state.setLeftPanelOpen);
-  const setBottomPanelOpen = useCockpitStore(
+  const setLeftPanelOpen = useWorkspaceStore((state) => state.setLeftPanelOpen);
+  const setBottomPanelOpen = useWorkspaceStore(
     (state) => state.setBottomPanelOpen,
   );
-  const setRightPanelOpen = useCockpitStore((state) => state.setRightPanelOpen);
-  const activeTab = useCockpitStore((state) => state.activeTab);
-  const agentEditorOpen = useCockpitStore((state) => state.agentEditorOpen);
-  const setActiveTab = useCockpitStore((state) => state.setActiveTab);
-  const setAgentEditorOpen = useCockpitStore(
+  const setRightPanelOpen = useWorkspaceStore((state) => state.setRightPanelOpen);
+  const activeTab = useWorkspaceStore((state) => state.activeTab);
+  const agentEditorOpen = useWorkspaceStore((state) => state.agentEditorOpen);
+  const setActiveTab = useWorkspaceStore((state) => state.setActiveTab);
+  const setAgentEditorOpen = useWorkspaceStore(
     (state) => state.setAgentEditorOpen,
   );
-  const setDiagramView = useCockpitStore((state) => state.setDiagramView);
+  const setCanvasView = useWorkspaceStore((state) => state.setCanvasView);
 
   const horizontalLayout = useDefaultLayout({
     id: "dashkit-workspace-horizontal-v2",
@@ -85,7 +85,7 @@ export function Workspace() {
   const initialBottomCollapsedRef = useRef(bottomCollapsed);
   const initialRightCollapsedRef = useRef(rightCollapsed);
   const lastExpandRequestRef = useRef(expandNodePanelsRequestId);
-  const lastFocusPromptRequestRef = useRef(focusPromptRequestId);
+  const lastFocusPromptRequestRef = useRef(focusChatRequestId);
   const lastToggleSeqRef = useRef(panelToggleRequest?.seq ?? 0);
   const lastHandledEmptyCheckKeyRef = useRef<string | null>(null);
   const hasLoadedOnceRef = useRef(false);
@@ -94,7 +94,7 @@ export function Workspace() {
   const isProjectEmpty =
     activeProject !== null &&
     activeProject.nodes.length === 0 &&
-    activeProject.stagedChanges.every((change) => change.status === "rejected");
+    activeProject.pendingChanges.every((change) => change.status === "rejected");
 
   const cancelPanelTransition = useCallback(
     (axis: "horizontal" | "vertical") => {
@@ -235,14 +235,14 @@ export function Workspace() {
   ]);
 
   useEffect(() => {
-    if (focusPromptRequestId === lastFocusPromptRequestRef.current) return;
-    lastFocusPromptRequestRef.current = focusPromptRequestId;
+    if (focusChatRequestId === lastFocusPromptRequestRef.current) return;
+    lastFocusPromptRequestRef.current = focusChatRequestId;
 
     if (rightPanelRef.current?.isCollapsed()) {
       beginPanelTransition("horizontal");
       rightPanelRef.current.expand();
     }
-  }, [beginPanelTransition, focusPromptRequestId, rightPanelRef]);
+  }, [beginPanelTransition, focusChatRequestId, rightPanelRef]);
 
   useEffect(() => {
     if (
@@ -308,16 +308,16 @@ export function Workspace() {
   );
 
   const handleActivityBarSelect = useCallback(
-    (tab: CockpitTab) => {
-      const syncViewForTab = (nextTab: CockpitTab) => {
+    (tab: SidebarTab) => {
+      const syncViewForTab = (nextTab: SidebarTab) => {
         if (nextTab === "agents") {
           setAgentEditorOpen(true);
         } else {
           setAgentEditorOpen(false);
-          if (nextTab === "inspector") {
-            setDiagramView("architecture");
+          if (nextTab === "hierarchy") {
+            setCanvasView("hierarchy");
           } else if (nextTab === "connections") {
-            setDiagramView("graph");
+            setCanvasView("connections");
           }
         }
       };
@@ -347,7 +347,7 @@ export function Workspace() {
       leftPanelRef,
       setActiveTab,
       setAgentEditorOpen,
-      setDiagramView,
+      setCanvasView,
     ],
   );
 
@@ -423,9 +423,9 @@ export function Workspace() {
             >
               <main className="relative h-full min-h-0 w-full min-w-0 overflow-hidden">
                 {activeTab === "agents" && agentEditorOpen ? (
-                  <AgentStudioEditor />
+                  <AgentEditor />
                 ) : (
-                  <CockpitCanvas />
+                  <Canvas />
                 )}
               </main>
             </ResizablePanel>
@@ -496,7 +496,7 @@ export function Workspace() {
                   : "invisible pointer-events-none"),
             )}
           >
-            <AgentPanel />
+            <ChatPanel />
           </div>
         </ResizablePanel>
       </ResizablePanelGroup>

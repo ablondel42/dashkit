@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { MouseEvent } from "react";
 import { ChevronRight, MoreHorizontal, Plus } from "lucide-react";
-import { isAgentDraftDirty, makeUniqueSkillId } from "@/lib/prompt-preview";
+import { isAgentDraftDirty, makeUniqueSkillId } from "@/lib/agents";
 import { HoverScrollArea } from "@/components/layout/hover-scroll-area";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,8 +20,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
-import { useCockpitStore } from "@/store/useCockpitStore";
-import type { AgentDefinition, AgentEditorSection } from "@/types/agents";
+import { useWorkspaceStore } from "@/store/use-workspace-store";
+import type { Agent, AgentEditorSection } from "@/types/agents";
 
 const MODE_ITEMS: ReadonlyArray<{
   section: Extract<
@@ -41,7 +41,7 @@ type PendingGuardAction =
   | { type: "create" }
   | { type: "duplicate"; agentId: string };
 
-function nextNewAgentName(agents: AgentDefinition[]): string {
+function nextNewAgentName(agents: Agent[]): string {
   const names = new Set(agents.map((item) => item.name.toLowerCase()));
   if (!names.has("new agent")) return "New Agent";
   let index = 2;
@@ -52,26 +52,26 @@ function nextNewAgentName(agents: AgentDefinition[]): string {
 }
 
 export function AgentsPanel() {
-  const agents = useCockpitStore((state) => state.agents);
-  const agentsLoading = useCockpitStore((state) => state.agentsLoading);
-  const selectedAgentId = useCockpitStore((state) => state.selectedAgentId);
-  const selectedAgentSection = useCockpitStore(
+  const agents = useWorkspaceStore((state) => state.agents);
+  const agentsLoading = useWorkspaceStore((state) => state.agentsLoading);
+  const selectedAgentId = useWorkspaceStore((state) => state.selectedAgentId);
+  const selectedAgentSection = useWorkspaceStore(
     (state) => state.selectedAgentSection,
   );
-  const selectedSkillId = useCockpitStore((state) => state.selectedSkillId);
-  const agentDraft = useCockpitStore((state) => state.agentDraft);
-  const activeProjectAgentId = useCockpitStore(
+  const selectedSkillId = useWorkspaceStore((state) => state.selectedSkillId);
+  const agentDraft = useWorkspaceStore((state) => state.agentDraft);
+  const activeProjectAgentId = useWorkspaceStore(
     (state) => state.activeProject?.agentId ?? "software-architect",
   );
-  const selectAgent = useCockpitStore((state) => state.selectAgent);
-  const selectAgentSection = useCockpitStore(
+  const selectAgent = useWorkspaceStore((state) => state.selectAgent);
+  const selectAgentSection = useWorkspaceStore(
     (state) => state.selectAgentSection,
   );
-  const updateAgentDraft = useCockpitStore((state) => state.updateAgentDraft);
-  const createAgent = useCockpitStore((state) => state.createAgent);
-  const duplicateAgent = useCockpitStore((state) => state.duplicateAgent);
-  const deleteAgent = useCockpitStore((state) => state.deleteAgent);
-  const resetAgent = useCockpitStore((state) => state.resetAgent);
+  const updateAgentDraft = useWorkspaceStore((state) => state.updateAgentDraft);
+  const createAgent = useWorkspaceStore((state) => state.createAgent);
+  const duplicateAgent = useWorkspaceStore((state) => state.duplicateAgent);
+  const deleteAgent = useWorkspaceStore((state) => state.deleteAgent);
+  const resetAgent = useWorkspaceStore((state) => state.resetAgent);
 
   const [pendingGuard, setPendingGuard] = useState<PendingGuardAction | null>(
     null,

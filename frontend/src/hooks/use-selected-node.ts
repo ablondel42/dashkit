@@ -1,106 +1,106 @@
 import { useMemo } from "react";
-import { buildPreviewGraph } from "@/lib/layout/preview";
-import { useCockpitStore } from "@/store/useCockpitStore";
+import { buildProjectedGraph } from "@/lib/projected-graph";
+import { useWorkspaceStore } from "@/store/use-workspace-store";
+import type { PendingChange } from "@/types/changes";
+import type { ChatMessage, ContextUsage } from "@/types/chat";
 import type {
   GraphEdge,
   GraphNode,
-  PromptEntry,
-  SessionContextUsage,
-  StagedChange,
-} from "@/types/cockpit";
-import type { PreviewGraph, PreviewNode } from "@/types/layout";
+  ProjectedGraph,
+  ProjectedNode,
+} from "@/types/project";
 
 interface SelectedNodeState {
   projectNodes: GraphNode[] | undefined;
   projectEdges: GraphEdge[] | undefined;
-  stagedChanges: StagedChange[] | undefined;
-  preview: PreviewGraph | null;
-  selectedPreviewNode: PreviewNode | null;
+  pendingChanges: PendingChange[] | undefined;
+  projected: ProjectedGraph | null;
+  selectedProjectedNode: ProjectedNode | null;
   selectedNode: GraphNode | null;
-  isProposed: boolean;
+  isAdded: boolean;
   isRunning: boolean;
 }
 
 export function useSelectedNode(): SelectedNodeState {
-  const projectNodes = useCockpitStore((state) => state.activeProject?.nodes);
-  const projectEdges = useCockpitStore((state) => state.activeProject?.edges);
-  const stagedChanges = useCockpitStore(
-    (state) => state.activeProject?.stagedChanges,
+  const projectNodes = useWorkspaceStore((state) => state.activeProject?.nodes);
+  const projectEdges = useWorkspaceStore((state) => state.activeProject?.edges);
+  const pendingChanges = useWorkspaceStore(
+    (state) => state.activeProject?.pendingChanges,
   );
-  const selectedNodeId = useCockpitStore((state) => state.selectedNodeId);
-  const isRunning = useCockpitStore((state) =>
+  const selectedNodeId = useWorkspaceStore((state) => state.selectedNodeId);
+  const isRunning = useWorkspaceStore((state) =>
     state.selectedNodeId
       ? Boolean(state.runningNodeIds[state.selectedNodeId])
       : false,
   );
 
-  const preview = useMemo(
+  const projected = useMemo(
     () =>
-      projectNodes && projectEdges && stagedChanges
-        ? buildPreviewGraph(projectNodes, projectEdges, stagedChanges)
+      projectNodes && projectEdges && pendingChanges
+        ? buildProjectedGraph(projectNodes, projectEdges, pendingChanges)
         : null,
-    [projectNodes, projectEdges, stagedChanges],
+    [projectNodes, projectEdges, pendingChanges],
   );
 
-  const selectedPreviewNode = useMemo(() => {
-    if (!preview || !selectedNodeId) return null;
-    return preview.nodes.find((node) => node.id === selectedNodeId) ?? null;
-  }, [preview, selectedNodeId]);
+  const selectedProjectedNode = useMemo(() => {
+    if (!projected || !selectedNodeId) return null;
+    return projected.nodes.find((node) => node.id === selectedNodeId) ?? null;
+  }, [projected, selectedNodeId]);
 
   const selectedNode: GraphNode | null = useMemo(() => {
-    if (!selectedPreviewNode) return null;
+    if (!selectedProjectedNode) return null;
     return {
-      id: selectedPreviewNode.id,
-      kind: selectedPreviewNode.kind,
-      containerType: selectedPreviewNode.containerType,
-      name: selectedPreviewNode.name,
-      description: selectedPreviewNode.description,
-      tags: selectedPreviewNode.tags,
-      prompt: selectedPreviewNode.prompt,
-      parentId: selectedPreviewNode.parentId,
-      isolatedSession: selectedPreviewNode.isolatedSession,
-      collapsed: selectedPreviewNode.collapsed,
-      createdBy: selectedPreviewNode.createdBy,
+      id: selectedProjectedNode.id,
+      kind: selectedProjectedNode.kind,
+      containerType: selectedProjectedNode.containerType,
+      name: selectedProjectedNode.name,
+      description: selectedProjectedNode.description,
+      tags: selectedProjectedNode.tags,
+      prompt: selectedProjectedNode.prompt,
+      parentId: selectedProjectedNode.parentId,
+      isolatedSession: selectedProjectedNode.isolatedSession,
+      collapsed: selectedProjectedNode.collapsed,
+      createdBy: selectedProjectedNode.createdBy,
     };
-  }, [selectedPreviewNode]);
+  }, [selectedProjectedNode]);
 
-  const isProposed = selectedPreviewNode?.ghostState === "proposed";
+  const isAdded = selectedProjectedNode?.changeState === "added";
 
   return {
     projectNodes,
     projectEdges,
-    stagedChanges,
-    preview,
-    selectedPreviewNode,
+    pendingChanges,
+    projected,
+    selectedProjectedNode,
     selectedNode,
-    isProposed,
+    isAdded,
     isRunning,
   };
 }
 
 export function selectScopeContextUsage(
-  history: PromptEntry[] | undefined,
+  messages: ChatMessage[] | undefined,
   scope: string | null,
   clearedMarkers: Record<string, string>,
-): SessionContextUsage | null {
-  if (!scope || !history || history.length === 0) return null;
+): ContextUsage | null {
+  if (!scope || !messages || messages.length === 0) return null;
   const scopeCutoff = clearedMarkers[scope];
   const globalCutoff = clearedMarkers["*"];
 
-  for (let i = history.length - 1; i >= 0; i -= 1) {
-    const entry = history[i];
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
     if (
-      (scopeCutoff && entry.id === scopeCutoff) ||
-      (globalCutoff && entry.id === globalCutoff)
+      (scopeCutoff && message.id === scopeCutoff) ||
+      (globalCutoff && message.id === globalCutoff)
     ) {
       return null;
     }
     if (
-      entry.sessionScope === scope &&
-      entry.contextUsage &&
-      entry.contextUsage.size > 0
+      message.sessionScope === scope &&
+      message.contextUsage &&
+      message.contextUsage.size > 0
     ) {
-      return entry.contextUsage;
+      return message.contextUsage;
     }
   }
   return null;
@@ -108,10 +108,10 @@ export function selectScopeContextUsage(
 
 export function useScopeContextUsage(
   scope: string | null,
-): SessionContextUsage | null {
-  return useCockpitStore((state) =>
+): ContextUsage | null {
+  return useWorkspaceStore((state) =>
     selectScopeContextUsage(
-      state.activeProject?.promptHistory,
+      state.activeProject?.messages,
       scope,
       state.clearedContextMarkers,
     ),

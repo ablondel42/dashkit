@@ -10,20 +10,34 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from dashkit.acp_manager import SessionManager
 from dashkit.agent_store import AgentNotFoundError, AgentStore
+from dashkit.changes import (
+    apply_changes,
+    apply_selected_changes,
+    apply_single_change,
+    compute_projected_graph,
+    discard_all_changes,
+    discard_changes,
+    record_change,
+    set_change_status,
+    set_changes_status,
+)
 from dashkit.models import (
-    AcceptStagedChangesRequest,
-    AgentDefinition,
+    AcceptChangesRequest,
+    Agent,
     AgentListResponse,
-    ApplyStagingRequest,
-    ApplyStagingResponse,
+    ApplyChangesRequest,
+    ApplyChangesResponse,
     AskQuestionsRequest,
-    BatchSetStagedStatusRequest,
+    BatchSetChangeStatusRequest,
     CreateAgentRequest,
+    CreateChangeRequest,
+    CreateChangeResponse,
     CreateEdgeRequest,
     CreateNodeRequest,
     CreateProjectRequest,
     DeleteAgentResponse,
     DeleteProjectResponse,
+    DiscardChangesRequest,
     DuplicateAgentRequest,
     HealthResponse,
     Project,
@@ -33,26 +47,12 @@ from dashkit.models import (
     ResetSessionResponse,
     SavePlanRequest,
     SaveReconciliationRequest,
-    SetStagedStatusRequest,
-    StageChangeRequest,
-    StageChangeResponse,
-    UnstageChangesRequest,
+    SetChangeStatusRequest,
     UpdateAgentRequest,
     UpdateNodeRequest,
     UpdateProjectRequest,
 )
-from dashkit.staging import (
-    apply_selected_staged_changes,
-    apply_single_staged_change,
-    apply_staged_changes,
-    compute_projected_graph,
-    discard_staged_changes,
-    set_change_status,
-    set_changes_status,
-    stage_change,
-    unstage_changes,
-)
-from dashkit.store import (
+from dashkit.project_store import (
     EntityNotFoundError,
     ProjectNotFoundError,
     ProjectStore,
@@ -155,24 +155,24 @@ def create_app(
         agents = await agent_store.list_agents()
         return AgentListResponse(agents=agents)
 
-    @application.get("/api/agents/{agent_id}", response_model=AgentDefinition)
-    async def get_agent(agent_id: str) -> AgentDefinition:
+    @application.get("/api/agents/{agent_id}", response_model=Agent)
+    async def get_agent(agent_id: str) -> Agent:
         try:
             return await agent_store.get_agent(agent_id)
         except (AgentNotFoundError, ValueError) as exc:
             _raise_http_for_domain_error(exc)
             raise
 
-    @application.post("/api/agents", response_model=AgentDefinition)
-    async def create_agent(req: CreateAgentRequest) -> AgentDefinition:
+    @application.post("/api/agents", response_model=Agent)
+    async def create_agent(req: CreateAgentRequest) -> Agent:
         try:
             return await agent_store.create_agent(req)
         except ValueError as exc:
             _raise_http_for_domain_error(exc)
             raise
 
-    @application.put("/api/agents/{agent_id}", response_model=AgentDefinition)
-    async def update_agent(agent_id: str, req: UpdateAgentRequest) -> AgentDefinition:
+    @application.put("/api/agents/{agent_id}", response_model=Agent)
+    async def update_agent(agent_id: str, req: UpdateAgentRequest) -> Agent:
         try:
             updated = await agent_store.update_agent(agent_id, req)
         except (AgentNotFoundError, ValueError) as exc:
@@ -183,11 +183,11 @@ def create_app(
             await manager.invalidate_agent_sessions(agent_id)
         return updated
 
-    @application.post("/api/agents/{agent_id}/duplicate", response_model=AgentDefinition)
+    @application.post("/api/agents/{agent_id}/duplicate", response_model=Agent)
     async def duplicate_agent(
         agent_id: str,
         req: DuplicateAgentRequest | None = None,
-    ) -> AgentDefinition:
+    ) -> Agent:
         try:
             return await agent_store.duplicate_agent(agent_id, req)
         except (AgentNotFoundError, ValueError) as exc:
@@ -206,8 +206,8 @@ def create_app(
             await manager.invalidate_agent_sessions(agent_id)
         return DeleteAgentResponse(deleted=True, id=agent_id)
 
-    @application.post("/api/agents/{agent_id}/reset", response_model=AgentDefinition)
-    async def reset_agent(agent_id: str) -> AgentDefinition:
+    @application.post("/api/agents/{agent_id}/reset", response_model=Agent)
+    async def reset_agent(agent_id: str) -> Agent:
         try:
             restored = await agent_store.reset_agent(agent_id)
         except (AgentNotFoundError, ValueError) as exc:
@@ -425,9 +425,9 @@ def create_app(
 
     def _clear_reconciliation_if_resolved(project_id: str, updated: Project) -> None:
         if updated.reconciliation_mode and not any(
-            c.status != "rejected" for c in updated.staged_changes
+            c.status != "rejected" for c in updated.pending_changes
         ):
-            for item in updated.prompt_history:
+            for item in updated.messages:
                 if (
                     item.reconciliation is not None
                     and item.reconciliation.status == "pending"
@@ -439,10 +439,10 @@ def create_app(
             updated.reconciliation_baseline_id = None
             store.unlink_reconciliation_baseline(project_id, stale_baseline)
 
-    @application.patch("/api/projects/{project_id}/staging/status", response_model=Project)
-    async def update_staged_changes_status(
+    @application.patch("/api/projects/{project_id}/changes/status", response_model=Project)
+    async def update_pending_changes_status(
         project_id: str,
-        req: BatchSetStagedStatusRequest,
+        req: BatchSetChangeStatusRequest,
     ) -> Project:
         try:
             async with store.get_lock(project_id):
@@ -453,7 +453,7 @@ def create_app(
                         append_context_note(
                             project,
                             (
-                                f"User rejected staged change: "
+                                f"User rejected pending change: "
                                 f"{target.summary or target.target_id}"
                             ),
                         )
@@ -464,17 +464,17 @@ def create_app(
         await ws_hub.broadcast(
             project_id,
             {
-                "type": "staging.updated",
-                "stagedChanges": [_dump_camel(c) for c in project.staged_changes],
+                "type": "changes.updated",
+                "pendingChanges": [_dump_camel(c) for c in project.pending_changes],
             },
         )
         return project
 
-    @application.patch("/api/projects/{project_id}/staging/{change_id}", response_model=Project)
-    async def update_staged_change_status(
+    @application.patch("/api/projects/{project_id}/changes/{change_id}", response_model=Project)
+    async def update_pending_change_status(
         project_id: str,
         change_id: str,
-        req: SetStagedStatusRequest,
+        req: SetChangeStatusRequest,
     ) -> Project:
         try:
             async with store.get_lock(project_id):
@@ -482,14 +482,14 @@ def create_app(
                 set_change_status(project, change_id, req.status)
                 if req.status == "rejected":
                     target = next(
-                        (c for c in project.staged_changes if c.id == change_id),
+                        (c for c in project.pending_changes if c.id == change_id),
                         None,
                     )
                     if target is not None:
                         append_context_note(
                             project,
                             (
-                                f"User rejected staged change: "
+                                f"User rejected pending change: "
                                 f"{target.summary or target.target_id}"
                             ),
                         )
@@ -500,24 +500,24 @@ def create_app(
         await ws_hub.broadcast(
             project_id,
             {
-                "type": "staging.updated",
-                "stagedChanges": [_dump_camel(c) for c in project.staged_changes],
+                "type": "changes.updated",
+                "pendingChanges": [_dump_camel(c) for c in project.pending_changes],
             },
         )
         return project
 
     @application.post(
-        "/api/projects/{project_id}/staging/accept",
-        response_model=ApplyStagingResponse,
+        "/api/projects/{project_id}/changes/accept",
+        response_model=ApplyChangesResponse,
     )
-    async def accept_staged_changes(
+    async def accept_pending_changes(
         project_id: str,
-        req: AcceptStagedChangesRequest,
-    ) -> ApplyStagingResponse:
+        req: AcceptChangesRequest,
+    ) -> ApplyChangesResponse:
         try:
             async with store.get_lock(project_id):
                 project = store.load_unlocked(project_id)
-                updated, applied_ids, skipped_ids = apply_selected_staged_changes(
+                updated, applied_ids, skipped_ids = apply_selected_changes(
                     project, req.change_ids
                 )
                 _clear_reconciliation_if_resolved(project_id, updated)
@@ -529,21 +529,21 @@ def create_app(
             project_id,
             {"type": "project.updated", "project": _dump_camel(updated)},
         )
-        return ApplyStagingResponse(
+        return ApplyChangesResponse(
             project=updated,
             applied_ids=applied_ids,
             skipped_ids=skipped_ids,
         )
 
     @application.post(
-        "/api/projects/{project_id}/staging/{change_id}/accept",
-        response_model=ApplyStagingResponse,
+        "/api/projects/{project_id}/changes/{change_id}/accept",
+        response_model=ApplyChangesResponse,
     )
-    async def accept_staged_change(project_id: str, change_id: str) -> ApplyStagingResponse:
+    async def accept_pending_change(project_id: str, change_id: str) -> ApplyChangesResponse:
         try:
             async with store.get_lock(project_id):
                 project = store.load_unlocked(project_id)
-                updated, applied_ids, skipped_ids = apply_single_staged_change(project, change_id)
+                updated, applied_ids, skipped_ids = apply_single_change(project, change_id)
                 _clear_reconciliation_if_resolved(project_id, updated)
                 updated = store.save_unlocked(updated)
         except (ProjectNotFoundError, EntityNotFoundError, ValueError) as exc:
@@ -553,30 +553,32 @@ def create_app(
             project_id,
             {"type": "project.updated", "project": _dump_camel(updated)},
         )
-        return ApplyStagingResponse(
+        return ApplyChangesResponse(
             project=updated,
             applied_ids=applied_ids,
             skipped_ids=skipped_ids,
         )
 
     @application.post(
-        "/api/projects/{project_id}/staging/apply",
-        response_model=ApplyStagingResponse,
+        "/api/projects/{project_id}/changes/apply",
+        response_model=ApplyChangesResponse,
     )
-    async def apply_staging(
+    async def apply_all_changes(
         project_id: str,
-        req: ApplyStagingRequest | None = None,
-    ) -> ApplyStagingResponse:
+        req: ApplyChangesRequest | None = None,
+    ) -> ApplyChangesResponse:
         mode = req.mode if req is not None else "all_non_rejected"
         try:
             async with store.get_lock(project_id):
                 project = store.load_unlocked(project_id)
-                rejected_before = [c for c in project.staged_changes if c.status == "rejected"]
-                updated, applied_ids, skipped_ids = apply_staged_changes(project, mode=mode)
+                rejected_before = [
+                    c for c in project.pending_changes if c.status == "rejected"
+                ]
+                updated, applied_ids, skipped_ids = apply_changes(project, mode=mode)
                 for rej in rejected_before:
                     append_context_note(
                         updated,
-                        f"User rejected staged change: {rej.summary or rej.target_id}",
+                        f"User rejected pending change: {rej.summary or rej.target_id}",
                     )
                 _clear_reconciliation_if_resolved(project_id, updated)
                 updated = store.save_unlocked(updated)
@@ -587,23 +589,23 @@ def create_app(
             project_id,
             {"type": "project.updated", "project": _dump_camel(updated)},
         )
-        return ApplyStagingResponse(
+        return ApplyChangesResponse(
             project=updated,
             applied_ids=applied_ids,
             skipped_ids=skipped_ids,
         )
 
-    @application.post("/api/projects/{project_id}/staging/discard", response_model=Project)
-    async def discard_staging(project_id: str) -> Project:
+    @application.post("/api/projects/{project_id}/changes/discard", response_model=Project)
+    async def discard_project_changes(project_id: str) -> Project:
         try:
             async with store.get_lock(project_id):
                 project = store.load_unlocked(project_id)
-                had_staged = len(project.staged_changes) > 0
-                discard_staged_changes(project)
-                if had_staged:
-                    append_context_note(project, "User discarded all staged changes.")
+                had_pending = len(project.pending_changes) > 0
+                discard_all_changes(project)
+                if had_pending:
+                    append_context_note(project, "User discarded all pending changes.")
                 if project.reconciliation_mode:
-                    for item in project.prompt_history:
+                    for item in project.messages:
                         if (
                             item.reconciliation is not None
                             and item.reconciliation.status == "pending"
@@ -626,10 +628,10 @@ def create_app(
 
 
     @application.post(
-        "/api/projects/{project_id}/prompts/{entry_id}/revert",
+        "/api/projects/{project_id}/messages/{message_id}/revert",
         response_model=Project,
     )
-    async def revert_prompt(project_id: str, entry_id: str) -> Project:
+    async def revert_message(project_id: str, message_id: str) -> Project:
         manager = getattr(application.state, "acp_manager", None)
         if (
             manager is not None
@@ -638,10 +640,10 @@ def create_app(
         ):
             raise HTTPException(
                 status_code=409,
-                detail="Cannot revert while an agent prompt is running on this project",
+                detail="Cannot revert while a chat message is running on this project",
             )
         try:
-            project = await store.revert_to_prompt(project_id, entry_id)
+            project = await store.revert_to_message(project_id, message_id)
         except (ProjectNotFoundError, EntityNotFoundError, ValueError) as exc:
             _raise_http_for_domain_error(exc)
             raise
@@ -667,7 +669,7 @@ def create_app(
         ):
             raise HTTPException(
                 status_code=409,
-                detail="Cannot exit Plan mode while an agent prompt is running on this project",
+                detail="Cannot exit Plan mode while a chat message is running on this project",
             )
         try:
             project = await store.exit_plan_mode(project_id)
@@ -682,12 +684,12 @@ def create_app(
 
     @application.post(
         "/api/projects/{project_id}/reconciliation/{reconciliation_id}/apply",
-        response_model=ApplyStagingResponse,
+        response_model=ApplyChangesResponse,
     )
     async def apply_reconciliation(
         project_id: str,
         reconciliation_id: str,
-    ) -> ApplyStagingResponse:
+    ) -> ApplyChangesResponse:
         manager = getattr(application.state, "acp_manager", None)
         if (
             manager is not None
@@ -696,7 +698,7 @@ def create_app(
         ):
             raise HTTPException(
                 status_code=409,
-                detail="Cannot reconcile while an agent prompt is running on this project",
+                detail="Cannot reconcile while a chat message is running on this project",
             )
         try:
             async with store.get_lock(project_id):
@@ -704,7 +706,7 @@ def create_app(
                 target_doc = next(
                     (
                         item.reconciliation
-                        for item in project.prompt_history
+                        for item in project.messages
                         if item.reconciliation is not None
                         and item.reconciliation.id == reconciliation_id
                     ),
@@ -719,16 +721,18 @@ def create_app(
                 ):
                     raise ValueError(f"Reconciliation '{reconciliation_id}' is not active")
 
-                rejected_before = [c for c in project.staged_changes if c.status == "rejected"]
-                updated, applied_ids, skipped_ids = apply_staged_changes(
+                rejected_before = [
+                    c for c in project.pending_changes if c.status == "rejected"
+                ]
+                updated, applied_ids, skipped_ids = apply_changes(
                     project, mode="all_non_rejected"
                 )
                 for rej in rejected_before:
                     append_context_note(
                         updated,
-                        f"User rejected staged change: {rej.summary or rej.target_id}",
+                        f"User rejected pending change: {rej.summary or rej.target_id}",
                     )
-                for item in updated.prompt_history:
+                for item in updated.messages:
                     if item.reconciliation is not None and item.reconciliation.status == "pending":
                         item.reconciliation.status = "approved"
                 baseline_id = updated.reconciliation_baseline_id
@@ -744,7 +748,7 @@ def create_app(
             project_id,
             {"type": "project.updated", "project": _dump_camel(updated)},
         )
-        return ApplyStagingResponse(
+        return ApplyChangesResponse(
             project=updated,
             applied_ids=applied_ids,
             skipped_ids=skipped_ids,
@@ -797,18 +801,18 @@ def create_app(
             repo_path=project.repo_path,
             nodes=nodes,
             edges=edges,
-            staged_changes=project.staged_changes,
+            pending_changes=project.pending_changes,
         )
 
     @application.post(
-        "/internal/projects/{project_id}/stage",
-        response_model=StageChangeResponse,
+        "/internal/projects/{project_id}/changes",
+        response_model=CreateChangeResponse,
         dependencies=[Depends(_verify_internal_token)],
     )
-    async def internal_stage_change(
+    async def internal_create_change(
         project_id: str,
-        req: StageChangeRequest,
-    ) -> StageChangeResponse:
+        req: CreateChangeRequest,
+    ) -> CreateChangeResponse:
         effective_req = req
         if effective_req.source_node_id is None:
             manager = getattr(application.state, "acp_manager", None)
@@ -824,7 +828,7 @@ def create_app(
                 if project.plan_mode:
                     raise HTTPException(
                         status_code=409,
-                        detail="Cannot stage graph changes while project is in Plan mode",
+                        detail="Cannot propose graph changes while project is in Plan mode",
                     )
                 if effective_req.op == "create_node":
                     next_payload = dict(effective_req.payload)
@@ -847,34 +851,34 @@ def create_app(
                         else:
                             next_payload["parentId"] = None
                     effective_req = effective_req.model_copy(update={"payload": next_payload})
-                staged = stage_change(project, effective_req)
-                if staged:
+                created = record_change(project, effective_req)
+                if created:
                     project = store.save_unlocked(project)
         except (ProjectNotFoundError, EntityNotFoundError, ValueError) as exc:
             _raise_http_for_domain_error(exc)
             raise
-        if staged:
+        if created:
             await ws_hub.broadcast(
                 project_id,
                 {
-                    "type": "staging.updated",
-                    "stagedChanges": [_dump_camel(c) for c in project.staged_changes],
+                    "type": "changes.updated",
+                    "pendingChanges": [_dump_camel(c) for c in project.pending_changes],
                 },
             )
-        return StageChangeResponse(staged=staged, staged_changes=project.staged_changes)
+        return CreateChangeResponse(created=created, pending_changes=project.pending_changes)
 
     @application.post(
-        "/internal/projects/{project_id}/unstage",
+        "/internal/projects/{project_id}/changes/discard",
         dependencies=[Depends(_verify_internal_token)],
     )
-    async def internal_unstage_changes(
+    async def internal_discard_changes(
         project_id: str,
-        req: UnstageChangesRequest,
+        req: DiscardChangesRequest,
     ) -> dict[str, Any]:
         try:
             async with store.get_lock(project_id):
                 project = store.load_unlocked(project_id)
-                removed_ids = unstage_changes(project, req.change_ids)
+                removed_ids = discard_changes(project, req.change_ids)
                 if removed_ids:
                     project = store.save_unlocked(project)
         except (ProjectNotFoundError, EntityNotFoundError, ValueError) as exc:
@@ -884,13 +888,13 @@ def create_app(
             await ws_hub.broadcast(
                 project_id,
                 {
-                    "type": "staging.updated",
-                    "stagedChanges": [_dump_camel(c) for c in project.staged_changes],
+                    "type": "changes.updated",
+                    "pendingChanges": [_dump_camel(c) for c in project.pending_changes],
                 },
             )
         return {
             "removedIds": removed_ids,
-            "stagedChanges": [_dump_camel(c) for c in project.staged_changes],
+            "pendingChanges": [_dump_camel(c) for c in project.pending_changes],
         }
 
     @application.post(
@@ -1004,49 +1008,49 @@ def create_app(
                     message = await websocket.receive_json()
                 except ValueError:
                     await websocket.send_json(
-                        {"type": "agent.error", "error": "Invalid JSON message"}
+                        {"type": "chat.error", "error": "Invalid JSON message"}
                     )
                     continue
 
                 if not isinstance(message, dict):
                     await websocket.send_json(
-                        {"type": "agent.error", "error": "Message payload must be a JSON object"}
+                        {"type": "chat.error", "error": "Message payload must be a JSON object"}
                     )
                     continue
 
                 msg_type = message.get("type")
                 if msg_type == "ping":
                     await websocket.send_json({"type": "pong"})
-                elif msg_type == "prompt.send":
+                elif msg_type == "chat.send":
                     acp_manager = getattr(application.state, "acp_manager", None)
                     if acp_manager is None:
                         await websocket.send_json(
                             {
-                                "type": "agent.error",
+                                "type": "chat.error",
                                 "nodeId": message.get("nodeId"),
                                 "error": "ACP manager not attached",
                             }
                         )
                     else:
-                        await acp_manager.handle_prompt_send(project_id, message)
-                elif msg_type == "prompt.cancel":
+                        await acp_manager.handle_chat_send(project_id, message)
+                elif msg_type == "chat.cancel":
                     acp_manager = getattr(application.state, "acp_manager", None)
                     if acp_manager is None:
                         await websocket.send_json(
                             {
-                                "type": "agent.error",
+                                "type": "chat.error",
                                 "nodeId": message.get("nodeId"),
                                 "error": "ACP manager not attached",
                             }
                         )
                     else:
-                        await acp_manager.handle_prompt_cancel(project_id, message)
+                        await acp_manager.handle_chat_cancel(project_id, message)
                 elif msg_type == "plan.proceed":
                     acp_manager = getattr(application.state, "acp_manager", None)
                     if acp_manager is None:
                         await websocket.send_json(
                             {
-                                "type": "agent.error",
+                                "type": "chat.error",
                                 "nodeId": message.get("nodeId"),
                                 "error": "ACP manager not attached",
                             }
@@ -1056,7 +1060,7 @@ def create_app(
                 else:
                     await websocket.send_json(
                         {
-                            "type": "agent.error",
+                            "type": "chat.error",
                             "error": f"Unsupported message type: {msg_type!r}",
                         }
                     )

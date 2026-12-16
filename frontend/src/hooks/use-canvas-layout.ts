@@ -17,71 +17,66 @@ import type {
 import {
   ANCESTOR_NODE_HEIGHT,
   ANCESTOR_NODE_WIDTH,
-  ARCH_AUTO_FIT_MAX_ZOOM,
+  CANVAS_AUTO_FIT_MAX_ZOOM,
   CANVAS_FIT_VIEW_OPTIONS,
   DEFAULT_NODE_HEIGHT,
   DEFAULT_NODE_WIDTH,
   ROOT_NODE_HEIGHT,
   ROOT_NODE_WIDTH,
-} from "@/constants/layout";
+} from "@/constants/canvas";
 import {
-  createArchEntranceTracker,
+  createHierarchyEntranceTracker,
   formatViewportBoundsKey,
-  mergeArchEntranceTracker,
+  mergeHierarchyEntranceTracker,
   preserveInitializedNodeMeasurements,
 } from "@/lib/canvas/entrance";
 import {
   applyFullGraphEdgeDelays,
   assignEntranceDelays,
-  buildArchitectureFlowGraph,
-  buildArchitectureFocusedTreeGraph,
-  buildArchitectureTreeGraph,
-  buildFlowFocusGraph,
-  buildFlowFocusTreeGraph,
-  buildFlowRadialOverviewGraph,
-  buildFullFlowGraph,
-} from "@/lib/canvas/graph-builders";
-import { computeElkLayout } from "@/lib/layout/elk";
-import { computeArchitectureViewportBounds } from "@/lib/layout/geometry";
+  buildHierarchyRadialCanvas,
+  buildHierarchyFocusedTreeCanvas,
+  buildHierarchyTreeCanvas,
+  buildConnectionsFocusCanvas,
+  buildConnectionsFocusTreeCanvas,
+  buildConnectionsRadialOverviewCanvas,
+  buildConnectionsOverviewCanvas,
+} from "@/lib/canvas/builders";
+import { computeElkLayout } from "@/lib/canvas/elk";
+import { computeCanvasViewportBounds } from "@/lib/canvas/geometry";
 import {
-  buildPreviewGraph,
-  stabilizePreviewNodeOrder,
-} from "@/lib/layout/preview";
+  buildProjectedGraph,
+  stabilizeProjectedNodeOrder,
+} from "@/lib/projected-graph";
 import type {
-  ArchEntranceCommit,
-  ArchEntranceTracker,
+  HierarchyEntranceCommit,
+  HierarchyEntranceTracker,
   CanvasLayoutRunResult,
   CanvasLayoutState,
-  CockpitCanvasNode,
-  CockpitFlowEdge,
+  CanvasNode,
+  CanvasEdge,
 } from "@/types/canvas";
-import type {
-  DiagramViewId,
-  GraphEdge,
-  GraphNode,
-  LayoutDirection,
-  LayoutMode,
-  StagedChange,
-} from "@/types/cockpit";
+import type { CanvasView, LayoutDirection, LayoutMode } from "@/types/canvas";
+import type { PendingChange } from "@/types/changes";
+import type { GraphEdge, GraphNode } from "@/types/project";
 
 interface UseCanvasLayoutOptions {
   activeProjectId: string | null;
   projectNodes: GraphNode[] | undefined;
   projectEdges: GraphEdge[] | undefined;
-  effectiveStaged: StagedChange[] | undefined;
+  effectiveStaged: PendingChange[] | undefined;
   isGeneratingRef: RefObject<boolean>;
   pendingFinalGenerationWaveRef: RefObject<boolean>;
-  diagramView: DiagramViewId;
-  architectureFocusNodeId: string | null;
-  architectureExpandedAll: boolean;
-  flowFocusNodeId: string | null;
+  canvasView: CanvasView;
+  hierarchyFocusNodeId: string | null;
+  hierarchyExpandedAll: boolean;
+  connectionsFocusNodeId: string | null;
   layoutMode: LayoutMode;
   layoutDirection: LayoutDirection;
   canvasScopeKey: string;
   canvasContainerRef: RefObject<HTMLDivElement | null>;
   activeTransitionScopeKeyRef?: RefObject<string | null>;
-  setArchitectureFocusNodeId: (nodeId: string | null) => void;
-  setFlowFocusNodeId: (nodeId: string | null) => void;
+  setHierarchyFocusNodeId: (nodeId: string | null) => void;
+  setConnectionsFocusNodeId: (nodeId: string | null) => void;
 }
 
 function easeOutCubic(t: number): number {
@@ -118,27 +113,27 @@ export function useCanvasLayout({
   effectiveStaged,
   isGeneratingRef,
   pendingFinalGenerationWaveRef,
-  diagramView,
-  architectureFocusNodeId,
-  architectureExpandedAll,
-  flowFocusNodeId,
+  canvasView,
+  hierarchyFocusNodeId,
+  hierarchyExpandedAll,
+  connectionsFocusNodeId,
   layoutMode,
   layoutDirection,
   canvasScopeKey,
   canvasContainerRef,
   activeTransitionScopeKeyRef,
-  setArchitectureFocusNodeId,
-  setFlowFocusNodeId,
+  setHierarchyFocusNodeId,
+  setConnectionsFocusNodeId,
 }: UseCanvasLayoutOptions): {
   layoutState: CanvasLayoutState;
-  isArchEntranceReady: boolean;
-  handleNodesChange: OnNodesChange<CockpitCanvasNode>;
-  handleEdgesChange: OnEdgesChange<CockpitFlowEdge>;
+  isHierarchyEntranceReady: boolean;
+  handleNodesChange: OnNodesChange<CanvasNode>;
+  handleEdgesChange: OnEdgesChange<CanvasEdge>;
   handleFitView: () => void;
   handleViewportMoveStart: OnMoveStart;
-  markArchScopeReady: (
+  markHierarchyScopeReady: (
     scopeKey: string,
-    nodes: CockpitCanvasNode[],
+    nodes: CanvasNode[],
     fittedCanvasSize?: { width: number; height: number },
   ) => void;
 } {
@@ -151,7 +146,7 @@ export function useCanvasLayout({
     scopeKey: null,
     breadcrumbs: [],
     activeRingCount: 0,
-    totalPreviewNodeCount: 0,
+    totalProjectedNodeCount: 0,
     nodes: [],
     edges: [],
   });
@@ -169,9 +164,9 @@ export function useCanvasLayout({
   const lastFitSignatureRef = useRef<string | null>(null);
   const lastFitScopeRef = useRef<string | null>(null);
   const lastLayoutScopeKeyRef = useRef<string | null>(null);
-  const lastArchBoundsKeyRef = useRef<string | null>(null);
-  const archEntranceTrackerRef = useRef<ArchEntranceTracker | null>(null);
-  const pendingArchEntranceCommitRef = useRef<ArchEntranceCommit | null>(null);
+  const lastHierarchyBoundsKeyRef = useRef<string | null>(null);
+  const hierarchyEntranceTrackerRef = useRef<HierarchyEntranceTracker | null>(null);
+  const pendingHierarchyEntranceCommitRef = useRef<HierarchyEntranceCommit | null>(null);
   const nodeOrderRef = useRef<Map<string, number>>(new Map());
   const lastFittedCanvasSizeRef = useRef<{
     width: number;
@@ -188,13 +183,13 @@ export function useCanvasLayout({
     startTime: number;
     durationMs: number;
     startVp: Viewport;
-    nodes: CockpitCanvasNode[];
+    nodes: CanvasNode[];
   } | null>(null);
   const liveResizeStateRef = useRef<{
     isReady: boolean;
     activeProjectId: string | null;
     layoutProjectId: string | null;
-    nodes: CockpitCanvasNode[];
+    nodes: CanvasNode[];
     canvasScopeKey: string;
   }>({
     isReady: false,
@@ -217,15 +212,15 @@ export function useCanvasLayout({
   }, [canvasContainerRef, storeApi]);
 
   const computeFitViewport = useCallback(
-    (nodes: CockpitCanvasNode[], width: number, height: number): Viewport => {
+    (nodes: CanvasNode[], width: number, height: number): Viewport => {
       const { minZoom, maxZoom } = storeApi.getState();
-      const bounds = computeArchitectureViewportBounds(nodes);
+      const bounds = computeCanvasViewportBounds(nodes);
       return getViewportForBounds(
         bounds,
         width,
         height,
         minZoom,
-        Math.min(maxZoom, ARCH_AUTO_FIT_MAX_ZOOM),
+        Math.min(maxZoom, CANVAS_AUTO_FIT_MAX_ZOOM),
         CANVAS_FIT_VIEW_OPTIONS.padding ?? 0.1,
       );
     },
@@ -240,7 +235,7 @@ export function useCanvasLayout({
   }, []);
 
   const startViewportGlide = useCallback(
-    (nodes: CockpitCanvasNode[], startVp: Viewport, durationMs: number) => {
+    (nodes: CanvasNode[], startVp: Viewport, durationMs: number) => {
       cancelResizeGlide();
       const startTime = performance.now();
 
@@ -294,7 +289,7 @@ export function useCanvasLayout({
 
   const fitCanvasViewport = useCallback(
     (
-      nodes: CockpitCanvasNode[],
+      nodes: CanvasNode[],
       duration: number,
       skipIfUnchanged: boolean,
     ) => {
@@ -367,29 +362,29 @@ export function useCanvasLayout({
         viewScopeKey,
         breadcrumbs,
         activeRingCount,
-        totalPreviewNodeCount,
+        totalProjectedNodeCount,
         skipLayerDelays,
-        archEntranceCommit,
+        hierarchyEntranceCommit,
       } = result;
 
-      if (archEntranceCommit && positioned.length > 0) {
-        pendingArchEntranceCommitRef.current = archEntranceCommit;
+      if (hierarchyEntranceCommit && positioned.length > 0) {
+        pendingHierarchyEntranceCommitRef.current = hierarchyEntranceCommit;
         if (
-          archEntranceTrackerRef.current?.scopeKey ===
-          archEntranceCommit.scopeKey
+          hierarchyEntranceTrackerRef.current?.scopeKey ===
+          hierarchyEntranceCommit.scopeKey
         ) {
-          archEntranceTrackerRef.current = mergeArchEntranceTracker(
-            archEntranceTrackerRef.current,
-            archEntranceCommit,
+          hierarchyEntranceTrackerRef.current = mergeHierarchyEntranceTracker(
+            hierarchyEntranceTrackerRef.current,
+            hierarchyEntranceCommit,
             performance.now(),
           );
         } else {
-          archEntranceTrackerRef.current = null;
+          hierarchyEntranceTrackerRef.current = null;
         }
       } else {
-        pendingArchEntranceCommitRef.current = null;
-        archEntranceTrackerRef.current = null;
-        lastArchBoundsKeyRef.current = null;
+        pendingHierarchyEntranceCommitRef.current = null;
+        hierarchyEntranceTrackerRef.current = null;
+        lastHierarchyBoundsKeyRef.current = null;
         setReadyScopeKey(null);
       }
 
@@ -419,7 +414,7 @@ export function useCanvasLayout({
         scopeKey: viewScopeKey,
         breadcrumbs,
         activeRingCount,
-        totalPreviewNodeCount,
+        totalProjectedNodeCount,
         nodes: hydratedNodes,
         edges: finalEdges,
       });
@@ -433,10 +428,10 @@ export function useCanvasLayout({
           activeTransitionScopeKeyRef?.current !== viewScopeKey
         ) {
           const boundsKey = formatViewportBoundsKey(
-            computeArchitectureViewportBounds(hydratedNodes),
+            computeCanvasViewportBounds(hydratedNodes),
           );
-          if (boundsKey !== lastArchBoundsKeyRef.current) {
-            lastArchBoundsKeyRef.current = boundsKey;
+          if (boundsKey !== lastHierarchyBoundsKeyRef.current) {
+            lastHierarchyBoundsKeyRef.current = boundsKey;
             requestAnimationFrame(() => {
               requestAnimationFrame(() => {
                 if (gen === layoutGenRef.current) {
@@ -459,8 +454,8 @@ export function useCanvasLayout({
   useLayoutEffect(() => {
     const isSyncFocusedArchTree =
       layoutMode === "tree" &&
-      diagramView === "architecture" &&
-      !architectureExpandedAll;
+      canvasView === "hierarchy" &&
+      !hierarchyExpandedAll;
     if (layoutMode !== "radial" && !isSyncFocusedArchTree) return;
     const gen = ++layoutGenRef.current;
 
@@ -473,9 +468,9 @@ export function useCanvasLayout({
       lastFitSignatureRef.current = null;
       lastFitScopeRef.current = null;
       lastLayoutScopeKeyRef.current = null;
-      lastArchBoundsKeyRef.current = null;
-      archEntranceTrackerRef.current = null;
-      pendingArchEntranceCommitRef.current = null;
+      lastHierarchyBoundsKeyRef.current = null;
+      hierarchyEntranceTrackerRef.current = null;
+      pendingHierarchyEntranceCommitRef.current = null;
       nodeOrderRef.current.clear();
       return;
     }
@@ -484,29 +479,29 @@ export function useCanvasLayout({
       isGeneratingRef.current || pendingFinalGenerationWaveRef.current;
     pendingFinalGenerationWaveRef.current = false;
 
-    const preview = stabilizePreviewNodeOrder(
-      buildPreviewGraph(projectNodes, projectEdges, effectiveStaged),
+    const projected = stabilizeProjectedNodeOrder(
+      buildProjectedGraph(projectNodes, projectEdges, effectiveStaged),
       nodeOrderRef.current,
     );
 
     boundaryIdsRef.current = new Set();
-    if (diagramView === "graph") {
-      if (flowFocusNodeId !== null) {
-        const flowBuilt = buildFlowFocusGraph({
-          preview,
+    if (canvasView === "connections") {
+      if (connectionsFocusNodeId !== null) {
+        const flowBuilt = buildConnectionsFocusCanvas({
+          preview: projected,
           activeProjectId,
-          flowFocusNodeId,
+          connectionsFocusNodeId,
           layoutDirection,
           dimsVersion,
           measuredDims: measuredDimsRef.current,
-          archEntranceTracker: archEntranceTrackerRef.current,
+          hierarchyEntranceTracker: hierarchyEntranceTrackerRef.current,
           isLiveGeneration,
         });
 
         if (flowBuilt.fallbackTriggered || !flowBuilt.result) {
           queueMicrotask(() => {
             if (gen === layoutGenRef.current) {
-              setFlowFocusNodeId(null);
+              setConnectionsFocusNodeId(null);
             }
           });
           return;
@@ -523,13 +518,13 @@ export function useCanvasLayout({
         return;
       }
 
-      const flowOverview = buildFlowRadialOverviewGraph({
-        preview,
+      const flowOverview = buildConnectionsRadialOverviewCanvas({
+        preview: projected,
         activeProjectId,
         layoutDirection,
         dimsVersion,
         measuredDims: measuredDimsRef.current,
-        archEntranceTracker: archEntranceTrackerRef.current,
+        hierarchyEntranceTracker: hierarchyEntranceTrackerRef.current,
         isLiveGeneration,
       });
       rootCardIdsRef.current = flowOverview.nextRootCardIds;
@@ -544,25 +539,25 @@ export function useCanvasLayout({
     }
 
     const archBuilt = isSyncFocusedArchTree
-      ? buildArchitectureFocusedTreeGraph({
-          preview,
+      ? buildHierarchyFocusedTreeCanvas({
+          preview: projected,
           activeProjectId,
-          architectureFocusNodeId,
+          hierarchyFocusNodeId,
           layoutDirection,
           dimsVersion,
           measuredDims: measuredDimsRef.current,
-          archEntranceTracker: archEntranceTrackerRef.current,
+          hierarchyEntranceTracker: hierarchyEntranceTrackerRef.current,
           isLiveGeneration,
         })
-      : buildArchitectureFlowGraph({
-          preview,
+      : buildHierarchyRadialCanvas({
+          preview: projected,
           activeProjectId,
-          architectureFocusNodeId,
-          architectureExpandedAll,
+          hierarchyFocusNodeId,
+          hierarchyExpandedAll,
           layoutDirection,
           dimsVersion,
           measuredDims: measuredDimsRef.current,
-          archEntranceTracker: archEntranceTrackerRef.current,
+          hierarchyEntranceTracker: hierarchyEntranceTrackerRef.current,
           isLiveGeneration,
         });
     rootCardIdsRef.current = archBuilt.nextRootCardIds;
@@ -572,7 +567,7 @@ export function useCanvasLayout({
       const nextFocusId = archBuilt.fallbackNextFocusId;
       queueMicrotask(() => {
         if (gen === layoutGenRef.current) {
-          setArchitectureFocusNodeId(nextFocusId);
+          setHierarchyFocusNodeId(nextFocusId);
         }
       });
     }
@@ -585,23 +580,23 @@ export function useCanvasLayout({
     effectiveStaged,
     isGeneratingRef,
     pendingFinalGenerationWaveRef,
-    diagramView,
-    architectureFocusNodeId,
-    architectureExpandedAll,
-    flowFocusNodeId,
+    canvasView,
+    hierarchyFocusNodeId,
+    hierarchyExpandedAll,
+    connectionsFocusNodeId,
     layoutMode,
     layoutDirection,
     dimsVersion,
     commitLayoutResult,
-    setArchitectureFocusNodeId,
-    setFlowFocusNodeId,
+    setHierarchyFocusNodeId,
+    setConnectionsFocusNodeId,
   ]);
 
   useEffect(() => {
     const isSyncFocusedArchTree =
       layoutMode === "tree" &&
-      diagramView === "architecture" &&
-      !architectureExpandedAll;
+      canvasView === "hierarchy" &&
+      !hierarchyExpandedAll;
     if (layoutMode !== "tree" || isSyncFocusedArchTree) return;
     const gen = ++layoutGenRef.current;
 
@@ -614,9 +609,9 @@ export function useCanvasLayout({
       lastFitSignatureRef.current = null;
       lastFitScopeRef.current = null;
       lastLayoutScopeKeyRef.current = null;
-      lastArchBoundsKeyRef.current = null;
-      archEntranceTrackerRef.current = null;
-      pendingArchEntranceCommitRef.current = null;
+      lastHierarchyBoundsKeyRef.current = null;
+      hierarchyEntranceTrackerRef.current = null;
+      pendingHierarchyEntranceCommitRef.current = null;
       nodeOrderRef.current.clear();
       return;
     }
@@ -625,20 +620,20 @@ export function useCanvasLayout({
       isGeneratingRef.current || pendingFinalGenerationWaveRef.current;
     pendingFinalGenerationWaveRef.current = false;
 
-    const preview = stabilizePreviewNodeOrder(
-      buildPreviewGraph(projectNodes, projectEdges, effectiveStaged),
+    const projected = stabilizeProjectedNodeOrder(
+      buildProjectedGraph(projectNodes, projectEdges, effectiveStaged),
       nodeOrderRef.current,
     );
 
-    lastArchBoundsKeyRef.current = null;
+    lastHierarchyBoundsKeyRef.current = null;
     boundaryIdsRef.current = new Set();
 
-    if (diagramView === "architecture") {
-      const archTree = buildArchitectureTreeGraph({
-        preview,
+    if (canvasView === "hierarchy") {
+      const archTree = buildHierarchyTreeCanvas({
+        preview: projected,
         activeProjectId,
-        architectureFocusNodeId,
-        architectureExpandedAll,
+        hierarchyFocusNodeId,
+        hierarchyExpandedAll,
         layoutDirection,
         dimsVersion,
         measuredDims: measuredDimsRef.current,
@@ -650,7 +645,7 @@ export function useCanvasLayout({
         const nextFocusId = archTree.fallbackNextFocusId;
         queueMicrotask(() => {
           if (gen === layoutGenRef.current) {
-            setArchitectureFocusNodeId(nextFocusId);
+            setHierarchyFocusNodeId(nextFocusId);
           }
         });
       }
@@ -663,8 +658,8 @@ export function useCanvasLayout({
           viewScopeKey: archTree.viewScopeKey,
           breadcrumbs: archTree.breadcrumbs,
           activeRingCount: archTree.activeRingCount,
-          totalPreviewNodeCount: archTree.totalPreviewNodeCount,
-          archEntranceCommit: null,
+          totalProjectedNodeCount: archTree.totalProjectedNodeCount,
+          hierarchyEntranceCommit: null,
         });
         return;
       }
@@ -680,18 +675,18 @@ export function useCanvasLayout({
           viewScopeKey: archTree.viewScopeKey,
           breadcrumbs: archTree.breadcrumbs,
           activeRingCount: archTree.activeRingCount,
-          totalPreviewNodeCount: archTree.totalPreviewNodeCount,
-          archEntranceCommit: null,
+          totalProjectedNodeCount: archTree.totalProjectedNodeCount,
+          hierarchyEntranceCommit: null,
         });
       });
       return;
     }
 
-    if (flowFocusNodeId !== null) {
-      const flowFocusTree = buildFlowFocusTreeGraph({
-        preview,
+    if (connectionsFocusNodeId !== null) {
+      const flowFocusTree = buildConnectionsFocusTreeCanvas({
+        preview: projected,
         activeProjectId,
-        flowFocusNodeId,
+        connectionsFocusNodeId,
         layoutDirection,
         dimsVersion,
         measuredDims: measuredDimsRef.current,
@@ -700,7 +695,7 @@ export function useCanvasLayout({
       if (flowFocusTree.fallbackTriggered) {
         queueMicrotask(() => {
           if (gen === layoutGenRef.current) {
-            setFlowFocusNodeId(null);
+            setConnectionsFocusNodeId(null);
           }
         });
         return;
@@ -722,15 +717,15 @@ export function useCanvasLayout({
           viewScopeKey: flowFocusTree.viewScopeKey,
           breadcrumbs: [],
           activeRingCount: Math.max(0, laid.nodes.length - 1),
-          totalPreviewNodeCount: flowFocusTree.totalPreviewNodeCount,
-          archEntranceCommit: null,
+          totalProjectedNodeCount: flowFocusTree.totalProjectedNodeCount,
+          hierarchyEntranceCommit: null,
         });
       });
       return;
     }
 
-    const fullBuilt = buildFullFlowGraph({
-      preview,
+    const fullBuilt = buildConnectionsOverviewCanvas({
+      preview: projected,
       activeProjectId,
       layoutDirection,
       dimsVersion,
@@ -747,8 +742,8 @@ export function useCanvasLayout({
         viewScopeKey: fullBuilt.viewScopeKey,
         breadcrumbs: [],
         activeRingCount: 0,
-        totalPreviewNodeCount: fullBuilt.totalPreviewNodeCount,
-        archEntranceCommit: null,
+        totalProjectedNodeCount: fullBuilt.totalProjectedNodeCount,
+        hierarchyEntranceCommit: null,
       });
       return;
     }
@@ -763,8 +758,8 @@ export function useCanvasLayout({
         viewScopeKey: fullBuilt.viewScopeKey,
         breadcrumbs: [],
         activeRingCount: 0,
-        totalPreviewNodeCount: fullBuilt.totalPreviewNodeCount,
-        archEntranceCommit: null,
+        totalProjectedNodeCount: fullBuilt.totalProjectedNodeCount,
+        hierarchyEntranceCommit: null,
       });
     });
   }, [
@@ -774,20 +769,20 @@ export function useCanvasLayout({
     effectiveStaged,
     isGeneratingRef,
     pendingFinalGenerationWaveRef,
-    diagramView,
-    architectureFocusNodeId,
-    architectureExpandedAll,
-    flowFocusNodeId,
+    canvasView,
+    hierarchyFocusNodeId,
+    hierarchyExpandedAll,
+    connectionsFocusNodeId,
     layoutMode,
     layoutDirection,
     dimsVersion,
     commitLayoutResult,
-    setArchitectureFocusNodeId,
-    setFlowFocusNodeId,
+    setHierarchyFocusNodeId,
+    setConnectionsFocusNodeId,
   ]);
 
   const expectedViewPrefix = activeProjectId
-    ? `${activeProjectId}:${diagramView}:`
+    ? `${activeProjectId}:${canvasView}:`
     : "";
 
   useEffect(() => {
@@ -822,16 +817,16 @@ export function useCanvasLayout({
       });
       if (!allMeasured) return;
 
-      const commit = pendingArchEntranceCommitRef.current;
+      const commit = pendingHierarchyEntranceCommitRef.current;
       if (commit && commit.scopeKey === canvasScopeKey) {
-        archEntranceTrackerRef.current = createArchEntranceTracker(
+        hierarchyEntranceTrackerRef.current = createHierarchyEntranceTracker(
           commit,
           performance.now(),
         );
       }
 
-      lastArchBoundsKeyRef.current = formatViewportBoundsKey(
-        computeArchitectureViewportBounds(layoutState.nodes),
+      lastHierarchyBoundsKeyRef.current = formatViewportBoundsKey(
+        computeCanvasViewportBounds(layoutState.nodes),
       );
       fitCanvasViewport(layoutState.nodes, 0, false);
       setReadyScopeKey(canvasScopeKey);
@@ -852,7 +847,7 @@ export function useCanvasLayout({
     fitCanvasViewport,
   ]);
 
-  const isArchEntranceReady =
+  const isHierarchyEntranceReady =
     expectedViewPrefix !== "" &&
     layoutState.projectId === activeProjectId &&
     layoutState.scopeKey !== null &&
@@ -861,7 +856,7 @@ export function useCanvasLayout({
 
   useLayoutEffect(() => {
     liveResizeStateRef.current = {
-      isReady: isArchEntranceReady,
+      isReady: isHierarchyEntranceReady,
       activeProjectId,
       layoutProjectId: layoutState.projectId,
       nodes: layoutState.nodes,
@@ -870,7 +865,7 @@ export function useCanvasLayout({
   }, [
     activeProjectId,
     canvasScopeKey,
-    isArchEntranceReady,
+    isHierarchyEntranceReady,
     layoutState.nodes,
     layoutState.projectId,
   ]);
@@ -990,7 +985,7 @@ export function useCanvasLayout({
     storeApi,
   ]);
 
-  const handleNodesChange: OnNodesChange<CockpitCanvasNode> = useCallback(
+  const handleNodesChange: OnNodesChange<CanvasNode> = useCallback(
     (changes) => {
       let dimsSignificantlyChanged = false;
 
@@ -1058,7 +1053,7 @@ export function useCanvasLayout({
     [],
   );
 
-  const handleEdgesChange: OnEdgesChange<CockpitFlowEdge> = useCallback(
+  const handleEdgesChange: OnEdgesChange<CanvasEdge> = useCallback(
     (changes) => {
       setLayoutState((prev) => ({
         ...prev,
@@ -1072,21 +1067,21 @@ export function useCanvasLayout({
     fitCanvasViewport(layoutState.nodes, 250, false);
   }, [fitCanvasViewport, layoutState.nodes]);
 
-  const markArchScopeReady = useCallback(
+  const markHierarchyScopeReady = useCallback(
     (
       scopeKey: string,
-      nodes: CockpitCanvasNode[],
+      nodes: CanvasNode[],
       fittedCanvasSize?: { width: number; height: number },
     ) => {
-      const commit = pendingArchEntranceCommitRef.current;
+      const commit = pendingHierarchyEntranceCommitRef.current;
       if (commit && commit.scopeKey === scopeKey) {
-        archEntranceTrackerRef.current = createArchEntranceTracker(
+        hierarchyEntranceTrackerRef.current = createHierarchyEntranceTracker(
           commit,
           performance.now(),
         );
       }
-      lastArchBoundsKeyRef.current = formatViewportBoundsKey(
-        computeArchitectureViewportBounds(nodes),
+      lastHierarchyBoundsKeyRef.current = formatViewportBoundsKey(
+        computeCanvasViewportBounds(nodes),
       );
       const { width, height } = readCanvasSize();
       if (
@@ -1107,11 +1102,11 @@ export function useCanvasLayout({
 
   return {
     layoutState,
-    isArchEntranceReady,
+    isHierarchyEntranceReady,
     handleNodesChange,
     handleEdgesChange,
     handleFitView,
     handleViewportMoveStart,
-    markArchScopeReady,
+    markHierarchyScopeReady,
   };
 }

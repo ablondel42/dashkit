@@ -3,7 +3,7 @@ import {
   GRAPH_DASH_ARRAY,
   GRAPH_NODE_CORNER_RADIUS,
   GRAPH_STROKE_WIDTH,
-} from "@/constants/layout";
+} from "@/constants/canvas";
 import { getDashedNodeBorderClassName } from "@/lib/canvas/focus";
 
 interface DashedNodeBorderProps {

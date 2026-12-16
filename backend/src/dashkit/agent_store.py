@@ -11,7 +11,7 @@ from pathlib import Path
 from pydantic import Field
 
 from dashkit.models import (
-    AgentDefinition,
+    Agent,
     AgentModes,
     AgentSkill,
     CamelModel,
@@ -20,7 +20,7 @@ from dashkit.models import (
     UpdateAgentRequest,
     utc_now_iso,
 )
-from dashkit.store import default_data_dir
+from dashkit.project_store import default_data_dir
 
 DEFAULT_AGENT_ID = "software-architect"
 _AGENT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -28,7 +28,7 @@ _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
 DEFAULT_SYSTEM_PROMPT = "\n".join(
     [
-        "You are assisting inside Dashkit, a visual system architecture cockpit.",
+        "You are assisting inside Dashkit, a visual system architecture workspace.",
         "- Dashkit runs in strict graph-only mode. NEVER read/write files or run "
         "shell/terminal commands.",
         "- Keep component names concise and scannable (2-4 words max, e.g. 'API Gateway', "
@@ -61,17 +61,17 @@ DEFAULT_HIERARCHY_SKILL_CONTENT = "\n".join(
         "region or module owner exists — do not dump 8-10 peer feature buckets directly under "
         "root).",
         "- Reparenting: when reorganizing an existing graph, prefer "
-        "`stage_update_node(node_id=..., parent_id=...)` to move existing nodes or subtrees "
+        "`update_node(node_id=..., parent_id=...)` to move existing nodes or subtrees "
         "rather than deleting and recreating them.",
     ]
 )
 
 DEFAULT_DATA_FLOW_SKILL_CONTENT = "\n".join(
     [
-        "- Direct every `relation` (Flow) edge along `producer/sender -> consumer/receiver` "
-        "(e.g. Gateway -> Dashboard for pushed telemetry). For genuinely two-way links, stage "
-        "both directed relation edges with distinct labels.",
-        "- Wire `relation` edges directly at the true producer/consumer level down to functional "
+        "- Direct every `connection` edge along `producer/sender -> consumer/receiver` "
+        "(e.g. Gateway -> Dashboard for pushed telemetry). For genuinely two-way links, propose "
+        "both directed connection edges with distinct labels.",
+        "- Wire `connection` edges directly at the true producer/consumer level down to functional "
         "subcomponents and leaf nodes too — never leave leaf subcomponents (such as individual "
         "charts, KPI cards, tables, panels, or handlers) disconnected from runtime data flows "
         "while only connecting their parent container. Connect each subcomponent directly to the "
@@ -88,15 +88,15 @@ DEFAULT_DATA_FLOW_SKILL_CONTENT = "\n".join(
 
 DEFAULT_MODES = AgentModes(
     execute=(
-        "- Use ONLY the `dashkit` MCP tools (`get_graph`, `stage_create_node`, "
-        "`stage_update_node`, `stage_delete_node`, `stage_connect_nodes`, "
-        "`stage_disconnect_nodes`, `unstage_changes`) to inspect and propose changes."
+        "- Use ONLY the `dashkit` MCP tools (`get_graph`, `create_node`, "
+        "`update_node`, `delete_node`, `connect_nodes`, "
+        "`disconnect_nodes`, `discard_changes`) to inspect and propose changes."
     ),
     plan="\n".join(
         [
-            "- All `stage_*` mutation tools are BLOCKED until the user clicks Proceed. NEVER "
-            "call `stage_create_node`, `stage_update_node`, `stage_delete_node`, "
-            "`stage_connect_nodes`, or `stage_disconnect_nodes`.",
+            "- All graph mutation tools are BLOCKED until the user clicks Proceed. NEVER "
+            "call `create_node`, `update_node`, `delete_node`, "
+            "`connect_nodes`, or `disconnect_nodes`.",
             "- Use ONLY `get_graph`, `save_plan`, and (only when a critical ambiguity blocks "
             "planning) `ask_question`.",
             "- Draft or revise the architecture plan by calling `save_plan(title=..., "
@@ -112,8 +112,8 @@ DEFAULT_MODES = AgentModes(
     ),
     grill="\n".join(
         [
-            "- All `stage_*` mutation tools are BLOCKED in this mode. NEVER attempt to stage "
-            "nodes or edges yet.",
+            "- All graph mutation tools are BLOCKED in this mode. NEVER attempt to create or "
+            "modify nodes or edges yet.",
             "- Use ONLY `get_graph`, `ask_question`, and `save_plan`.",
             "- Interview the user to resolve architectural and ownership ambiguities one decision "
             "at a time using `ask_question` (1 focused question per turn, 2-5 concise options, "
@@ -126,30 +126,30 @@ DEFAULT_MODES = AgentModes(
             "opening with an explicit **indented `parent -> child` hierarchy tree** at full "
             "ownership depth (showing root, owned boundaries, layout regions, mounted views, "
             "modules, cohesive leaves, and any `External Services` branch), followed by concise "
-            "component specs and directed relation flows (including subcomponent-level data "
+            "component specs and directed connection flows (including subcomponent-level data "
             "flows, skipping redundant roll-ups on pure layout wrappers). Keep your final chat "
             "reply to a concise 1-sentence note.",
         ]
     ),
     reconcile="\n".join(
         [
-            "- Start by calling `get_graph` to inspect the full committed + staged graph.",
+            "- Start by calling `get_graph` to inspect the full committed + pending graph.",
             "- If the user is asking a pure read-only question with NO modification intent, "
-            "answer concisely in plain prose without calling `stage_*` or `save_reconciliation`.",
+            "answer concisely in plain prose without calling graph mutation tools or "
+            "`save_reconciliation`.",
             "- When modifying the committed graph:",
-            "  1. Stage preview diffs immediately via `stage_*` (`stage_create_node`, "
-            "`stage_update_node`, `stage_delete_node`, `stage_connect_nodes`, "
-            "`stage_disconnect_nodes`) and remove superseded/unwanted preview diffs via "
-            "`unstage_changes(change_ids=[...])` so the user sees dashed diffs live on the "
-            "canvas and Diff panel. Use `stage_update_node(node_id=..., parent_id=...)` to "
-            "reparent or reorganize existing nodes and subtrees rather than deleting and "
-            "recreating them.",
+            "  1. Propose pending changes immediately via `create_node`, `update_node`, "
+            "`delete_node`, `connect_nodes`, `disconnect_nodes` and remove superseded/unwanted "
+            "pending changes via `discard_changes(change_ids=[...])` so the user sees dashed "
+            "changes live on the canvas and Changes panel. Use `update_node(node_id=..., "
+            "parent_id=...)` to reparent or reorganize existing nodes and subtrees rather than "
+            "deleting and recreating them.",
             "  2. If scope, ripple effects across sibling/connected nodes, or architectural "
             "trade-offs need alignment, call `ask_question` with 1 focused question (2-5 "
             "choices, `(Recommended)` first) and end your turn with a brief 1-line note.",
             "  3. Once aligned (or immediately if the modification is unambiguous), call "
             "`save_reconciliation(title=..., summary=..., markdown=...)` detailing every "
-            "staged change and cascading impact. Do NOT repeat the full Markdown diff in "
+            "pending change and cascading impact. Do NOT repeat the full Markdown summary in "
             "chat prose; end with a concise 1-sentence note.",
         ]
     ),
@@ -181,9 +181,9 @@ def build_default_software_architect_agent(
     *,
     created_at: str | None = None,
     updated_at: str | None = None,
-) -> AgentDefinition:
+) -> Agent:
     now = utc_now_iso()
-    return AgentDefinition(
+    return Agent(
         id=DEFAULT_AGENT_ID,
         name="Software Architect",
         description="Designs component ownership hierarchies and data flow relations for projects.",
@@ -211,7 +211,7 @@ def build_default_software_architect_agent(
     )
 
 
-def compute_agent_fingerprint(agent: AgentDefinition) -> str:
+def compute_agent_fingerprint(agent: Agent) -> str:
     payload = {
         "id": agent.id,
         "name": agent.name.strip(),
@@ -311,7 +311,7 @@ class AgentStore:
             return default
         return path.read_text(encoding="utf-8")
 
-    def _write_agent_unlocked(self, agent: AgentDefinition) -> AgentDefinition:
+    def _write_agent_unlocked(self, agent: Agent) -> Agent:
         agent_dir = self._agent_dir(agent.id)
         modes_dir = agent_dir / "modes"
         skills_dir = agent_dir / "skills"
@@ -358,7 +358,7 @@ class AgentStore:
 
         return agent
 
-    def _read_agent_unlocked(self, agent_id: str) -> AgentDefinition:
+    def _read_agent_unlocked(self, agent_id: str) -> Agent:
         manifest_path = self._manifest_path(agent_id)
         if not manifest_path.is_file():
             raise AgentNotFoundError(f"Agent '{agent_id}' not found")
@@ -400,7 +400,7 @@ class AgentStore:
                     )
                 )
 
-        return AgentDefinition(
+        return Agent(
             id=manifest.id,
             name=manifest.name,
             description=manifest.description,
@@ -447,9 +447,9 @@ class AgentStore:
             )
         return normalized
 
-    async def list_agents(self) -> list[AgentDefinition]:
+    async def list_agents(self) -> list[Agent]:
         self._ensure_default_agent_seeded()
-        agents: list[AgentDefinition] = []
+        agents: list[Agent] = []
         for entry in self.agents_dir.iterdir():
             if not entry.is_dir():
                 continue
@@ -463,12 +463,12 @@ class AgentStore:
         agents.sort(key=lambda item: (0 if item.is_built_in else 1, item.name.lower(), item.id))
         return agents
 
-    async def get_agent(self, agent_id: str) -> AgentDefinition:
+    async def get_agent(self, agent_id: str) -> Agent:
         self._ensure_default_agent_seeded()
         async with self.get_lock(agent_id):
             return self._read_agent_unlocked(agent_id)
 
-    async def resolve_agent(self, agent_id: str | None) -> AgentDefinition:
+    async def resolve_agent(self, agent_id: str | None) -> Agent:
         self._ensure_default_agent_seeded()
         target_id = (agent_id or "").strip() or DEFAULT_AGENT_ID
         try:
@@ -481,7 +481,7 @@ class AgentStore:
                     pass
             return build_default_software_architect_agent()
 
-    async def create_agent(self, req: CreateAgentRequest) -> AgentDefinition:
+    async def create_agent(self, req: CreateAgentRequest) -> Agent:
         cleaned_name = req.name.strip()
         if not cleaned_name:
             raise ValueError("Agent name cannot be empty")
@@ -489,7 +489,7 @@ class AgentStore:
         agent_id = _unique_slug(cleaned_name, existing_ids, "agent")
         now = utc_now_iso()
         modes = req.modes.model_copy(deep=True) if req.modes is not None else AgentModes()
-        agent = AgentDefinition(
+        agent = Agent(
             id=agent_id,
             name=cleaned_name,
             description=req.description.strip(),
@@ -503,13 +503,13 @@ class AgentStore:
         async with self.get_lock(agent_id):
             return self._write_agent_unlocked(agent)
 
-    async def update_agent(self, agent_id: str, req: UpdateAgentRequest) -> AgentDefinition:
+    async def update_agent(self, agent_id: str, req: UpdateAgentRequest) -> Agent:
         cleaned_name = req.name.strip()
         if not cleaned_name:
             raise ValueError("Agent name cannot be empty")
         async with self.get_lock(agent_id):
             existing = self._read_agent_unlocked(agent_id)
-            updated = AgentDefinition(
+            updated = Agent(
                 id=existing.id,
                 name=cleaned_name,
                 description=req.description.strip(),
@@ -526,14 +526,14 @@ class AgentStore:
         self,
         agent_id: str,
         req: DuplicateAgentRequest | None = None,
-    ) -> AgentDefinition:
+    ) -> Agent:
         source = await self.get_agent(agent_id)
         requested_name = req.name.strip() if req is not None and req.name is not None else ""
         copy_name = requested_name or f"{source.name} Copy"
         existing_ids = {p.name for p in self.agents_dir.iterdir() if p.is_dir()}
         new_id = _unique_slug(copy_name, existing_ids, "agent")
         now = utc_now_iso()
-        duplicated = AgentDefinition(
+        duplicated = Agent(
             id=new_id,
             name=copy_name,
             description=source.description,
@@ -555,7 +555,7 @@ class AgentStore:
             shutil.rmtree(self._agent_dir(agent_id), ignore_errors=False)
         self._locks.pop(agent_id, None)
 
-    async def reset_agent(self, agent_id: str) -> AgentDefinition:
+    async def reset_agent(self, agent_id: str) -> Agent:
         async with self.get_lock(agent_id):
             existing = self._read_agent_unlocked(agent_id)
             if not existing.is_built_in or agent_id != DEFAULT_AGENT_ID:

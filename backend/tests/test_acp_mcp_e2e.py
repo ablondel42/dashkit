@@ -21,7 +21,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from dashkit import mcp_server
 from dashkit.acp_client import DashkitACPClient, is_dashkit_mcp_tool
 from dashkit.main import create_app
-from dashkit.models import PromptEntry
+from dashkit.models import ChatMessage
 from dashkit.ws_hub import WebSocketHub
 
 _SESSION_RE = re.compile(r"session=([a-z0-9-]+), turn=(\d+)")
@@ -87,7 +87,7 @@ async def _collect_until_turn_finished(
         raw = await asyncio.wait_for(ws.recv(), timeout=remaining)
         event = json.loads(raw)
         events.append(event)
-        if event.get("type") == "agent.turn_finished" and (
+        if event.get("type") == "chat.message_finished" and (
             target_node_id is None or event.get("nodeId") == target_node_id
         ):
             return events
@@ -106,10 +106,10 @@ def _pid_is_alive(pid: int) -> bool:
 async def test_acp_client_permission_policy_and_strict_refusals() -> None:
     allowed_cases = [
         ToolCallUpdate(tool_call_id="1", name="get_graph"),
-        ToolCallUpdate(tool_call_id="2", name="dashkit:stage_create_node"),
-        ToolCallUpdate(tool_call_id="3", name="mcp__dashkit__stage_connect_nodes"),
-        ToolCallUpdate(tool_call_id="4", name="mcp_dashkit_stage_delete_node"),
-        ToolCallUpdate(tool_call_id="5", title="dashkit: stage_update_node"),
+        ToolCallUpdate(tool_call_id="2", name="dashkit:create_node"),
+        ToolCallUpdate(tool_call_id="3", name="mcp__dashkit__connect_nodes"),
+        ToolCallUpdate(tool_call_id="4", name="mcp_dashkit_delete_node"),
+        ToolCallUpdate(tool_call_id="5", title="dashkit: update_node"),
         ToolCallUpdate(tool_call_id="6", name="custom", field_meta={"mcpServer": "dashkit"}),
     ]
     for tc in allowed_cases:
@@ -117,7 +117,7 @@ async def test_acp_client_permission_policy_and_strict_refusals() -> None:
 
     denied_cases = [
         ToolCallUpdate(tool_call_id="10", name="run_terminal_command", title="Run shell"),
-        ToolCallUpdate(tool_call_id="11", name="bash", title="echo stage_create_node"),
+        ToolCallUpdate(tool_call_id="11", name="bash", title="echo create_node"),
         ToolCallUpdate(tool_call_id="12", name="write_to_file", title="Write file"),
         ToolCallUpdate(tool_call_id="13", name="other_mcp:run_sql", title="SQL"),
         ToolCallUpdate(tool_call_id="14", title="Execute get_graph in bash"),
@@ -154,7 +154,7 @@ async def test_e2e_prompt_stages_graph_via_mcp_streams_ws_and_applies_cleanly(
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": None,
                         "prompt": "Propose a React dashboard with API gateway and auth service",
                     }
@@ -163,27 +163,27 @@ async def test_e2e_prompt_stages_graph_via_mcp_streams_ws_and_applies_cleanly(
             events = await _collect_until_turn_finished(ws, target_node_id=None)
 
         event_types = [e["type"] for e in events]
-        assert "agent.turn_started" in event_types
-        assert "agent.thought" in event_types
-        assert "agent.tool_call" in event_types
-        assert "staging.updated" in event_types
-        assert "agent.chunk" in event_types
-        assert event_types[-1] == "agent.turn_finished"
+        assert "chat.message_started" in event_types
+        assert "chat.thought" in event_types
+        assert "chat.tool_call" in event_types
+        assert "changes.updated" in event_types
+        assert "chat.chunk" in event_types
+        assert event_types[-1] == "chat.message_finished"
 
         finished = events[-1]
         assert finished["status"] == "completed"
-        assert finished["entry"]["nodeId"] is None
-        assert finished["entry"]["sessionScope"] == "project"
-        assert "api-gateway" in finished["entry"]["response"]
+        assert finished["message"]["nodeId"] is None
+        assert finished["message"]["sessionScope"] == "project"
+        assert "api-gateway" in finished["message"]["response"]
 
-        last_staging = [e for e in events if e["type"] == "staging.updated"][-1]
-        staged_changes = last_staging["stagedChanges"]
-        assert len(staged_changes) == 6
-        assert all(c["sourceNodeId"] is None for c in staged_changes)
+        last_staging = [e for e in events if e["type"] == "changes.updated"][-1]
+        pending_changes = last_staging["pendingChanges"]
+        assert len(pending_changes) == 6
+        assert all(c["sourceNodeId"] is None for c in pending_changes)
 
         applied = (
             await http.post(
-                f"/api/projects/{project_id}/staging/apply",
+                f"/api/projects/{project_id}/changes/apply",
                 json={"mode": "all_non_rejected"},
             )
         ).json()
@@ -202,17 +202,17 @@ async def test_e2e_prompt_stages_graph_via_mcp_streams_ws_and_applies_cleanly(
         assert any(
             e["source"] == "api-gateway"
             and e["target"] == "auth-service"
-            and e["kind"] == "relation"
+            and e["kind"] == "connection"
             and e["label"] == "validates tokens"
             for e in applied["project"]["edges"]
         )
-        assert len(applied["project"]["promptHistory"]) == 1
-        assert applied["project"]["promptHistory"][0]["status"] == "completed"
+        assert len(applied["project"]["messages"]) == 1
+        assert applied["project"]["messages"][0]["status"] == "completed"
 
         disk_project = json.loads((tmp_path / "projects" / f"{project_id}.json").read_text())
         assert disk_project["name"] == "React Dashboard"
         assert (
-            disk_project["promptHistory"][0]["prompt"]
+            disk_project["messages"][0]["prompt"]
             == "Propose a React dashboard with API gateway and auth service"
         )
 
@@ -235,7 +235,7 @@ async def test_e2e_strict_graph_only_denies_shell_tool_while_allowing_mcp(
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": None,
                         "prompt": "try_shell then map architecture",
                     }
@@ -246,7 +246,7 @@ async def test_e2e_strict_graph_only_denies_shell_tool_while_allowing_mcp(
         denied_events = [
             e
             for e in events
-            if e["type"] == "agent.tool_call" and e["toolCall"]["status"] == "denied"
+            if e["type"] == "chat.tool_call" and e["toolCall"]["status"] == "denied"
         ]
         assert len(denied_events) == 1
         assert denied_events[0]["toolCall"]["name"] == "run_terminal_command"
@@ -254,10 +254,10 @@ async def test_e2e_strict_graph_only_denies_shell_tool_while_allowing_mcp(
 
         finished = events[-1]
         assert finished["status"] == "completed"
-        assert "shell_denied=True" in finished["entry"]["response"]
+        assert "shell_denied=True" in finished["message"]["response"]
 
         project = (await http.get(f"/api/projects/{project_id}")).json()
-        assert len(project["stagedChanges"]) == 6
+        assert len(project["pendingChanges"]) == 6
 
 
 async def test_e2e_shared_vs_isolated_sessions_and_dynamic_source_node_tracking(
@@ -290,37 +290,37 @@ async def test_e2e_shared_vs_isolated_sessions_and_dynamic_source_node_tracking(
             await asyncio.wait_for(ws.recv(), timeout=5.0)
 
             await ws.send(
-                json.dumps({"type": "prompt.send", "nodeId": "app-root", "prompt": "Turn 1"})
+                json.dumps({"type": "chat.send", "nodeId": "app-root", "prompt": "Turn 1"})
             )
             turn1 = await _collect_until_turn_finished(ws, target_node_id="app-root")
-            m1 = _SESSION_RE.search(turn1[-1]["entry"]["response"])
+            m1 = _SESSION_RE.search(turn1[-1]["message"]["response"])
             assert m1 is not None
             shared_session_id, t1_num = m1.group(1), int(m1.group(2))
-            assert turn1[-1]["entry"]["sessionScope"] == "project"
+            assert turn1[-1]["message"]["sessionScope"] == "project"
             assert t1_num == 1
 
             await ws.send(
-                json.dumps({"type": "prompt.send", "nodeId": "web", "prompt": "Turn 2"})
+                json.dumps({"type": "chat.send", "nodeId": "web", "prompt": "Turn 2"})
             )
             turn2 = await _collect_until_turn_finished(ws, target_node_id="web")
-            m2 = _SESSION_RE.search(turn2[-1]["entry"]["response"])
+            m2 = _SESSION_RE.search(turn2[-1]["message"]["response"])
             assert m2 is not None
             assert m2.group(1) == shared_session_id
             assert int(m2.group(2)) == 2
-            assert turn2[-1]["entry"]["sessionScope"] == "project"
+            assert turn2[-1]["message"]["sessionScope"] == "project"
 
             await ws.send(
-                json.dumps({"type": "prompt.send", "nodeId": "payments", "prompt": "Turn 3"})
+                json.dumps({"type": "chat.send", "nodeId": "payments", "prompt": "Turn 3"})
             )
             turn3 = await _collect_until_turn_finished(ws, target_node_id="payments")
-            m3 = _SESSION_RE.search(turn3[-1]["entry"]["response"])
+            m3 = _SESSION_RE.search(turn3[-1]["message"]["response"])
             assert m3 is not None
             assert m3.group(1) != shared_session_id
             assert int(m3.group(2)) == 1
-            assert turn3[-1]["entry"]["sessionScope"] == "node:payments"
+            assert turn3[-1]["message"]["sessionScope"] == "node:payments"
 
         project = (await http.get(f"/api/projects/{project_id}")).json()
-        sources = {c["sourceNodeId"] for c in project["stagedChanges"]}
+        sources = {c["sourceNodeId"] for c in project["pendingChanges"]}
         assert sources == {"app-root", "web", "payments"}
         prompts_by_id = {n["id"]: n["prompt"] for n in project["nodes"]}
         assert prompts_by_id["app-root"] == "Turn 1"
@@ -344,7 +344,7 @@ async def test_e2e_prompt_cancel_and_shutdown_reaps_all_child_processes(
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": None,
                         "prompt": "slow_cancel test",
                     }
@@ -353,7 +353,7 @@ async def test_e2e_prompt_cancel_and_shutdown_reaps_all_child_processes(
             saw_thought = False
             while not saw_thought:
                 evt = json.loads(await asyncio.wait_for(ws.recv(), timeout=10.0))
-                if evt.get("type") == "agent.thought":
+                if evt.get("type") == "chat.thought":
                     saw_thought = True
 
             assert app.state.acp_manager.has_running_turn(project_id) is True
@@ -364,7 +364,7 @@ async def test_e2e_prompt_cancel_and_shutdown_reaps_all_child_processes(
             assert len(spawned_pids) == 1
             assert _pid_is_alive(spawned_pids[0]) is True
 
-            await ws.send(json.dumps({"type": "prompt.cancel", "nodeId": None}))
+            await ws.send(json.dumps({"type": "chat.cancel", "nodeId": None}))
             tail_events = await _collect_until_turn_finished(ws, target_node_id=None)
             assert tail_events[-1]["status"] == "cancelled"
 
@@ -399,7 +399,7 @@ async def test_e2e_non_root_prompt_nests_created_node_via_mcp_default_parent(
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": "dashboard",
                         "prompt": "decompose_child widgets",
                     }
@@ -410,11 +410,11 @@ async def test_e2e_non_root_prompt_nests_created_node_via_mcp_default_parent(
         finished = events[-1]
         assert finished["status"] == "completed"
         project = (await http.get(f"/api/projects/{project_id}")).json()
-        staged_changes = project["stagedChanges"]
-        created_node = next(c for c in staged_changes if c["op"] == "create_node")
+        pending_changes = project["pendingChanges"]
+        created_node = next(c for c in pending_changes if c["op"] == "create_node")
         created_hier = next(
             c
-            for c in staged_changes
+            for c in pending_changes
             if c["op"] == "create_edge" and c["payload"]["kind"] == "hierarchy"
         )
         assert created_node["targetId"] == "metrics-strip"
@@ -436,7 +436,7 @@ async def test_e2e_prompt_on_proposed_node_then_single_accept(tmp_path: Path) ->
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": None,
                         "prompt": "Generate initial architecture",
                     }
@@ -448,7 +448,7 @@ async def test_e2e_prompt_on_proposed_node_then_single_accept(tmp_path: Path) ->
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": "api-gateway",
                         "prompt": "refine_proposed rate limiting and auth",
                     }
@@ -460,17 +460,17 @@ async def test_e2e_prompt_on_proposed_node_then_single_accept(tmp_path: Path) ->
         project = (await http.get(f"/api/projects/{project_id}")).json()
         assert any(
             entry["nodeId"] == "api-gateway" and entry["status"] == "completed"
-            for entry in project["promptHistory"]
+            for entry in project["messages"]
         )
         create_api = next(
             c
-            for c in project["stagedChanges"]
+            for c in project["pendingChanges"]
             if c["op"] == "create_node" and c["targetId"] == "api-gateway"
         )
         assert create_api["payload"]["prompt"] == "refine_proposed rate limiting and auth"
 
         accept_resp = await http.post(
-            f"/api/projects/{project_id}/staging/{create_api['id']}/accept"
+            f"/api/projects/{project_id}/changes/{create_api['id']}/accept"
         )
         assert accept_resp.status_code == 200
         accepted_project = accept_resp.json()["project"]
@@ -485,21 +485,21 @@ async def test_e2e_prompt_on_proposed_node_then_single_accept(tmp_path: Path) ->
         assert committed_api["prompt"] == "refine_proposed rate limiting and auth"
         assert any(
             c["op"] == "create_node" and c["targetId"] == "auth-service"
-            for c in accepted_project["stagedChanges"]
+            for c in accepted_project["pendingChanges"]
         )
 
 
 async def test_acp_client_correlates_mcp_tool_outputs_on_success_and_error() -> None:
     client = DashkitACPClient(project_id="proj-corr", ws_hub=WebSocketHub())
-    entry = PromptEntry(id="prm-1", node_id="system", session_scope="project", prompt="test")
+    entry = ChatMessage(id="prm-1", node_id="system", session_scope="project", prompt="test")
     client.begin_turn(entry)
 
     await client.session_update(
         "sess-1",
         ToolCallStart(
             tool_call_id="tc-ok",
-            title="Run mcp_dashkit_stage_create_node",
-            name="mcp_dashkit_stage_create_node",
+            title="Run mcp_dashkit_create_node",
+            name="mcp_dashkit_create_node",
             status="in_progress",
             raw_input={
                 "name": "Worker",
@@ -512,8 +512,8 @@ async def test_acp_client_correlates_mcp_tool_outputs_on_success_and_error() -> 
         "sess-1",
         ToolCallStart(
             tool_call_id="tc-fail",
-            title="Run mcp_dashkit_stage_create_node",
-            name="mcp_dashkit_stage_create_node",
+            title="Run mcp_dashkit_create_node",
+            name="mcp_dashkit_create_node",
             status="in_progress",
             raw_input={
                 "name": "Bad Container",
@@ -524,13 +524,13 @@ async def test_acp_client_correlates_mcp_tool_outputs_on_success_and_error() -> 
     )
 
     await client.record_mcp_tool_result(
-        "stage_create_node",
+        "create_node",
         {"name": "Worker", "kind": "component"},
         "completed",
         '{"nodeId": "worker"}',
     )
     await client.record_mcp_tool_result(
-        "stage_create_node",
+        "create_node",
         {"name": "Bad Container", "kind": "container"},
         "error",
         "Dashkit API error (400): Invalid kind",
@@ -540,7 +540,7 @@ async def test_acp_client_correlates_mcp_tool_outputs_on_success_and_error() -> 
         "sess-1",
         ToolCallProgress(
             tool_call_id="tc-fail",
-            name="mcp_dashkit_stage_create_node",
+            name="mcp_dashkit_create_node",
             status="failed",
             raw_input={"name": "Bad Container", "kind": "container", "toolSummary": "Invalid kind"},
             raw_output=None,
@@ -550,7 +550,7 @@ async def test_acp_client_correlates_mcp_tool_outputs_on_success_and_error() -> 
         "sess-1",
         ToolCallProgress(
             tool_call_id="tc-ok",
-            name="mcp_dashkit_stage_create_node",
+            name="mcp_dashkit_create_node",
             status="completed",
             raw_input={"name": "Worker", "kind": "component", "toolSummary": "Create worker node"},
             raw_output=None,
@@ -590,7 +590,7 @@ async def test_acp_client_correlates_mcp_tool_outputs_on_success_and_error() -> 
 def test_mcp_tool_schemas_enforce_allowed_enum_labels() -> None:
     tools_by_name = {tool.name: tool for tool in mcp_server.server._tool_manager.list_tools()}
 
-    create_tool = tools_by_name["stage_create_node"]
+    create_tool = tools_by_name["create_node"]
     create_props = create_tool.parameters["properties"]
     assert create_props["kind"]["default"] == "component"
     assert create_props["kind"]["enum"] == ["component"]
@@ -605,7 +605,7 @@ def test_mcp_tool_schemas_enforce_allowed_enum_labels() -> None:
     )
     assert create_container_enum == expected_containers
 
-    update_tool = tools_by_name["stage_update_node"]
+    update_tool = tools_by_name["update_node"]
     update_props = update_tool.parameters["properties"]
     assert "reparent or move" in (update_tool.description or "")
     update_container_enum = next(
@@ -615,10 +615,10 @@ def test_mcp_tool_schemas_enforce_allowed_enum_labels() -> None:
     )
     assert update_container_enum == expected_containers
 
-    connect_tool = tools_by_name["stage_connect_nodes"]
+    connect_tool = tools_by_name["connect_nodes"]
     connect_props = connect_tool.parameters["properties"]
-    assert connect_props["kind"]["default"] == "relation"
-    assert connect_props["kind"]["enum"] == ["hierarchy", "relation"]
+    assert connect_props["kind"]["default"] == "connection"
+    assert connect_props["kind"]["enum"] == ["hierarchy", "connection"]
     assert "source_id -> target_id" in (connect_tool.description or "")
 
     plan_tool = tools_by_name["save_plan"]
@@ -645,7 +645,7 @@ async def test_e2e_mcp_server_reports_tool_success_and_failure_outputs(
         project_id = (await http.post("/api/projects", json={"name": "ToolIO"})).json()["id"]
 
         client = DashkitACPClient(project_id=project_id, ws_hub=app.state.ws_hub)
-        entry = PromptEntry(
+        entry = ChatMessage(
             id="prm-tool-io",
             node_id="system",
             session_scope="project",
@@ -689,8 +689,8 @@ async def test_e2e_mcp_server_reports_tool_success_and_failure_outputs(
                 "sess-io",
                 ToolCallStart(
                     tool_call_id="tc-bad-schema",
-                    title="Run mcp_dashkit_stage_create_node",
-                    name="mcp_dashkit_stage_create_node",
+                    title="Run mcp_dashkit_create_node",
+                    name="mcp_dashkit_create_node",
                     status="in_progress",
                     raw_input={
                         "name": "Bad Node",
@@ -701,14 +701,14 @@ async def test_e2e_mcp_server_reports_tool_success_and_failure_outputs(
             )
             with pytest.raises(ToolError):
                 await mcp_server.server.call_tool(
-                    "stage_create_node",
+                    "create_node",
                     {"name": "Bad Node", "kind": "container"},
                 )
             await client.session_update(
                 "sess-io",
                 ToolCallProgress(
                     tool_call_id="tc-bad-schema",
-                    name="mcp_dashkit_stage_create_node",
+                    name="mcp_dashkit_create_node",
                     status="failed",
                     raw_output=None,
                 ),
@@ -718,8 +718,8 @@ async def test_e2e_mcp_server_reports_tool_success_and_failure_outputs(
                 "sess-io",
                 ToolCallStart(
                     tool_call_id="tc-bad-api",
-                    title="Run mcp_dashkit_stage_create_node",
-                    name="mcp_dashkit_stage_create_node",
+                    title="Run mcp_dashkit_create_node",
+                    name="mcp_dashkit_create_node",
                     status="in_progress",
                     raw_input={
                         "name": "Orphan Node",
@@ -730,14 +730,14 @@ async def test_e2e_mcp_server_reports_tool_success_and_failure_outputs(
             )
             with pytest.raises(ToolError):
                 await mcp_server.server.call_tool(
-                    "stage_create_node",
+                    "create_node",
                     {"name": "Orphan Node", "parent_id": "nonexistent-parent"},
                 )
             await client.session_update(
                 "sess-io",
                 ToolCallProgress(
                     tool_call_id="tc-bad-api",
-                    name="mcp_dashkit_stage_create_node",
+                    name="mcp_dashkit_create_node",
                     status="failed",
                     raw_output=None,
                 ),
@@ -746,7 +746,7 @@ async def test_e2e_mcp_server_reports_tool_success_and_failure_outputs(
             tool_events: list[dict[str, Any]] = []
             for _ in range(6):
                 evt = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
-                if evt.get("type") == "agent.tool_call":
+                if evt.get("type") == "chat.tool_call":
                     tool_events.append(evt)
 
         by_id = {tc.id: tc for tc in entry.tool_calls}
@@ -767,7 +767,7 @@ async def test_e2e_mcp_server_reports_tool_success_and_failure_outputs(
 
 async def test_acp_client_preserves_name_and_backfills_input_from_mcp_on_minimal_progress() -> None:
     client = DashkitACPClient(project_id="proj-min", ws_hub=WebSocketHub())
-    entry = PromptEntry(id="prm-min", node_id="system", session_scope="project", prompt="test")
+    entry = ChatMessage(id="prm-min", node_id="system", session_scope="project", prompt="test")
     client.begin_turn(entry)
 
     await client.session_update(
@@ -775,13 +775,13 @@ async def test_acp_client_preserves_name_and_backfills_input_from_mcp_on_minimal
         ToolCallStart(
             tool_call_id="tc-min",
             title="Create node",
-            name="mcp_dashkit_stage_create_node",
+            name="mcp_dashkit_create_node",
             status="in_progress",
             raw_input=None,
         ),
     )
     await client.record_mcp_tool_result(
-        "stage_create_node",
+        "create_node",
         {"name": "Billing API", "node_id": "billing-api"},
         "completed",
         '{"nodeId": "billing-api"}',
@@ -803,7 +803,7 @@ async def test_acp_client_preserves_name_and_backfills_input_from_mcp_on_minimal
         ToolCallStart(
             tool_call_id="tc-late",
             title="Connect nodes",
-            name="mcp_dashkit_stage_connect_nodes",
+            name="mcp_dashkit_connect_nodes",
             status="in_progress",
             raw_input=None,
         ),
@@ -820,19 +820,19 @@ async def test_acp_client_preserves_name_and_backfills_input_from_mcp_on_minimal
         ),
     )
     await client.record_mcp_tool_result(
-        "stage_connect_nodes",
+        "connect_nodes",
         {"source_id": "billing-api", "target_id": "system"},
         "completed",
-        '{"deduplicated": false, "staged": []}',
+        '{"deduplicated": false, "created": []}',
     )
 
     by_id = {tc.id: tc for tc in entry.tool_calls}
-    assert by_id["tc-min"].name == "mcp_dashkit_stage_create_node"
+    assert by_id["tc-min"].name == "mcp_dashkit_create_node"
     assert by_id["tc-min"].input == {"name": "Billing API", "node_id": "billing-api"}
     assert by_id["tc-min"].output == '{"nodeId": "billing-api"}'
-    assert by_id["tc-late"].name == "mcp_dashkit_stage_connect_nodes"
+    assert by_id["tc-late"].name == "mcp_dashkit_connect_nodes"
     assert by_id["tc-late"].input == {"source_id": "billing-api", "target_id": "system"}
-    assert by_id["tc-late"].output == '{"deduplicated": false, "staged": []}'
+    assert by_id["tc-late"].output == '{"deduplicated": false, "created": []}'
 
 
 async def test_e2e_stdio_mcp_subprocess_reports_outputs_with_null_acp_raw_output(
@@ -849,7 +849,7 @@ async def test_e2e_stdio_mcp_subprocess_reports_outputs_with_null_acp_raw_output
         )
 
         client = DashkitACPClient(project_id=project_id, ws_hub=app.state.ws_hub)
-        entry = PromptEntry(
+        entry = ChatMessage(
             id="prm-stdio",
             node_id="app-root",
             session_scope="project",
@@ -912,13 +912,13 @@ async def test_e2e_stdio_mcp_subprocess_reports_outputs_with_null_acp_raw_output
                 "sess-stdio",
                 ToolCallStart(
                     tool_call_id="tc-stdio-create",
-                    title="Run mcp_dashkit_stage_create_node",
-                    name="mcp_dashkit_stage_create_node",
+                    title="Run mcp_dashkit_create_node",
+                    name="mcp_dashkit_create_node",
                     status="in_progress",
                     raw_input={**create_args, "toolSummary": "Stage Ledger Service"},
                 ),
             )
-            create_res = await mcp_session.call_tool("stage_create_node", create_args)
+            create_res = await mcp_session.call_tool("create_node", create_args)
             assert create_res.is_error is False
             await client.session_update(
                 "sess-stdio",
@@ -938,10 +938,10 @@ async def test_e2e_stdio_mcp_subprocess_reports_outputs_with_null_acp_raw_output
         assert any(node["id"] == "app-root" for node in graph_out["nodes"])
 
         assert by_id["tc-stdio-create"].status == "completed"
-        assert by_id["tc-stdio-create"].name == "mcp_dashkit_stage_create_node"
+        assert by_id["tc-stdio-create"].name == "mcp_dashkit_create_node"
         create_out = json.loads(by_id["tc-stdio-create"].output or "{}")
         assert create_out["nodeId"] == "ledger"
-        assert len(create_out["staged"]) >= 1
+        assert len(create_out["created"]) >= 1
 
 
 async def test_e2e_prompt_revert_restores_staged_and_accepted_changes_and_resets_session(
@@ -959,14 +959,14 @@ async def test_e2e_prompt_revert_restores_staged_and_accepted_changes_and_resets
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": None,
                         "prompt": "Initial architecture turn",
                     }
                 )
             )
             turn1_events = await _collect_until_turn_finished(ws, target_node_id=None)
-            turn1_entry = turn1_events[-1]["entry"]
+            turn1_entry = turn1_events[-1]["message"]
             assert turn1_entry["canRevert"] is True
             turn1_id = turn1_entry["id"]
             m1 = _SESSION_RE.search(turn1_entry["response"])
@@ -975,7 +975,7 @@ async def test_e2e_prompt_revert_restores_staged_and_accepted_changes_and_resets
             assert int(m1.group(2)) == 1
 
             apply_resp = await http.post(
-                f"/api/projects/{project_id}/staging/apply",
+                f"/api/projects/{project_id}/changes/apply",
                 json={"mode": "all_non_rejected"},
             )
             assert apply_resp.status_code == 200
@@ -991,7 +991,7 @@ async def test_e2e_prompt_revert_restores_staged_and_accepted_changes_and_resets
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": "react-dashboard",
                         "prompt": "Second architecture turn",
                     }
@@ -1000,40 +1000,40 @@ async def test_e2e_prompt_revert_restores_staged_and_accepted_changes_and_resets
             turn2_events = await _collect_until_turn_finished(
                 ws, target_node_id="react-dashboard"
             )
-            m2 = _SESSION_RE.search(turn2_events[-1]["entry"]["response"])
+            m2 = _SESSION_RE.search(turn2_events[-1]["message"]["response"])
             assert m2 is not None
             assert m2.group(1) == first_session_id
             assert int(m2.group(2)) == 2
 
             revert_resp = await http.post(
-                f"/api/projects/{project_id}/prompts/{turn1_id}/revert"
+                f"/api/projects/{project_id}/messages/{turn1_id}/revert"
             )
             assert revert_resp.status_code == 200
             reverted_project = revert_resp.json()
             assert reverted_project["name"] == "Untitled Project"
             assert reverted_project["nodes"] == []
             assert reverted_project["edges"] == []
-            assert reverted_project["stagedChanges"] == []
-            assert reverted_project["promptHistory"] == []
+            assert reverted_project["pendingChanges"] == []
+            assert reverted_project["messages"] == []
 
             ws_updated = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
             assert ws_updated["type"] == "project.updated"
             assert ws_updated["project"]["name"] == "Untitled Project"
             assert ws_updated["project"]["nodes"] == []
-            assert ws_updated["project"]["stagedChanges"] == []
-            assert ws_updated["project"]["promptHistory"] == []
+            assert ws_updated["project"]["pendingChanges"] == []
+            assert ws_updated["project"]["messages"] == []
 
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": None,
                         "prompt": "Fresh post-revert turn",
                     }
                 )
             )
             after_events = await _collect_until_turn_finished(ws, target_node_id=None)
-            m_after = _SESSION_RE.search(after_events[-1]["entry"]["response"])
+            m_after = _SESSION_RE.search(after_events[-1]["message"]["response"])
             assert m_after is not None
             assert m_after.group(1) != first_session_id
             assert int(m_after.group(2)) == 1
@@ -1058,14 +1058,14 @@ async def test_e2e_context_usage_streaming_and_clear_node_context_isolated_sessi
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": "app-root",
                         "prompt": "First shared turn",
                     }
                 )
             )
             turn1 = await _collect_until_turn_finished(ws, target_node_id="app-root")
-            usage_events_1 = [e for e in turn1 if e["type"] == "agent.usage"]
+            usage_events_1 = [e for e in turn1 if e["type"] == "chat.usage"]
             assert len(usage_events_1) >= 1
             latest_usage_1 = usage_events_1[-1]["usage"]
             assert latest_usage_1["used"] == 12_000
@@ -1075,20 +1075,20 @@ async def test_e2e_context_usage_streaming_and_clear_node_context_isolated_sessi
             assert latest_usage_1["outputTokens"] == 2_000
             assert latest_usage_1["thoughtTokens"] == 1_500
             assert latest_usage_1["totalTokens"] == 12_000
-            assert turn1[-1]["entry"]["contextUsage"]["percent"] == 6.0
-            assert turn1[-1]["entry"]["contextUsage"]["inputTokens"] == 8_500
-            assert turn1[-1]["entry"]["contextUsage"]["outputTokens"] == 2_000
-            assert turn1[-1]["entry"]["contextUsage"]["thoughtTokens"] == 1_500
-            m1 = _SESSION_RE.search(turn1[-1]["entry"]["response"])
+            assert turn1[-1]["message"]["contextUsage"]["percent"] == 6.0
+            assert turn1[-1]["message"]["contextUsage"]["inputTokens"] == 8_500
+            assert turn1[-1]["message"]["contextUsage"]["outputTokens"] == 2_000
+            assert turn1[-1]["message"]["contextUsage"]["thoughtTokens"] == 1_500
+            m1 = _SESSION_RE.search(turn1[-1]["message"]["response"])
             assert m1 is not None
             shared_session_id = m1.group(1)
             assert int(m1.group(2)) == 1
 
             persisted = (await http.get(f"/api/projects/{project_id}")).json()
-            assert persisted["promptHistory"][0]["contextUsage"]["percent"] == 6.0
-            assert persisted["promptHistory"][0]["contextUsage"]["inputTokens"] == 8_500
-            assert persisted["promptHistory"][0]["contextUsage"]["outputTokens"] == 2_000
-            assert persisted["promptHistory"][0]["contextUsage"]["thoughtTokens"] == 1_500
+            assert persisted["messages"][0]["contextUsage"]["percent"] == 6.0
+            assert persisted["messages"][0]["contextUsage"]["inputTokens"] == 8_500
+            assert persisted["messages"][0]["contextUsage"]["outputTokens"] == 2_000
+            assert persisted["messages"][0]["contextUsage"]["thoughtTokens"] == 1_500
 
             reset_one = await http.post(f"/api/projects/{project_id}/nodes/app-root/session/reset")
             assert reset_one.status_code == 200
@@ -1100,19 +1100,19 @@ async def test_e2e_context_usage_streaming_and_clear_node_context_isolated_sessi
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": "app-root",
                         "prompt": "Second isolated turn",
                     }
                 )
             )
             turn2 = await _collect_until_turn_finished(ws, target_node_id="app-root")
-            assert turn2[-1]["entry"]["sessionScope"] == "node:app-root"
-            assert turn2[-1]["entry"]["contextUsage"]["percent"] == 6.0
-            assert turn2[-1]["entry"]["contextUsage"]["inputTokens"] == 8_500
-            assert turn2[-1]["entry"]["contextUsage"]["outputTokens"] == 2_000
-            assert turn2[-1]["entry"]["contextUsage"]["thoughtTokens"] == 1_500
-            m2 = _SESSION_RE.search(turn2[-1]["entry"]["response"])
+            assert turn2[-1]["message"]["sessionScope"] == "node:app-root"
+            assert turn2[-1]["message"]["contextUsage"]["percent"] == 6.0
+            assert turn2[-1]["message"]["contextUsage"]["inputTokens"] == 8_500
+            assert turn2[-1]["message"]["contextUsage"]["outputTokens"] == 2_000
+            assert turn2[-1]["message"]["contextUsage"]["thoughtTokens"] == 1_500
+            m2 = _SESSION_RE.search(turn2[-1]["message"]["response"])
             assert m2 is not None
             isolated_session_id = m2.group(1)
             assert isolated_session_id != shared_session_id
@@ -1121,18 +1121,18 @@ async def test_e2e_context_usage_streaming_and_clear_node_context_isolated_sessi
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": "app-root",
                         "prompt": "Third follow-up turn",
                     }
                 )
             )
             turn3 = await _collect_until_turn_finished(ws, target_node_id="app-root")
-            assert turn3[-1]["entry"]["contextUsage"]["percent"] == 12.0
-            assert turn3[-1]["entry"]["contextUsage"]["inputTokens"] == 17_000
-            assert turn3[-1]["entry"]["contextUsage"]["outputTokens"] == 4_000
-            assert turn3[-1]["entry"]["contextUsage"]["thoughtTokens"] == 3_000
-            m3 = _SESSION_RE.search(turn3[-1]["entry"]["response"])
+            assert turn3[-1]["message"]["contextUsage"]["percent"] == 12.0
+            assert turn3[-1]["message"]["contextUsage"]["inputTokens"] == 17_000
+            assert turn3[-1]["message"]["contextUsage"]["outputTokens"] == 4_000
+            assert turn3[-1]["message"]["contextUsage"]["thoughtTokens"] == 3_000
+            m3 = _SESSION_RE.search(turn3[-1]["message"]["response"])
             assert m3 is not None
             assert m3.group(1) == isolated_session_id
             assert int(m3.group(2)) == 2
@@ -1145,25 +1145,25 @@ async def test_e2e_context_usage_streaming_and_clear_node_context_isolated_sessi
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": "app-root",
                         "prompt": "Fourth fresh isolated turn",
                     }
                 )
             )
             turn4 = await _collect_until_turn_finished(ws, target_node_id="app-root")
-            assert turn4[-1]["entry"]["sessionScope"] == "node:app-root"
-            assert turn4[-1]["entry"]["contextUsage"]["percent"] == 6.0
-            assert turn4[-1]["entry"]["contextUsage"]["inputTokens"] == 8_500
-            assert turn4[-1]["entry"]["contextUsage"]["outputTokens"] == 2_000
-            assert turn4[-1]["entry"]["contextUsage"]["thoughtTokens"] == 1_500
-            m4 = _SESSION_RE.search(turn4[-1]["entry"]["response"])
+            assert turn4[-1]["message"]["sessionScope"] == "node:app-root"
+            assert turn4[-1]["message"]["contextUsage"]["percent"] == 6.0
+            assert turn4[-1]["message"]["contextUsage"]["inputTokens"] == 8_500
+            assert turn4[-1]["message"]["contextUsage"]["outputTokens"] == 2_000
+            assert turn4[-1]["message"]["contextUsage"]["thoughtTokens"] == 1_500
+            m4 = _SESSION_RE.search(turn4[-1]["message"]["response"])
             assert m4 is not None
             assert m4.group(1) != isolated_session_id
             assert int(m4.group(2)) == 1
 
             final_proj = (await http.get(f"/api/projects/{project_id}")).json()
-            assert len(final_proj["promptHistory"]) == 4
+            assert len(final_proj["messages"]) == 4
 
 
 async def test_e2e_plan_grill_flow_proceed_and_checkpoint_undo(tmp_path: Path) -> None:
@@ -1179,22 +1179,22 @@ async def test_e2e_plan_grill_flow_proceed_and_checkpoint_undo(tmp_path: Path) -
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": None,
                         "prompt": "/plan /grill-me Monitor document flows try_stage_in_plan",
                     }
                 )
             )
             turn1 = await _collect_until_turn_finished(ws, target_node_id=None)
-            t1_started = next(e for e in turn1 if e["type"] == "agent.turn_started")
+            t1_started = next(e for e in turn1 if e["type"] == "chat.message_started")
             assert t1_started["planMode"] is True
             assert t1_started["grillActive"] is True
 
-            t1_questions = next(e for e in turn1 if e["type"] == "agent.questions")
+            t1_questions = next(e for e in turn1 if e["type"] == "chat.questions")
             assert len(t1_questions["questions"]) == 1
             assert t1_questions["questions"][0]["options"][0].startswith("(Recommended)")
 
-            t1_finished = turn1[-1]["entry"]
+            t1_finished = turn1[-1]["message"]
             assert t1_finished["mode"] == "grill"
             assert t1_finished["commands"] == ["plan", "grill-me"]
             assert len(t1_finished["questions"]) == 1
@@ -1206,13 +1206,13 @@ async def test_e2e_plan_grill_flow_proceed_and_checkpoint_undo(tmp_path: Path) -
             persisted_1 = (await http.get(f"/api/projects/{project_id}")).json()
             assert persisted_1["planMode"] is True
             assert persisted_1["grillActive"] is True
-            assert persisted_1["stagedChanges"] == []
+            assert persisted_1["pendingChanges"] == []
             t1_entry_id = t1_finished["id"]
 
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": None,
                         "prompt": "(Recommended) PostgreSQL + TimescaleDB",
                         "answeredEntryId": t1_entry_id,
@@ -1226,7 +1226,7 @@ async def test_e2e_plan_grill_flow_proceed_and_checkpoint_undo(tmp_path: Path) -
                 )
             )
             turn2 = await _collect_until_turn_finished(ws, target_node_id=None)
-            t2_plan_evt = next(e for e in turn2 if e["type"] == "agent.plan")
+            t2_plan_evt = next(e for e in turn2 if e["type"] == "chat.plan")
             plan_v1_id = t2_plan_evt["plan"]["id"]
             assert t2_plan_evt["plan"]["version"] == 1
             assert t2_plan_evt["plan"]["status"] == "draft"
@@ -1234,36 +1234,36 @@ async def test_e2e_plan_grill_flow_proceed_and_checkpoint_undo(tmp_path: Path) -
             assert t2_finished_evt["planMode"] is True
             assert t2_finished_evt["grillActive"] is False
             assert t2_finished_evt["activePlanId"] == plan_v1_id
-            t2_entry_id = t2_finished_evt["entry"]["id"]
+            t2_entry_id = t2_finished_evt["message"]["id"]
 
             persisted_2 = (await http.get(f"/api/projects/{project_id}")).json()
-            assert persisted_2["promptHistory"][0]["answeredByEntryId"] == t2_entry_id
-            assert persisted_2["promptHistory"][0]["questionAnswers"][0]["selectedOptions"] == [
+            assert persisted_2["messages"][0]["answeredByEntryId"] == t2_entry_id
+            assert persisted_2["messages"][0]["questionAnswers"][0]["selectedOptions"] == [
                 "(Recommended) PostgreSQL + TimescaleDB"
             ]
 
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": None,
                         "prompt": "Also add a dead-letter inspector table to the plan",
                     }
                 )
             )
             turn3 = await _collect_until_turn_finished(ws, target_node_id=None)
-            t3_plan_evt = next(e for e in turn3 if e["type"] == "agent.plan")
+            t3_plan_evt = next(e for e in turn3 if e["type"] == "chat.plan")
             plan_v2_id = t3_plan_evt["plan"]["id"]
             assert t3_plan_evt["plan"]["version"] == 2
             assert t3_plan_evt["plan"]["status"] == "draft"
             assert "Dead-Letter Inspector" in t3_plan_evt["plan"]["markdown"]
-            t3_entry_id = turn3[-1]["entry"]["id"]
+            t3_entry_id = turn3[-1]["message"]["id"]
 
             persisted_3 = (await http.get(f"/api/projects/{project_id}")).json()
             assert persisted_3["activePlanId"] == plan_v2_id
-            assert persisted_3["promptHistory"][1]["plan"]["status"] == "superseded"
-            assert persisted_3["promptHistory"][2]["plan"]["status"] == "draft"
-            assert persisted_3["stagedChanges"] == []
+            assert persisted_3["messages"][1]["plan"]["status"] == "superseded"
+            assert persisted_3["messages"][2]["plan"]["status"] == "draft"
+            assert persisted_3["pendingChanges"] == []
 
             await ws.send(
                 json.dumps(
@@ -1278,39 +1278,39 @@ async def test_e2e_plan_grill_flow_proceed_and_checkpoint_undo(tmp_path: Path) -
             t4_finished = turn4[-1]
             assert t4_finished["planMode"] is False
             assert t4_finished["activePlanId"] is None
-            assert t4_finished["entry"]["mode"] == "execute"
-            assert t4_finished["entry"]["prompt"] == ""
-            t4_entry_id = t4_finished["entry"]["id"]
+            assert t4_finished["message"]["mode"] == "execute"
+            assert t4_finished["message"]["prompt"] == ""
+            t4_entry_id = t4_finished["message"]["id"]
 
             persisted_4 = (await http.get(f"/api/projects/{project_id}")).json()
             assert persisted_4["planMode"] is False
-            assert persisted_4["promptHistory"][2]["plan"]["status"] == "approved"
-            assert persisted_4["promptHistory"][3]["prompt"] == ""
-            assert len(persisted_4["stagedChanges"]) >= 5
+            assert persisted_4["messages"][2]["plan"]["status"] == "approved"
+            assert persisted_4["messages"][3]["prompt"] == ""
+            assert len(persisted_4["pendingChanges"]) >= 5
 
-            rev4 = await http.post(f"/api/projects/{project_id}/prompts/{t4_entry_id}/revert")
+            rev4 = await http.post(f"/api/projects/{project_id}/messages/{t4_entry_id}/revert")
             assert rev4.status_code == 200
             rev4_json = rev4.json()
             assert rev4_json["planMode"] is True
             assert rev4_json["activePlanId"] == plan_v2_id
-            assert rev4_json["stagedChanges"] == []
-            assert rev4_json["promptHistory"][2]["plan"]["status"] == "draft"
+            assert rev4_json["pendingChanges"] == []
+            assert rev4_json["messages"][2]["plan"]["status"] == "draft"
             await asyncio.wait_for(ws.recv(), timeout=5.0)
 
-            rev3 = await http.post(f"/api/projects/{project_id}/prompts/{t3_entry_id}/revert")
+            rev3 = await http.post(f"/api/projects/{project_id}/messages/{t3_entry_id}/revert")
             assert rev3.status_code == 200
             rev3_json = rev3.json()
             assert rev3_json["activePlanId"] == plan_v1_id
-            assert rev3_json["promptHistory"][1]["plan"]["status"] == "draft"
+            assert rev3_json["messages"][1]["plan"]["status"] == "draft"
             await asyncio.wait_for(ws.recv(), timeout=5.0)
 
-            rev2 = await http.post(f"/api/projects/{project_id}/prompts/{t2_entry_id}/revert")
+            rev2 = await http.post(f"/api/projects/{project_id}/messages/{t2_entry_id}/revert")
             assert rev2.status_code == 200
             rev2_json = rev2.json()
             assert rev2_json["grillActive"] is True
             assert rev2_json["activePlanId"] is None
-            assert rev2_json["promptHistory"][0]["questionAnswers"] == []
-            assert rev2_json["promptHistory"][0]["answeredByEntryId"] is None
+            assert rev2_json["messages"][0]["questionAnswers"] == []
+            assert rev2_json["messages"][0]["answeredByEntryId"] is None
 
 
 async def test_e2e_reconcile_mode_questions_unstage_apply_revert_and_qa_exit(
@@ -1352,7 +1352,7 @@ async def test_e2e_reconcile_mode_questions_unstage_apply_revert_and_qa_exit(
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": None,
                         "prompt": "pure_question explain current setup",
                     }
@@ -1360,16 +1360,16 @@ async def test_e2e_reconcile_mode_questions_unstage_apply_revert_and_qa_exit(
             )
             qa_events = await _collect_until_turn_finished(ws, target_node_id=None)
             assert qa_events[-1]["reconciliationMode"] is False
-            assert qa_events[-1]["entry"]["mode"] == "execute"
-            assert qa_events[-1]["entry"]["reconciliation"] is None
-            m_qa = _SESSION_RE.search(qa_events[-1]["entry"]["response"])
+            assert qa_events[-1]["message"]["mode"] == "execute"
+            assert qa_events[-1]["message"]["reconciliation"] is None
+            m_qa = _SESSION_RE.search(qa_events[-1]["message"]["response"])
             assert m_qa is not None
             sess_id = m_qa.group(1)
 
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": None,
                         "prompt": "reconcile_modify add rate limiting",
                     }
@@ -1377,18 +1377,18 @@ async def test_e2e_reconcile_mode_questions_unstage_apply_revert_and_qa_exit(
             )
             mod_events = await _collect_until_turn_finished(ws, target_node_id=None)
             assert mod_events[-1]["reconciliationMode"] is True
-            assert mod_events[-1]["entry"]["mode"] == "reconcile"
-            assert len(mod_events[-1]["entry"]["questions"]) == 1
-            mod_entry_id = mod_events[-1]["entry"]["id"]
+            assert mod_events[-1]["message"]["mode"] == "reconcile"
+            assert len(mod_events[-1]["message"]["questions"]) == 1
+            mod_entry_id = mod_events[-1]["message"]["id"]
 
             proj_mid = (await http.get(f"/api/projects/{project_id}")).json()
-            assert len(proj_mid["stagedChanges"]) == 1
-            assert proj_mid["stagedChanges"][0]["targetId"] == "api-gateway"
+            assert len(proj_mid["pendingChanges"]) == 1
+            assert proj_mid["pendingChanges"][0]["targetId"] == "api-gateway"
 
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": None,
                         "prompt": "(Recommended) Update Auth Service to match",
                         "answeredEntryId": mod_entry_id,
@@ -1402,7 +1402,7 @@ async def test_e2e_reconcile_mode_questions_unstage_apply_revert_and_qa_exit(
                 )
             )
             v1_events = await _collect_until_turn_finished(ws, target_node_id=None)
-            rec_v1_evt = next(e for e in v1_events if e["type"] == "agent.reconciliation")
+            rec_v1_evt = next(e for e in v1_events if e["type"] == "chat.reconciliation")
             rec_v1_id = rec_v1_evt["reconciliation"]["id"]
             assert rec_v1_evt["reconciliation"]["version"] == 1
             assert rec_v1_evt["reconciliation"]["status"] == "pending"
@@ -1410,23 +1410,23 @@ async def test_e2e_reconcile_mode_questions_unstage_apply_revert_and_qa_exit(
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": None,
                         "prompt": "reconcile_unstage keep auth service unchanged",
                     }
                 )
             )
             v2_events = await _collect_until_turn_finished(ws, target_node_id=None)
-            rec_v2_evt = next(e for e in v2_events if e["type"] == "agent.reconciliation")
+            rec_v2_evt = next(e for e in v2_events if e["type"] == "chat.reconciliation")
             rec_v2_id = rec_v2_evt["reconciliation"]["id"]
             assert rec_v2_evt["reconciliation"]["version"] == 2
-            assert rec_v2_evt["reconciliation"]["stagedChangeCount"] == 1
+            assert rec_v2_evt["reconciliation"]["pendingChangeCount"] == 1
 
             proj_v2 = (await http.get(f"/api/projects/{project_id}")).json()
-            assert len(proj_v2["stagedChanges"]) == 1
-            assert proj_v2["stagedChanges"][0]["targetId"] == "api-gateway"
-            assert proj_v2["promptHistory"][2]["reconciliation"]["id"] == rec_v1_id
-            assert proj_v2["promptHistory"][2]["reconciliation"]["status"] == "superseded"
+            assert len(proj_v2["pendingChanges"]) == 1
+            assert proj_v2["pendingChanges"][0]["targetId"] == "api-gateway"
+            assert proj_v2["messages"][2]["reconciliation"]["id"] == rec_v1_id
+            assert proj_v2["messages"][2]["reconciliation"]["status"] == "superseded"
 
             rev_resp = await http.post(
                 f"/api/projects/{project_id}/reconciliation/{rec_v2_id}/revert"
@@ -1435,29 +1435,29 @@ async def test_e2e_reconcile_mode_questions_unstage_apply_revert_and_qa_exit(
             rev_proj = rev_resp.json()
             assert rev_proj["reconciliationMode"] is False
             assert rev_proj["activeReconciliationId"] is None
-            assert rev_proj["stagedChanges"] == []
-            assert rev_proj["promptHistory"][3]["reconciliation"]["status"] == "reverted"
+            assert rev_proj["pendingChanges"] == []
+            assert rev_proj["messages"][3]["reconciliation"]["status"] == "reverted"
             assert "User reverted reconciliation" in rev_proj["pendingContextNotes"][-1]
             await asyncio.wait_for(ws.recv(), timeout=5.0)
 
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": None,
                         "prompt": "pure_question confirm session alive",
                     }
                 )
             )
             after_rev = await _collect_until_turn_finished(ws, target_node_id=None)
-            m_after = _SESSION_RE.search(after_rev[-1]["entry"]["response"])
+            m_after = _SESSION_RE.search(after_rev[-1]["message"]["response"])
             assert m_after is not None
             assert m_after.group(1) == sess_id
 
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": None,
                         "prompt": "reconcile_modify second pass",
                     }
@@ -1467,10 +1467,10 @@ async def test_e2e_reconcile_mode_questions_unstage_apply_revert_and_qa_exit(
             await ws.send(
                 json.dumps(
                     {
-                        "type": "prompt.send",
+                        "type": "chat.send",
                         "nodeId": None,
                         "prompt": "(Recommended) Update Auth Service to match",
-                        "answeredEntryId": mod2[-1]["entry"]["id"],
+                        "answeredEntryId": mod2[-1]["message"]["id"],
                         "questionAnswers": [
                             {
                                 "questionId": "q-1",
@@ -1484,7 +1484,7 @@ async def test_e2e_reconcile_mode_questions_unstage_apply_revert_and_qa_exit(
             rec_v3_id = next(
                 e["reconciliation"]["id"]
                 for e in v3_events
-                if e["type"] == "agent.reconciliation"
+                if e["type"] == "chat.reconciliation"
             )
             apply_resp = await http.post(
                 f"/api/projects/{project_id}/reconciliation/{rec_v3_id}/apply"
@@ -1493,9 +1493,9 @@ async def test_e2e_reconcile_mode_questions_unstage_apply_revert_and_qa_exit(
             applied = apply_resp.json()["project"]
             assert applied["reconciliationMode"] is False
             assert applied["activeReconciliationId"] is None
-            assert applied["stagedChanges"] == []
+            assert applied["pendingChanges"] == []
             api_node = next(n for n in applied["nodes"] if n["id"] == "api-gateway")
             auth_node = next(n for n in applied["nodes"] if n["id"] == "auth-service")
             assert api_node["description"] == "Updated API Gateway with rate limits"
             assert auth_node["description"] == "Auth Service enforcing rate-limit JWT claims"
-            assert applied["promptHistory"][-1]["reconciliation"]["status"] == "approved"
+            assert applied["messages"][-1]["reconciliation"]["status"] == "approved"

@@ -1,17 +1,12 @@
-import { buildPreviewGraph } from "@/lib/layout/preview";
-import type {
-  GraphNode,
-  Project,
-  ProjectSummary,
-  PromptEntry,
-  ToolCallRecord,
-} from "@/types/cockpit";
-import type { CockpitState } from "@/types/store";
+import { buildProjectedGraph } from "@/lib/projected-graph";
+import type { ChatMessage, ToolCall } from "@/types/chat";
+import type { GraphNode, Project, ProjectSummary } from "@/types/project";
+import type { WorkspaceState } from "@/types/store";
 
-export const PROJECT_PROMPT_KEY = "__project__";
+export const PROJECT_CHAT_KEY = "__project__";
 
 export function toRunningKey(nodeId: string | null): string {
-  return nodeId ?? PROJECT_PROMPT_KEY;
+  return nodeId ?? PROJECT_CHAT_KEY;
 }
 
 export function isRootNode(
@@ -56,7 +51,7 @@ function projectToSummary(project: Project): ProjectSummary {
     name: project.name,
     repoPath: project.repoPath,
     nodeCount: project.nodes.length,
-    stagedCount: project.stagedChanges.length,
+    pendingChangeCount: project.pendingChanges.length,
     createdAt: project.createdAt,
     updatedAt: project.updatedAt,
   };
@@ -88,20 +83,20 @@ export function resolveSelectedNodeId(
   return findRootNode(project.nodes)?.id ?? project.nodes[0]?.id ?? null;
 }
 
-function hasPreviewNode(project: Project, nodeId: string): boolean {
-  const preview = buildPreviewGraph(
+function hasProjectedNode(project: Project, nodeId: string): boolean {
+  const projected = buildProjectedGraph(
     project.nodes,
     project.edges,
-    project.stagedChanges,
+    project.pendingChanges,
   );
-  return preview.nodes.some((node) => node.id === nodeId);
+  return projected.nodes.some((node) => node.id === nodeId);
 }
 
 export function preserveSelectionAfterMutation(
   project: Project,
   currentSelectedId: string | null,
 ): string | null {
-  if (currentSelectedId !== null && hasPreviewNode(project, currentSelectedId)) {
+  if (currentSelectedId !== null && hasProjectedNode(project, currentSelectedId)) {
     return currentSelectedId;
   }
   return null;
@@ -111,37 +106,37 @@ export function preserveCanvasFocus(
   project: Project,
   currentFocusNodeId: string | null,
   nextSelectedId: string | null,
-  nextArchFocusId: string | null,
-  prevArchFocusId: string | null,
+  nextHierarchyFocusId: string | null,
+  prevHierarchyFocusId: string | null,
 ): string | null {
   if (
     currentFocusNodeId !== null &&
     currentFocusNodeId === nextSelectedId &&
-    nextArchFocusId === prevArchFocusId &&
-    hasPreviewNode(project, currentFocusNodeId)
+    nextHierarchyFocusId === prevHierarchyFocusId &&
+    hasProjectedNode(project, currentFocusNodeId)
   ) {
     return currentFocusNodeId;
   }
   return null;
 }
 
-export function resolveArchitectureFocusNodeId(
+export function resolveHierarchyFocusNodeId(
   project: Project,
   currentFocusId: string | null,
 ): string | null {
   if (!currentFocusId) {
     return null;
   }
-  const preview = buildPreviewGraph(
+  const projected = buildProjectedGraph(
     project.nodes,
     project.edges,
-    project.stagedChanges,
+    project.pendingChanges,
   );
-  const root = findRootNode(preview.nodes);
+  const root = findRootNode(projected.nodes);
   if (root && currentFocusId === root.id) {
     return null;
   }
-  return preview.nodes.some((node) => node.id === currentFocusId)
+  return projected.nodes.some((node) => node.id === currentFocusId)
     ? currentFocusId
     : null;
 }
@@ -160,12 +155,12 @@ export function ensureRootExpanded(project: Project): Project {
 }
 
 export function buildGraphMutationPatch(
-  state: CockpitState,
+  state: WorkspaceState,
   updated: Project,
-): Partial<CockpitState> {
-  const nextArchFocusId = resolveArchitectureFocusNodeId(
+): Partial<WorkspaceState> {
+  const nextHierarchyFocusId = resolveHierarchyFocusNodeId(
     updated,
-    state.architectureFocusNodeId,
+    state.hierarchyFocusNodeId,
   );
   return {
     activeProject: ensureRootExpanded(updated),
@@ -174,24 +169,24 @@ export function buildGraphMutationPatch(
       updated,
       state.canvasFocusNodeId,
       state.selectedNodeId,
-      nextArchFocusId,
-      state.architectureFocusNodeId,
+      nextHierarchyFocusId,
+      state.hierarchyFocusNodeId,
     ),
-    architectureFocusNodeId: nextArchFocusId,
+    hierarchyFocusNodeId: nextHierarchyFocusId,
   };
 }
 
-export function buildStagingMutationPatch(
-  state: CockpitState,
+export function buildChangesMutationPatch(
+  state: WorkspaceState,
   updated: Project,
-): Partial<CockpitState> {
+): Partial<WorkspaceState> {
   const nextSelectedId = preserveSelectionAfterMutation(
     updated,
     state.selectedNodeId,
   );
-  const nextArchFocusId = resolveArchitectureFocusNodeId(
+  const nextHierarchyFocusId = resolveHierarchyFocusNodeId(
     updated,
-    state.architectureFocusNodeId,
+    state.hierarchyFocusNodeId,
   );
   return {
     activeProject: ensureRootExpanded(updated),
@@ -201,36 +196,36 @@ export function buildStagingMutationPatch(
       updated,
       state.canvasFocusNodeId,
       nextSelectedId,
-      nextArchFocusId,
-      state.architectureFocusNodeId,
+      nextHierarchyFocusId,
+      state.hierarchyFocusNodeId,
     ),
-    architectureFocusNodeId: nextArchFocusId,
+    hierarchyFocusNodeId: nextHierarchyFocusId,
   };
 }
 
 export function deriveRunningNodeIds(
-  promptHistory: PromptEntry[],
+  messages: ChatMessage[],
 ): Record<string, boolean> {
   const running: Record<string, boolean> = {};
-  for (const entry of promptHistory) {
-    if (entry.status === "running") {
-      running[toRunningKey(entry.nodeId)] = true;
+  for (const message of messages) {
+    if (message.status === "running") {
+      running[toRunningKey(message.nodeId)] = true;
     }
   }
   return running;
 }
 
-export function upsertPromptEntry(
-  history: PromptEntry[],
-  entryId: string,
+export function upsertChatMessage(
+  messages: ChatMessage[],
+  messageId: string,
   nodeId: string | null,
-  updater: (existing: PromptEntry) => PromptEntry,
-  fallback?: Partial<PromptEntry>,
-): PromptEntry[] {
-  const index = history.findIndex((entry) => entry.id === entryId);
+  updater: (existing: ChatMessage) => ChatMessage,
+  fallback?: Partial<ChatMessage>,
+): ChatMessage[] {
+  const index = messages.findIndex((item) => item.id === messageId);
   if (index === -1) {
-    const base: PromptEntry = {
-      id: entryId,
+    const base: ChatMessage = {
+      id: messageId,
       nodeId,
       sessionScope:
         fallback?.sessionScope ?? (nodeId ? `node:${nodeId}` : "project"),
@@ -242,15 +237,15 @@ export function upsertPromptEntry(
       error: fallback?.error ?? null,
       createdAt: fallback?.createdAt ?? new Date().toISOString(),
     };
-    return [...history, updater(base)];
+    return [...messages, updater(base)];
   }
-  return history.map((entry, idx) => (idx === index ? updater(entry) : entry));
+  return messages.map((item, idx) => (idx === index ? updater(item) : item));
 }
 
 export function upsertToolCall(
-  toolCalls: ToolCallRecord[],
-  toolCall: ToolCallRecord,
-): ToolCallRecord[] {
+  toolCalls: ToolCall[],
+  toolCall: ToolCall,
+): ToolCall[] {
   const index = toolCalls.findIndex((item) => item.id === toolCall.id);
   if (index === -1) {
     return [...toolCalls, toolCall];
@@ -297,7 +292,7 @@ export function syncNodePromptOnProject(
 
   let matched = false;
   let changed = false;
-  const nextStaged = project.stagedChanges.map((change) => {
+  const nextChanges = project.pendingChanges.map((change) => {
     if (
       matched ||
       change.status === "rejected" ||
@@ -322,6 +317,6 @@ export function syncNodePromptOnProject(
   }
   return {
     ...project,
-    stagedChanges: nextStaged,
+    pendingChanges: nextChanges,
   };
 }

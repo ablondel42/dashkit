@@ -1,19 +1,19 @@
 import type { InternalNode } from "@xyflow/react";
 import type {
-  ArchEntranceCommit,
-  ArchEntranceEntry,
-  ArchEntranceTracker,
-  CockpitCanvasNode,
+  HierarchyEntranceCommit,
+  HierarchyEntranceEntry,
+  HierarchyEntranceTracker,
+  CanvasNode,
 } from "@/types/canvas";
-import type { NodeEntranceSchedule, ViewportBounds } from "@/types/layout";
+import type { NodeEntranceSchedule, ViewportBounds } from "@/types/canvas";
 
 const SETTLED_ENTRANCE_SCHEDULE: NodeEntranceSchedule = {
   nodeDelayMs: 0,
   nodeDurationMs: 180,
 };
 
-export function extractPreservedArchSchedules(
-  tracker: ArchEntranceTracker | null,
+export function extractPreservedHierarchySchedules(
+  tracker: HierarchyEntranceTracker | null,
   scopeKey: string,
   nowMs: number,
 ): {
@@ -48,9 +48,9 @@ export function extractPreservedArchSchedules(
 function buildEntranceEntryMap(
   schedulesById: Map<string, NodeEntranceSchedule>,
   nowMs: number,
-  existingById?: Map<string, ArchEntranceEntry>,
-): Map<string, ArchEntranceEntry> {
-  const nextEntries = new Map<string, ArchEntranceEntry>();
+  existingById?: Map<string, HierarchyEntranceEntry>,
+): Map<string, HierarchyEntranceEntry> {
+  const nextEntries = new Map<string, HierarchyEntranceEntry>();
   for (const [id, schedule] of schedulesById) {
     const existingEntry = existingById?.get(id);
     nextEntries.set(
@@ -64,21 +64,21 @@ function buildEntranceEntryMap(
   return nextEntries;
 }
 
-export function createArchEntranceTracker(
-  commit: ArchEntranceCommit,
+export function createHierarchyEntranceTracker(
+  commit: HierarchyEntranceCommit,
   nowMs: number,
-): ArchEntranceTracker {
+): HierarchyEntranceTracker {
   return {
     scopeKey: commit.scopeKey,
     ringEntriesById: buildEntranceEntryMap(commit.ringSchedulesById, nowMs),
   };
 }
 
-export function mergeArchEntranceTracker(
-  prev: ArchEntranceTracker,
-  commit: ArchEntranceCommit,
+export function mergeHierarchyEntranceTracker(
+  prev: HierarchyEntranceTracker,
+  commit: HierarchyEntranceCommit,
   nowMs: number,
-): ArchEntranceTracker {
+): HierarchyEntranceTracker {
   return {
     scopeKey: commit.scopeKey,
     ringEntriesById: buildEntranceEntryMap(
@@ -94,10 +94,10 @@ export function formatViewportBoundsKey(bounds: ViewportBounds): string {
 }
 
 export function preserveInitializedNodeMeasurements(
-  nodes: CockpitCanvasNode[],
+  nodes: CanvasNode[],
   nodeLookup: ReadonlyMap<string, InternalNode>,
   isSameScope: boolean,
-): CockpitCanvasNode[] {
+): CanvasNode[] {
   if (!isSameScope) {
     return nodes;
   }

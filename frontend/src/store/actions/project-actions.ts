@@ -13,10 +13,10 @@ import {
   upsertProjectSummary,
 } from "@/store/helpers";
 import type {
-  CockpitGet,
-  CockpitSet,
-  CockpitState,
   StoreSocketBridge,
+  WorkspaceGet,
+  WorkspaceSet,
+  WorkspaceState,
 } from "@/types/store";
 
 type ProjectActionKeys =
@@ -26,10 +26,10 @@ type ProjectActionKeys =
   | "deleteProject";
 
 export function createProjectActions(
-  set: CockpitSet,
-  get: CockpitGet,
+  set: WorkspaceSet,
+  get: WorkspaceGet,
   bridge: StoreSocketBridge,
-): Pick<CockpitState, ProjectActionKeys> {
+): Pick<WorkspaceState, ProjectActionKeys> {
   return {
     loadProjects: async () => {
       const loadEpoch = bridge.nextLoadProjectsEpoch();
@@ -66,9 +66,9 @@ export function createProjectActions(
         wsStatus: "connecting",
         runningNodeIds: {},
         canvasFocusNodeId: null,
-        architectureFocusNodeId: null,
-        architectureExpandedAll: false,
-        flowFocusNodeId: null,
+        hierarchyFocusNodeId: null,
+        hierarchyExpandedAll: false,
+        connectionsFocusNodeId: null,
       });
 
       try {
@@ -80,10 +80,10 @@ export function createProjectActions(
           projects: upsertProjectSummary(state.projects, project),
           selectedNodeId: resolveSelectedNodeId(project, state.selectedNodeId),
           canvasFocusNodeId: null,
-          architectureFocusNodeId: null,
-          architectureExpandedAll: false,
-          flowFocusNodeId: null,
-          runningNodeIds: deriveRunningNodeIds(project.promptHistory),
+          hierarchyFocusNodeId: null,
+          hierarchyExpandedAll: false,
+          connectionsFocusNodeId: null,
+          runningNodeIds: deriveRunningNodeIds(project.messages),
           loading: false,
           error: null,
         }));
@@ -110,9 +110,9 @@ export function createProjectActions(
           activeProject: ensureRootExpanded(project),
           selectedNodeId: resolveSelectedNodeId(project, null),
           canvasFocusNodeId: null,
-          architectureFocusNodeId: null,
-          architectureExpandedAll: false,
-          flowFocusNodeId: null,
+          hierarchyFocusNodeId: null,
+          hierarchyExpandedAll: false,
+          connectionsFocusNodeId: null,
           runningNodeIds: {},
           loading: false,
           error: null,
@@ -143,13 +143,15 @@ export function createProjectActions(
           activeProject: isActive ? null : state.activeProject,
           selectedNodeId: isActive ? null : state.selectedNodeId,
           canvasFocusNodeId: isActive ? null : state.canvasFocusNodeId,
-          architectureFocusNodeId: isActive
+          hierarchyFocusNodeId: isActive
             ? null
-            : state.architectureFocusNodeId,
-          architectureExpandedAll: isActive
+            : state.hierarchyFocusNodeId,
+          hierarchyExpandedAll: isActive
             ? false
-            : state.architectureExpandedAll,
-          flowFocusNodeId: isActive ? null : state.flowFocusNodeId,
+            : state.hierarchyExpandedAll,
+          connectionsFocusNodeId: isActive
+            ? null
+            : state.connectionsFocusNodeId,
         }));
         if (isActive && remaining.length > 0) {
           await get().selectProject(remaining[0].id);

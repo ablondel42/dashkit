@@ -4,14 +4,14 @@ import {
   isRootNode,
   toErrorMessage,
 } from "@/store/helpers";
-import type { CockpitGet, CockpitSet, CockpitState } from "@/types/store";
+import type { WorkspaceGet, WorkspaceSet, WorkspaceState } from "@/types/store";
 
 type GraphActionKeys = "toggleCollapseNode";
 
 export function createGraphActions(
-  set: CockpitSet,
-  get: CockpitGet,
-): Pick<CockpitState, GraphActionKeys> {
+  set: WorkspaceSet,
+  get: WorkspaceGet,
+): Pick<WorkspaceState, GraphActionKeys> {
   return {
     toggleCollapseNode: async (nodeId) => {
       const project = get().activeProject;

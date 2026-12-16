@@ -9,46 +9,46 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
-import { useCockpitStore } from "@/store/useCockpitStore";
-import type { DiagramViewId } from "@/types/cockpit";
+import { useWorkspaceStore } from "@/store/use-workspace-store";
+import type { CanvasView } from "@/types/canvas";
 
 interface CanvasMenuProps {
-  view: DiagramViewId;
+  view: CanvasView;
 }
 
 export function CanvasMenu({ view }: CanvasMenuProps) {
-  const activeProjectId = useCockpitStore(
+  const activeProjectId = useWorkspaceStore(
     (state) => state.activeProject?.id ?? null,
   );
-  const layoutMode = useCockpitStore((state) =>
-    view === "architecture" ? state.componentsLayoutMode : state.flowLayoutMode,
+  const layoutMode = useWorkspaceStore((state) =>
+    view === "hierarchy" ? state.hierarchyLayoutMode : state.connectionsLayoutMode,
   );
-  const layoutDirection = useCockpitStore((state) =>
-    view === "architecture"
-      ? state.componentsLayoutDirection
-      : state.flowLayoutDirection,
+  const layoutDirection = useWorkspaceStore((state) =>
+    view === "hierarchy"
+      ? state.hierarchyLayoutDirection
+      : state.connectionsLayoutDirection,
   );
-  const setLayoutMode = useCockpitStore((state) =>
-    view === "architecture"
-      ? state.setComponentsLayoutMode
-      : state.setFlowLayoutMode,
+  const setLayoutMode = useWorkspaceStore((state) =>
+    view === "hierarchy"
+      ? state.setHierarchyLayoutMode
+      : state.setConnectionsLayoutMode,
   );
-  const setLayoutDirection = useCockpitStore((state) =>
-    view === "architecture"
-      ? state.setComponentsLayoutDirection
-      : state.setFlowLayoutDirection,
+  const setLayoutDirection = useWorkspaceStore((state) =>
+    view === "hierarchy"
+      ? state.setHierarchyLayoutDirection
+      : state.setConnectionsLayoutDirection,
   );
-  const showFlowArrowheads = useCockpitStore(
-    (state) => state.showFlowArrowheads,
+  const showConnectionArrowheads = useWorkspaceStore(
+    (state) => state.showConnectionArrowheads,
   );
-  const showFlowEdgeLabels = useCockpitStore(
-    (state) => state.showFlowEdgeLabels,
+  const showConnectionLabels = useWorkspaceStore(
+    (state) => state.showConnectionLabels,
   );
-  const setShowFlowArrowheads = useCockpitStore(
-    (state) => state.setShowFlowArrowheads,
+  const setShowConnectionArrowheads = useWorkspaceStore(
+    (state) => state.setShowConnectionArrowheads,
   );
-  const setShowFlowEdgeLabels = useCockpitStore(
-    (state) => state.setShowFlowEdgeLabels,
+  const setShowConnectionLabels = useWorkspaceStore(
+    (state) => state.setShowConnectionLabels,
   );
 
   const handleSelectRadial = (): void => {
@@ -68,11 +68,11 @@ export function CanvasMenu({ view }: CanvasMenuProps) {
   };
 
   const handleToggleArrowheads = (): void => {
-    setShowFlowArrowheads(!showFlowArrowheads);
+    setShowConnectionArrowheads(!showConnectionArrowheads);
   };
 
   const handleToggleLabels = (): void => {
-    setShowFlowEdgeLabels(!showFlowEdgeLabels);
+    setShowConnectionLabels(!showConnectionLabels);
   };
 
   return (
@@ -81,7 +81,7 @@ export function CanvasMenu({ view }: CanvasMenuProps) {
         type="button"
         disabled={activeProjectId === null}
         aria-label={
-          view === "architecture"
+          view === "hierarchy"
             ? "Components chart options"
             : "Connections chart options"
         }
@@ -163,7 +163,7 @@ export function CanvasMenu({ view }: CanvasMenuProps) {
           </DropdownMenuItem>
         </DropdownMenuGroup>
 
-        {view === "graph" && (
+        {view === "connections" && (
           <>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
@@ -175,7 +175,7 @@ export function CanvasMenu({ view }: CanvasMenuProps) {
                 <Check
                   className={cn(
                     "size-3.5 shrink-0",
-                    showFlowArrowheads ? "opacity-100" : "opacity-0",
+                    showConnectionArrowheads ? "opacity-100" : "opacity-0",
                   )}
                 />
                 <span>Arrowheads</span>
@@ -187,7 +187,7 @@ export function CanvasMenu({ view }: CanvasMenuProps) {
                 <Check
                   className={cn(
                     "size-3.5 shrink-0",
-                    showFlowEdgeLabels ? "opacity-100" : "opacity-0",
+                    showConnectionLabels ? "opacity-100" : "opacity-0",
                   )}
                 />
                 <span>Labels</span>

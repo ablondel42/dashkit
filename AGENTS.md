@@ -31,17 +31,17 @@ Dashkit is a full-stack architecture cockpit combining a React Flow frontend (`f
 - **Directory map (`frontend/src/`)**:
   - `App.tsx`, `main.tsx`, `index.css` — entry point, app shell, Tailwind v4 theme tokens and canvas animation rules
   - `components/ui/` — shadcn-managed Base UI primitives
-  - `components/layout/` — workspace shell, activity bar, app bar menus, project header/selector, and resizable side/bottom panels (`workspace.tsx`, `activity-bar.tsx`, `side-panel.tsx`, `bottom-panel.tsx`, `project-header.tsx`, `appbar-menu.tsx`, `project-selector.tsx`, `hover-scroll-area.tsx`)
-  - `components/canvas/` — React Flow canvas, controls, empty/transition overlays, base and custom nodes/edges (`canvas-flow.tsx`, `base-node.tsx`, `cockpit-node.tsx`, `cockpit-node-card-content.tsx`, `routed-edge.tsx`, `canvas-transition.tsx`, `canvas-controls.tsx`, `canvas-menu.tsx`, `canvas-empty.tsx`, `dashed-node-border.tsx`, `tags-row.tsx`)
-  - `components/inspector/` — component explorer, inspector, editor, and spec view (`node-inspector.tsx`, `node-explorer.tsx`, `node-inspector-editor.tsx`, `node-spec-section.tsx`)
-  - `components/connections/` — data-flow connections panel and chain rows (`connections-panel.tsx`, `connection-list-group.tsx`, `connection-chain-row.tsx`)
-  - `components/changes/` — staged diff review panel and change rows (`review-diff-panel.tsx`, `staged-change-row.tsx`)
-  - `components/chat/` — ACP chat turns, markdown rendering, plan/question/reconciliation cards, and slash-command menu (`agent-message-list.tsx`, `agent-turn-messages.tsx`, `markdown-content.tsx`, `plan-card.tsx`, `question-card.tsx`, `reconciliation-card.tsx`, `slash-command-menu.tsx`, `response-inspector-dialog.tsx`)
-  - `components/agents/` — workspace agent and skill manager (`agents-panel.tsx`, `agents-editor.tsx`)
+  - `components/layout/` — UI workspace shell, activity bar, app bar, project menu, and resizable side/bottom panels (`workspace.tsx`, `activity-bar.tsx`, `side-panel.tsx`, `bottom-panel.tsx`, `app-bar.tsx`, `app-bar-menu.tsx`, `project-menu.tsx`, `hover-scroll-area.tsx`)
+  - `components/canvas/` — React Flow canvas, controls, empty/transition overlays, base and custom nodes/edges (`canvas.tsx`, `base-node.tsx`, `canvas-node.tsx`, `canvas-node-card.tsx`, `canvas-edge.tsx`, `canvas-transition.tsx`, `canvas-controls.tsx`, `canvas-menu.tsx`, `canvas-empty.tsx`, `dashed-node-border.tsx`, `tags-row.tsx`)
+  - `components/hierarchy/` — component hierarchy panel, node details, and node tree (`hierarchy-panel.tsx`, `node-details.tsx`, `node-tree.tsx`)
+  - `components/connections/` — connections panel and connection rows (`connections-panel.tsx`, `connection-group.tsx`, `connection-row.tsx`)
+  - `components/changes/` — pending changes panel and change rows (`changes-panel.tsx`, `change-row.tsx`)
+  - `components/chat/` — ACP chat messages, markdown rendering, plan/question/reconciliation cards, and slash-command menu (`chat-panel.tsx`, `chat-message-item.tsx`, `markdown-content.tsx`, `plan-card.tsx`, `question-card.tsx`, `reconciliation-card.tsx`, `slash-command-menu.tsx`, `message-detail-dialog.tsx`)
+  - `components/agents/` — workspace agent and skill manager (`agents-panel.tsx`, `agent-editor.tsx`)
   - `components/theme/` — `ThemeProvider` and mode toggle
-  - `store/` — Zustand store (`useCockpitStore.ts`, `actions/`, `ws-handler.ts`, `helpers.ts`)
-  - `lib/` — API client (`api.ts`), graph and domain helpers (`diagrams.ts`, `connection-chains.ts`, `staging.ts`, `review-diff.ts`, `inspector.ts`, `prompt-preview.ts`, `slash-commands.ts`, `payload.ts`, `highlighter.tsx`), canvas builders/focus/transitions (`lib/canvas/`), radial/tree/ELK layout geometry (`lib/layout/`), utilities (`lib/utils.ts` `cn()`)
-  - `constants/`, `hooks/`, `types/` — layout constants, canvas/selection/transition hooks, shared types
+  - `store/` — Zustand store (`use-workspace-store.ts`, `actions/`, `ws-handler.ts`, `helpers.ts`)
+  - `lib/` — API client (`api.ts`), graph and domain helpers (`projected-graph.ts`, `connections.ts`, `changes.ts`, `chat.ts`, `agents.ts`, `slash-commands.ts`, `payload.ts`, `highlighter.tsx`), canvas slicing/builders/layout/focus/transitions (`lib/canvas/`), utilities (`lib/utils.ts` `cn()`)
+  - `constants/`, `hooks/`, `types/` — canvas constants (`constants/canvas.ts`), canvas/selection/transition hooks, domain and store types (`project.ts`, `changes.ts`, `chat.ts`, `agents.ts`, `canvas.ts`, `ws.ts`, `store.ts`)
 
 ### Backend (`backend/`)
 
@@ -49,9 +49,9 @@ Dashkit is a full-stack architecture cockpit combining a React Flow frontend (`f
   - Python 3.13 (`uv`, `hatchling`), FastAPI, Uvicorn, `httpx`, `agent-client-protocol` (ACP), `mcp`, Ruff, `pytest` / `pytest-asyncio`
 - **Directory map (`backend/`)**:
   - `src/dashkit/main.py` — FastAPI app factory (`create_app`, `app`) exposing REST, internal loopback, and WebSocket endpoints
-  - `src/dashkit/models.py`, `store.py`, `agent_store.py`, `staging.py`, `ws_hub.py` — domain models, file-backed project and agent persistence (`backend/data/`), staged change diff/apply engine, WebSocket broadcast hub
+  - `src/dashkit/models.py`, `project_store.py`, `agent_store.py`, `changes.py`, `ws_hub.py` — domain models, file-backed project and agent persistence (`backend/data/`), pending change overlay/apply engine, WebSocket broadcast hub
   - `src/dashkit/acp_client.py`, `acp_manager.py`, `mcp_server.py`, `mock_acp_agent.py` — ACP session lifecycle, MCP graph tool server, and mock agent
-  - `tests/` — `pytest` / `pytest-asyncio` unit and E2E suites (`test_store_and_staging.py`, `test_agents.py`, `test_acp_mcp_e2e.py`)
+  - `tests/` — `pytest` / `pytest-asyncio` unit and E2E suites (`test_store_and_changes.py`, `test_agents.py`, `test_acp_mcp_e2e.py`)
 
 ## Coding Conventions (New & Edited Code Only)
 

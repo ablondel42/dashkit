@@ -7,28 +7,28 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { isNodeStagedChange } from "@/lib/staging";
+import { isNodeChange } from "@/lib/changes";
 import { cn } from "@/lib/utils";
-import { useCockpitStore } from "@/store/useCockpitStore";
-import type { CockpitTab } from "@/types/cockpit";
+import { useWorkspaceStore } from "@/store/use-workspace-store";
+import type { SidebarTab } from "@/types/store";
 
 interface ActivityBarItem {
-  id: CockpitTab;
+  id: SidebarTab;
   label: string;
   icon: LucideIcon;
 }
 
 const ACTIVITY_ITEMS: ActivityBarItem[] = [
-  { id: "inspector", label: "Components", icon: Component },
+  { id: "hierarchy", label: "Components", icon: Component },
   { id: "connections", label: "Connections", icon: GraphPath },
-  { id: "review", label: "Changes", icon: GitBranch },
+  { id: "changes", label: "Changes", icon: GitBranch },
   { id: "agents", label: "Agents", icon: Bot },
 ];
 
 interface ActivityBarProps {
-  activeTab: CockpitTab;
+  activeTab: SidebarTab;
   leftPanelOpen: boolean;
-  onSelectTab: (tab: CockpitTab) => void;
+  onSelectTab: (tab: SidebarTab) => void;
 }
 
 export function ActivityBar({
@@ -36,14 +36,14 @@ export function ActivityBar({
   leftPanelOpen,
   onSelectTab,
 }: ActivityBarProps) {
-  const stagedChanges = useCockpitStore(
-    (state) => state.activeProject?.stagedChanges,
+  const stagedChanges = useWorkspaceStore(
+    (state) => state.activeProject?.pendingChanges,
   );
 
   const pendingCount = useMemo(() => {
     let pending = 0;
     for (const change of stagedChanges ?? []) {
-      if (!isNodeStagedChange(change)) continue;
+      if (!isNodeChange(change)) continue;
       if (change.status !== "rejected") pending += 1;
     }
     return pending;
@@ -57,7 +57,7 @@ export function ActivityBar({
       <TooltipProvider delay={250}>
         {ACTIVITY_ITEMS.map(({ id, label, icon: Icon }) => {
           const isActive = leftPanelOpen && activeTab === id;
-          const showBadge = id === "review" && pendingCount > 0;
+          const showBadge = id === "changes" && pendingCount > 0;
           const tooltipLabel = showBadge
             ? `${label} (${pendingCount} pending)`
             : label;

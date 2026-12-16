@@ -1,22 +1,21 @@
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
 NodeKind = Literal["system", "component"]
 ContainerType = Literal["frontend", "service", "database", "queue", "external"]
-EdgeKind = Literal["hierarchy", "relation"]
+EdgeKind = Literal["hierarchy", "connection"]
 CreatedBy = Literal["user", "agent"]
-StagedOp = Literal["create_node", "update_node", "delete_node", "create_edge", "delete_edge"]
-StagedStatus = Literal["pending", "accepted", "rejected"]
+ChangeOp = Literal["create_node", "update_node", "delete_node", "create_edge", "delete_edge"]
+ChangeStatus = Literal["pending", "accepted", "rejected"]
 ToolCallStatus = Literal["running", "completed", "denied", "error"]
-PromptStatus = Literal["running", "completed", "error", "cancelled"]
-TurnMode = Literal["execute", "plan", "grill", "reconcile"]
+MessageStatus = Literal["running", "completed", "error", "cancelled"]
+ChatMode = Literal["execute", "plan", "grill", "reconcile"]
 PlanStatus = Literal["draft", "approved", "superseded", "cancelled"]
 ReconciliationStatus = Literal["pending", "approved", "reverted", "superseded"]
 ApplyMode = Literal["all_non_rejected", "accepted_only"]
-AgentModeKey = Literal["execute", "plan", "grill", "reconcile"]
 
 
 def utc_now_iso() -> str:
@@ -55,13 +54,18 @@ class GraphEdge(CamelModel):
     source: str
     target: str
     label: str = ""
-    kind: EdgeKind = "relation"
+    kind: EdgeKind = "connection"
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def _migrate_legacy_edge_kind(cls, value: Any) -> Any:
+        return "connection" if value == "relation" else value
 
 
-class StagedChange(CamelModel):
+class PendingChange(CamelModel):
     id: str
-    op: StagedOp
-    status: StagedStatus = "pending"
+    op: ChangeOp
+    status: ChangeStatus = "pending"
     target_id: str
     summary: str = ""
     payload: dict[str, Any] = Field(default_factory=dict)
@@ -71,7 +75,7 @@ class StagedChange(CamelModel):
 
     @field_validator("payload", "before", mode="before")
     @classmethod
-    def _migrate_legacy_payload_container_type(cls, value: Any) -> Any:
+    def _migrate_legacy_payload(cls, value: Any) -> Any:
         if not isinstance(value, dict):
             return value
         migrated: dict[str, Any] | None = None
@@ -80,10 +84,14 @@ class StagedChange(CamelModel):
                 if migrated is None:
                     migrated = dict(value)
                 migrated[key] = "frontend"
+        if value.get("kind") == "relation":
+            if migrated is None:
+                migrated = dict(value)
+            migrated["kind"] = "connection"
         return migrated if migrated is not None else value
 
 
-class ToolCallRecord(CamelModel):
+class ToolCall(CamelModel):
     id: str
     name: str
     status: ToolCallStatus
@@ -91,7 +99,7 @@ class ToolCallRecord(CamelModel):
     output: str | None = None
 
 
-class SessionContextUsage(CamelModel):
+class ContextUsage(CamelModel):
     used: int
     size: int
     percent: float
@@ -105,7 +113,7 @@ class SessionContextUsage(CamelModel):
     total_tokens: int | None = None
 
 
-class QuestionItem(CamelModel):
+class Question(CamelModel):
     id: str
     question: str
     options: list[str] = Field(default_factory=list)
@@ -118,7 +126,7 @@ class QuestionAnswer(CamelModel):
     custom_text: str | None = None
 
 
-class PlanDocument(CamelModel):
+class Plan(CamelModel):
     id: str
     title: str
     markdown: str
@@ -127,46 +135,64 @@ class PlanDocument(CamelModel):
     created_at: str = Field(default_factory=utc_now_iso)
 
 
-class ReconciliationDocument(CamelModel):
+class Reconciliation(CamelModel):
     id: str
     title: str
     summary: str = ""
     markdown: str
     version: int = 1
     status: ReconciliationStatus = "pending"
-    staged_change_count: int = 0
+    pending_change_count: int = 0
     created_at: str = Field(default_factory=utc_now_iso)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_legacy_fields(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        if "pending_change_count" in value or "pendingChangeCount" in value:
+            return value
+        if "staged_change_count" in value or "stagedChangeCount" in value:
+            migrated = dict(value)
+            legacy_count = migrated.pop(
+                "staged_change_count",
+                migrated.pop("stagedChangeCount", 0),
+            )
+            migrated.pop("stagedChangeCount", None)
+            migrated["pending_change_count"] = legacy_count
+            return migrated
+        return value
 
-class PromptEntry(CamelModel):
+
+class ChatMessage(CamelModel):
     id: str
     node_id: str | None = None
     session_scope: str
     prompt: str
     response: str = ""
     thoughts: str = ""
-    tool_calls: list[ToolCallRecord] = Field(default_factory=list)
-    status: PromptStatus = "running"
+    tool_calls: list[ToolCall] = Field(default_factory=list)
+    status: MessageStatus = "running"
     error: str | None = None
     can_revert: bool = False
-    context_usage: SessionContextUsage | None = None
-    mode: TurnMode = "execute"
+    context_usage: ContextUsage | None = None
+    mode: ChatMode = "execute"
     commands: list[str] = Field(default_factory=list)
-    questions: list[QuestionItem] = Field(default_factory=list)
+    questions: list[Question] = Field(default_factory=list)
     question_answers: list[QuestionAnswer] = Field(default_factory=list)
     answered_by_entry_id: str | None = None
-    plan: PlanDocument | None = None
-    reconciliation: ReconciliationDocument | None = None
+    plan: Plan | None = None
+    reconciliation: Reconciliation | None = None
     agent_id: str | None = None
     agent_name: str | None = None
     created_at: str = Field(default_factory=utc_now_iso)
 
 
-class PromptCheckpoint(CamelModel):
+class MessageCheckpoint(CamelModel):
     project_name: str
     nodes: list[GraphNode] = Field(default_factory=list)
     edges: list[GraphEdge] = Field(default_factory=list)
-    staged_changes: list[StagedChange] = Field(default_factory=list)
+    pending_changes: list[PendingChange] = Field(default_factory=list)
     plan_mode: bool = False
     active_plan_id: str | None = None
     grill_active: bool = False
@@ -175,15 +201,48 @@ class PromptCheckpoint(CamelModel):
     reconciliation_baseline_id: str | None = None
     pending_context_notes: list[str] = Field(default_factory=list)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_legacy_fields(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        if "pending_changes" in value or "pendingChanges" in value:
+            return value
+        if "staged_changes" in value or "stagedChanges" in value:
+            migrated = dict(value)
+            legacy_changes = migrated.pop(
+                "staged_changes",
+                migrated.pop("stagedChanges", []),
+            )
+            migrated.pop("stagedChanges", None)
+            migrated["pending_changes"] = legacy_changes
+            return migrated
+        return value
+
 
 class ProjectSummary(CamelModel):
     id: str
     name: str
     repo_path: str | None = None
     node_count: int = 0
-    staged_count: int = 0
+    pending_change_count: int = 0
     created_at: str
     updated_at: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_legacy_fields(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        if "pending_change_count" in value or "pendingChangeCount" in value:
+            return value
+        if "staged_count" in value or "stagedCount" in value:
+            migrated = dict(value)
+            legacy_count = migrated.pop("staged_count", migrated.pop("stagedCount", 0))
+            migrated.pop("stagedCount", None)
+            migrated["pending_change_count"] = legacy_count
+            return migrated
+        return value
 
 
 class Project(CamelModel):
@@ -193,8 +252,8 @@ class Project(CamelModel):
     agent_id: str | None = None
     nodes: list[GraphNode] = Field(default_factory=list)
     edges: list[GraphEdge] = Field(default_factory=list)
-    staged_changes: list[StagedChange] = Field(default_factory=list)
-    prompt_history: list[PromptEntry] = Field(default_factory=list)
+    pending_changes: list[PendingChange] = Field(default_factory=list)
+    messages: list[ChatMessage] = Field(default_factory=list)
     plan_mode: bool = False
     active_plan_id: str | None = None
     grill_active: bool = False
@@ -205,13 +264,45 @@ class Project(CamelModel):
     created_at: str = Field(default_factory=utc_now_iso)
     updated_at: str = Field(default_factory=utc_now_iso)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_legacy_fields(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        migrated: dict[str, Any] | None = None
+        if (
+            "pending_changes" not in value
+            and "pendingChanges" not in value
+            and ("staged_changes" in value or "stagedChanges" in value)
+        ):
+            migrated = dict(value)
+            legacy_changes = migrated.pop(
+                "staged_changes",
+                migrated.pop("stagedChanges", []),
+            )
+            migrated.pop("stagedChanges", None)
+            migrated["pending_changes"] = legacy_changes
+        if (
+            "messages" not in value
+            and ("prompt_history" in value or "promptHistory" in value)
+        ):
+            if migrated is None:
+                migrated = dict(value)
+            legacy_messages = migrated.pop(
+                "prompt_history",
+                migrated.pop("promptHistory", []),
+            )
+            migrated.pop("promptHistory", None)
+            migrated["messages"] = legacy_messages
+        return migrated if migrated is not None else value
+
     def to_summary(self) -> ProjectSummary:
         return ProjectSummary(
             id=self.id,
             name=self.name,
             repo_path=self.repo_path,
             node_count=len(self.nodes),
-            staged_count=len(self.staged_changes),
+            pending_change_count=len(self.pending_changes),
             created_at=self.created_at,
             updated_at=self.updated_at,
         )
@@ -260,28 +351,33 @@ class CreateEdgeRequest(CamelModel):
     source: str
     target: str
     label: str = ""
-    kind: EdgeKind = "relation"
+    kind: EdgeKind = "connection"
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def _migrate_legacy_edge_kind(cls, value: Any) -> Any:
+        return "connection" if value == "relation" else value
 
 
-class SetStagedStatusRequest(CamelModel):
-    status: StagedStatus
+class SetChangeStatusRequest(CamelModel):
+    status: ChangeStatus
 
 
-class ApplyStagingRequest(CamelModel):
+class ApplyChangesRequest(CamelModel):
     mode: ApplyMode = "all_non_rejected"
 
 
-class AcceptStagedChangesRequest(CamelModel):
+class AcceptChangesRequest(CamelModel):
     change_ids: list[str]
 
 
-class BatchSetStagedStatusRequest(CamelModel):
+class BatchSetChangeStatusRequest(CamelModel):
     change_ids: list[str]
-    status: StagedStatus
+    status: ChangeStatus
 
 
-class StageChangeRequest(CamelModel):
-    op: StagedOp
+class CreateChangeRequest(CamelModel):
+    op: ChangeOp
     target_id: str | None = None
     summary: str = ""
     payload: dict[str, Any] = Field(default_factory=dict)
@@ -320,7 +416,7 @@ class SaveReconciliationRequest(CamelModel):
     markdown: str
 
 
-class UnstageChangesRequest(CamelModel):
+class DiscardChangesRequest(CamelModel):
     change_ids: list[str]
 
 
@@ -337,7 +433,7 @@ class DeleteProjectResponse(CamelModel):
     id: str
 
 
-class ApplyStagingResponse(CamelModel):
+class ApplyChangesResponse(CamelModel):
     project: Project
     applied_ids: list[str]
     skipped_ids: list[str]
@@ -349,12 +445,12 @@ class ProjectedGraphResponse(CamelModel):
     repo_path: str | None = None
     nodes: list[GraphNode]
     edges: list[GraphEdge]
-    staged_changes: list[StagedChange]
+    pending_changes: list[PendingChange]
 
 
-class StageChangeResponse(CamelModel):
-    staged: list[StagedChange]
-    staged_changes: list[StagedChange]
+class CreateChangeResponse(CamelModel):
+    created: list[PendingChange]
+    pending_changes: list[PendingChange]
 
 
 class AgentSkill(CamelModel):
@@ -372,7 +468,7 @@ class AgentModes(CamelModel):
     reconcile: str = ""
 
 
-class AgentDefinition(CamelModel):
+class Agent(CamelModel):
     id: str
     name: str
     description: str = ""
@@ -385,7 +481,7 @@ class AgentDefinition(CamelModel):
 
 
 class AgentListResponse(CamelModel):
-    agents: list[AgentDefinition]
+    agents: list[Agent]
 
 
 class CreateAgentRequest(CamelModel):

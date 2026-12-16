@@ -23,7 +23,7 @@ from dashkit.agent_store import (
 )
 from dashkit.main import create_app
 from dashkit.models import (
-    AgentDefinition,
+    Agent,
     AgentModes,
     AgentSkill,
     CreateAgentRequest,
@@ -31,7 +31,7 @@ from dashkit.models import (
     DuplicateAgentRequest,
     UpdateAgentRequest,
 )
-from dashkit.store import ProjectStore
+from dashkit.project_store import ProjectStore
 
 _SESSION_RE = re.compile(r"session=([a-z0-9-]+), turn=(\d+)")
 
@@ -81,9 +81,9 @@ async def _collect_until_turn_finished(ws: Any, timeout: float = 20.0) -> dict[s
     while True:
         remaining = deadline - asyncio.get_running_loop().time()
         if remaining <= 0:
-            raise TimeoutError("Timed out waiting for agent.turn_finished")
+            raise TimeoutError("Timed out waiting for chat.message_finished")
         event = json.loads(await asyncio.wait_for(ws.recv(), timeout=remaining))
-        if event.get("type") == "agent.turn_finished":
+        if event.get("type") == "chat.message_finished":
             return event
 
 
@@ -209,7 +209,7 @@ async def test_agent_store_crud_duplicate_prune_and_reset(tmp_path: Path) -> Non
     )
     restored = await store.reset_agent(DEFAULT_AGENT_ID)
     assert restored.is_built_in is True
-    assert "visual system architecture cockpit" in restored.system_prompt
+    assert "visual system architecture workspace" in restored.system_prompt
     assert len(restored.skills) == 2
 
     fallback = await store.resolve_agent("non-existent-agent")
@@ -221,7 +221,7 @@ async def test_prompt_envelope_uses_custom_agent_and_filters_disabled_skills(
 ) -> None:
     project_store = ProjectStore(data_dir=tmp_path)
     project = await project_store.create_project(name="EnvelopeTest")
-    custom_agent = AgentDefinition(
+    custom_agent = Agent(
         id="custom-arch",
         name="Custom Architect",
         system_prompt="You are a custom security-first architect.",
@@ -261,7 +261,7 @@ async def test_custom_agent_envelope_has_no_leaked_hardcoded_architecture_exampl
 ) -> None:
     project_store = ProjectStore(data_dir=tmp_path)
     empty_project = await project_store.create_project(name="CleanEnvelope")
-    custom_agent = AgentDefinition(
+    custom_agent = Agent(
         id="domain-modeler",
         name="Domain Modeler",
         system_prompt="Model domain boundaries only.",
@@ -304,7 +304,7 @@ async def test_custom_agent_envelope_has_no_leaked_hardcoded_architecture_exampl
                 proj,
                 target_node,
                 "Update system",
-                turn_mode=mode,
+                chat_mode=mode,
                 agent=custom_agent,
             )
             for phrase in leaked_phrases:
@@ -339,20 +339,20 @@ async def test_e2e_agents_rest_and_live_acp_session_reloads(tmp_path: Path) -> N
             assert snapshot["type"] == "project.snapshot"
 
             await ws.send(
-                json.dumps({"type": "prompt.send", "nodeId": None, "prompt": "Build dashboard"})
+                json.dumps({"type": "chat.send", "nodeId": None, "prompt": "Build dashboard"})
             )
             turn1 = await _collect_until_turn_finished(ws)
-            m1 = _SESSION_RE.search(turn1["entry"]["response"])
+            m1 = _SESSION_RE.search(turn1["message"]["response"])
             assert m1 is not None
             sess_1, turn_num_1 = m1.group(1), int(m1.group(2))
             assert turn_num_1 == 1
-            assert turn1["entry"]["agentId"] == DEFAULT_AGENT_ID
+            assert turn1["message"]["agentId"] == DEFAULT_AGENT_ID
 
             await ws.send(
-                json.dumps({"type": "prompt.send", "nodeId": None, "prompt": "Add metrics"})
+                json.dumps({"type": "chat.send", "nodeId": None, "prompt": "Add metrics"})
             )
             turn2 = await _collect_until_turn_finished(ws)
-            m2 = _SESSION_RE.search(turn2["entry"]["response"])
+            m2 = _SESSION_RE.search(turn2["message"]["response"])
             assert m2 is not None
             assert m2.group(1) == sess_1
             assert int(m2.group(2)) == 2
@@ -365,16 +365,16 @@ async def test_e2e_agents_rest_and_live_acp_session_reloads(tmp_path: Path) -> N
             assert patch_res.json()["agentId"] == custom_id
 
             await ws.send(
-                json.dumps({"type": "prompt.send", "nodeId": None, "prompt": "Optimize edges"})
+                json.dumps({"type": "chat.send", "nodeId": None, "prompt": "Optimize edges"})
             )
             turn3 = await _collect_until_turn_finished(ws)
-            m3 = _SESSION_RE.search(turn3["entry"]["response"])
+            m3 = _SESSION_RE.search(turn3["message"]["response"])
             assert m3 is not None
             sess_2 = m3.group(1)
             assert sess_2 != sess_1
             assert int(m3.group(2)) == 1
-            assert turn3["entry"]["agentId"] == custom_id
-            assert turn3["entry"]["agentName"] == "Latency Specialist"
+            assert turn3["message"]["agentId"] == custom_id
+            assert turn3["message"]["agentName"] == "Latency Specialist"
 
             custom_agent["systemPrompt"] = "Updated custom system prompt."
             upd_res = await http.put(
@@ -390,10 +390,10 @@ async def test_e2e_agents_rest_and_live_acp_session_reloads(tmp_path: Path) -> N
             assert upd_res.status_code == 200
 
             await ws.send(
-                json.dumps({"type": "prompt.send", "nodeId": None, "prompt": "Refine again"})
+                json.dumps({"type": "chat.send", "nodeId": None, "prompt": "Refine again"})
             )
             turn4 = await _collect_until_turn_finished(ws)
-            m4 = _SESSION_RE.search(turn4["entry"]["response"])
+            m4 = _SESSION_RE.search(turn4["message"]["response"])
             assert m4 is not None
             sess_3 = m4.group(1)
             assert sess_3 != sess_2
@@ -404,13 +404,13 @@ async def test_e2e_agents_rest_and_live_acp_session_reloads(tmp_path: Path) -> N
             assert reset_res.json()["reset"] is True
 
             await ws.send(
-                json.dumps({"type": "prompt.send", "nodeId": None, "prompt": "Fresh start"})
+                json.dumps({"type": "chat.send", "nodeId": None, "prompt": "Fresh start"})
             )
             turn5 = await _collect_until_turn_finished(ws)
-            m5 = _SESSION_RE.search(turn5["entry"]["response"])
+            m5 = _SESSION_RE.search(turn5["message"]["response"])
             assert m5 is not None
             assert m5.group(1) != sess_3
             assert int(m5.group(2)) == 1
 
         proj_after = (await http.get(f"/api/projects/{project_id}")).json()
-        assert len(proj_after["promptHistory"]) == 5
+        assert len(proj_after["messages"]) == 5

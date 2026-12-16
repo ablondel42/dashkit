@@ -1,5 +1,3 @@
-export type AgentModeKey = "execute" | "plan" | "grill" | "reconcile";
-
 export interface AgentSkill {
   id: string;
   name: string;
@@ -15,7 +13,7 @@ export interface AgentModes {
   reconcile: string;
 }
 
-export interface AgentDefinition {
+export interface Agent {
   id: string;
   name: string;
   description: string;

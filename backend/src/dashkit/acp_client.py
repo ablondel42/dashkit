@@ -24,30 +24,30 @@ from acp.schema import (
 )
 
 from dashkit.models import (
-    PromptEntry,
-    SessionContextUsage,
-    ToolCallRecord,
+    ChatMessage,
+    ChatMode,
+    ContextUsage,
+    ToolCall,
     ToolCallStatus,
-    TurnMode,
 )
 from dashkit.ws_hub import WebSocketHub
 
 DASHKIT_READ_TOOL_NAMES = frozenset({"get_graph"})
-DASHKIT_STAGE_TOOL_NAMES = frozenset(
+DASHKIT_CHANGE_TOOL_NAMES = frozenset(
     {
-        "stage_create_node",
-        "stage_update_node",
-        "stage_delete_node",
-        "stage_connect_nodes",
-        "stage_disconnect_nodes",
-        "unstage_changes",
+        "create_node",
+        "update_node",
+        "delete_node",
+        "connect_nodes",
+        "disconnect_nodes",
+        "discard_changes",
     }
 )
 DASHKIT_PLAN_TOOL_NAMES = frozenset({"ask_question", "save_plan"})
 DASHKIT_RECONCILE_TOOL_NAMES = frozenset({"save_reconciliation"})
 DASHKIT_MCP_TOOL_NAMES = (
     DASHKIT_READ_TOOL_NAMES
-    | DASHKIT_STAGE_TOOL_NAMES
+    | DASHKIT_CHANGE_TOOL_NAMES
     | DASHKIT_PLAN_TOOL_NAMES
     | DASHKIT_RECONCILE_TOOL_NAMES
 )
@@ -65,11 +65,11 @@ _PLAN_MODE_DENIED_MESSAGE = (
     "Denied: Currently in Plan mode. Use save_plan or ask_question until the user clicks Proceed."
 )
 _RECONCILE_MODE_DENIED_MESSAGE = (
-    "Denied: Currently in Reconciliation mode. Use stage_*, unstage_changes, "
-    "ask_question, or save_reconciliation."
+    "Denied: Currently in Reconciliation mode. Use create_node, update_node, delete_node, "
+    "connect_nodes, disconnect_nodes, discard_changes, ask_question, or save_reconciliation."
 )
 _EXECUTE_MODE_DENIED_MESSAGE = (
-    "Denied: Not in Plan or Reconciliation mode. Use stage_* tools to propose graph changes."
+    "Denied: Not in Plan or Reconciliation mode. Use graph tools to propose pending changes."
 )
 
 
@@ -109,16 +109,16 @@ def is_tool_allowed_for_mode(
     tool_call: ToolCallUpdate,
     *,
     plan_mode: bool = False,
-    turn_mode: TurnMode | None = None,
+    chat_mode: ChatMode | None = None,
 ) -> tuple[bool, str | None]:
     if not is_dashkit_mcp_tool(tool_call):
         return (False, _DENIED_MESSAGE)
     canonical = _canonical_tool_name(tool_call.name or tool_call.title)
-    effective_mode: TurnMode = (
-        turn_mode if turn_mode is not None else ("plan" if plan_mode else "execute")
+    effective_mode: ChatMode = (
+        chat_mode if chat_mode is not None else ("plan" if plan_mode else "execute")
     )
     if effective_mode in ("plan", "grill"):
-        if canonical in (DASHKIT_STAGE_TOOL_NAMES | DASHKIT_RECONCILE_TOOL_NAMES):
+        if canonical in (DASHKIT_CHANGE_TOOL_NAMES | DASHKIT_RECONCILE_TOOL_NAMES):
             return (False, _PLAN_MODE_DENIED_MESSAGE)
         return (True, None)
     if effective_mode == "reconcile":
@@ -232,19 +232,19 @@ def _find_best_tool_match(
     return None
 
 
-def _upsert_tool_call(entry: PromptEntry, record: ToolCallRecord) -> ToolCallRecord:
-    for idx, existing in enumerate(entry.tool_calls):
+def _upsert_tool_call(message: ChatMessage, record: ToolCall) -> ToolCall:
+    for idx, existing in enumerate(message.tool_calls):
         if existing.id == record.id:
-            merged = ToolCallRecord(
+            merged = ToolCall(
                 id=existing.id,
                 name=record.name or existing.name,
                 status=record.status,
                 input=record.input if record.input is not None else existing.input,
                 output=record.output if record.output is not None else existing.output,
             )
-            entry.tool_calls[idx] = merged
+            message.tool_calls[idx] = merged
             return merged
-    entry.tool_calls.append(record)
+    message.tool_calls.append(record)
     return record
 
 
@@ -252,39 +252,39 @@ class DashkitACPClient:
     def __init__(self, project_id: str, ws_hub: WebSocketHub) -> None:
         self.project_id = project_id
         self.ws_hub = ws_hub
-        self._active_entry: PromptEntry | None = None
+        self._active_message: ChatMessage | None = None
         self._plan_mode: bool = False
-        self._turn_mode: TurnMode = "execute"
+        self._chat_mode: ChatMode = "execute"
         self._denied_tool_call_ids: set[str] = set()
         self._denied_reasons: dict[str, str] = {}
         self._pending_mcp_results: list[_PendingMcpToolResult] = []
 
     def has_active_turn(self) -> bool:
-        return self._active_entry is not None
+        return self._active_message is not None
 
-    def get_active_entry(self) -> PromptEntry | None:
-        return self._active_entry
+    def get_active_message(self) -> ChatMessage | None:
+        return self._active_message
 
     def begin_turn(
         self,
-        entry: PromptEntry,
+        message: ChatMessage,
         *,
         plan_mode: bool = False,
-        turn_mode: TurnMode | None = None,
+        chat_mode: ChatMode | None = None,
     ) -> None:
-        self._active_entry = entry
+        self._active_message = message
         self._plan_mode = plan_mode
-        self._turn_mode = (
-            turn_mode if turn_mode is not None else ("plan" if plan_mode else "execute")
+        self._chat_mode = (
+            chat_mode if chat_mode is not None else ("plan" if plan_mode else "execute")
         )
         self._denied_tool_call_ids.clear()
         self._denied_reasons.clear()
         self._pending_mcp_results.clear()
 
     def end_turn(self) -> None:
-        self._active_entry = None
+        self._active_message = None
         self._plan_mode = False
-        self._turn_mode = "execute"
+        self._chat_mode = "execute"
         self._denied_tool_call_ids.clear()
         self._denied_reasons.clear()
         self._pending_mcp_results.clear()
@@ -313,33 +313,33 @@ class DashkitACPClient:
         status: ToolCallStatus,
         output: str | None,
     ) -> None:
-        entry = self._active_entry
-        if entry is None or output is None:
+        message = self._active_message
+        if message is None or output is None:
             return
         canonical_name = _canonical_tool_name(tool_name)
         comp_args = _comparable_args(arguments)
         candidates: list[tuple[int, str, dict[str, Any], ToolCallStatus]] = [
             (idx, _canonical_tool_name(tc.name), _comparable_args(tc.input), tc.status)
-            for idx, tc in enumerate(entry.tool_calls)
+            for idx, tc in enumerate(message.tool_calls)
             if tc.status in ("completed", "error") and tc.output is None
         ]
         matched_idx = _find_best_tool_match(candidates, canonical_name, comp_args, status)
         if matched_idx is not None:
-            existing = entry.tool_calls[matched_idx]
-            updated = ToolCallRecord(
+            existing = message.tool_calls[matched_idx]
+            updated = ToolCall(
                 id=existing.id,
                 name=existing.name,
                 status=existing.status,
                 input=existing.input if existing.input is not None else arguments,
                 output=output,
             )
-            entry.tool_calls[matched_idx] = updated
+            message.tool_calls[matched_idx] = updated
             await self.ws_hub.broadcast(
                 self.project_id,
                 {
-                    "type": "agent.tool_call",
-                    "nodeId": entry.node_id,
-                    "entryId": entry.id,
+                    "type": "chat.tool_call",
+                    "nodeId": message.node_id,
+                    "messageId": message.id,
                     "toolCall": updated.model_dump(mode="json", by_alias=True),
                 },
             )
@@ -356,20 +356,20 @@ class DashkitACPClient:
 
     async def session_update(self, session_id: str, update: Any, **kwargs: Any) -> None:
         del session_id, kwargs
-        entry = self._active_entry
-        if entry is None:
+        message = self._active_message
+        if message is None:
             return
 
         if isinstance(update, AgentMessageChunk):
             text = _extract_text(update.content)
             if text:
-                entry.response += text
+                message.response += text
                 await self.ws_hub.broadcast(
                     self.project_id,
                     {
-                        "type": "agent.chunk",
-                        "nodeId": entry.node_id,
-                        "entryId": entry.id,
+                        "type": "chat.chunk",
+                        "nodeId": message.node_id,
+                        "messageId": message.id,
                         "text": text,
                     },
                 )
@@ -378,13 +378,13 @@ class DashkitACPClient:
         if isinstance(update, AgentThoughtChunk):
             text = _extract_text(update.content)
             if text:
-                entry.thoughts += text
+                message.thoughts += text
                 await self.ws_hub.broadcast(
                     self.project_id,
                     {
-                        "type": "agent.thought",
-                        "nodeId": entry.node_id,
-                        "entryId": entry.id,
+                        "type": "chat.thought",
+                        "nodeId": message.node_id,
+                        "messageId": message.id,
                         "text": text,
                     },
                 )
@@ -397,7 +397,7 @@ class DashkitACPClient:
                 if tool_id in self._denied_tool_call_ids
                 else _map_tool_status(update.status)
             )
-            existing = next((tc for tc in entry.tool_calls if tc.id == tool_id), None)
+            existing = next((tc for tc in message.tool_calls if tc.id == tool_id), None)
             existing_name = (
                 existing.name if existing is not None and existing.name != tool_id else None
             )
@@ -420,8 +420,8 @@ class DashkitACPClient:
             if status == "denied" and output is None:
                 output = self._denied_reasons.get(tool_id, _DENIED_MESSAGE)
             record = _upsert_tool_call(
-                entry,
-                ToolCallRecord(
+                message,
+                ToolCall(
                     id=tool_id,
                     name=name,
                     status=status,
@@ -432,9 +432,9 @@ class DashkitACPClient:
             await self.ws_hub.broadcast(
                 self.project_id,
                 {
-                    "type": "agent.tool_call",
-                    "nodeId": entry.node_id,
-                    "entryId": entry.id,
+                    "type": "chat.tool_call",
+                    "nodeId": message.node_id,
+                    "messageId": message.id,
                     "toolCall": record.model_dump(mode="json", by_alias=True),
                 },
             )
@@ -446,8 +446,8 @@ class DashkitACPClient:
                 if update.size > 0
                 else 0.0
             )
-            prev = entry.context_usage
-            usage = SessionContextUsage(
+            prev = message.context_usage
+            usage = ContextUsage(
                 used=update.used,
                 size=update.size,
                 percent=percent,
@@ -460,13 +460,13 @@ class DashkitACPClient:
                 cached_write_tokens=prev.cached_write_tokens if prev is not None else None,
                 total_tokens=prev.total_tokens if prev is not None else None,
             )
-            entry.context_usage = usage
+            message.context_usage = usage
             await self.ws_hub.broadcast(
                 self.project_id,
                 {
-                    "type": "agent.usage",
-                    "nodeId": entry.node_id,
-                    "entryId": entry.id,
+                    "type": "chat.usage",
+                    "nodeId": message.node_id,
+                    "messageId": message.id,
                     "usage": usage.model_dump(mode="json", by_alias=True),
                 },
             )
@@ -483,7 +483,7 @@ class DashkitACPClient:
         allowed, denial_reason = is_tool_allowed_for_mode(
             tool_call,
             plan_mode=self._plan_mode,
-            turn_mode=self._turn_mode,
+            chat_mode=self._chat_mode,
         )
         if allowed:
             allow_opt = next(
@@ -500,11 +500,11 @@ class DashkitACPClient:
         tool_id = tool_call.tool_call_id
         self._denied_tool_call_ids.add(tool_id)
         self._denied_reasons[tool_id] = reason
-        entry = self._active_entry
-        if entry is not None:
+        message = self._active_message
+        if message is not None:
             record = _upsert_tool_call(
-                entry,
-                ToolCallRecord(
+                message,
+                ToolCall(
                     id=tool_id,
                     name=tool_call.name or tool_call.title or tool_id,
                     status="denied",
@@ -515,9 +515,9 @@ class DashkitACPClient:
             await self.ws_hub.broadcast(
                 self.project_id,
                 {
-                    "type": "agent.tool_call",
-                    "nodeId": entry.node_id,
-                    "entryId": entry.id,
+                    "type": "chat.tool_call",
+                    "nodeId": message.node_id,
+                    "messageId": message.id,
                     "toolCall": record.model_dump(mode="json", by_alias=True),
                 },
             )

@@ -1,4 +1,4 @@
-import type { ContainerType } from "@/types/cockpit";
+import type { ContainerType } from "@/types/project";
 
 export function isContainerType(value: unknown): value is ContainerType {
   return (

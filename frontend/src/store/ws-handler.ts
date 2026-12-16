@@ -1,40 +1,37 @@
 import {
-  buildStagingMutationPatch,
+  buildChangesMutationPatch,
   deriveRunningNodeIds,
   ensureRootExpanded,
   ensureRunningNode,
   preserveCanvasFocus,
   preserveSelectionAfterMutation,
   removeRunningNode,
-  resolveArchitectureFocusNodeId,
+  resolveHierarchyFocusNodeId,
   resolveSelectedNodeId,
   syncNodePromptOnProject,
+  upsertChatMessage,
   upsertProjectSummary,
-  upsertPromptEntry,
   upsertToolCall,
 } from "@/store/helpers";
-import type {
-  Project,
-  PromptEntry,
-  ToolCallRecord,
-  WsServerEvent,
-} from "@/types/cockpit";
-import type { CockpitSet, CockpitState } from "@/types/store";
+import type { ChatMessage, ToolCall } from "@/types/chat";
+import type { Project } from "@/types/project";
+import type { WorkspaceSet, WorkspaceState } from "@/types/store";
+import type { WsServerEvent } from "@/types/ws";
 
 const STREAM_FLUSH_INTERVAL_MS = 50;
 
 interface BufferedStreamDelta {
-  entryId: string;
+  messageId: string;
   nodeId: string | null;
   response: string;
   thoughts: string;
-  toolCalls: ToolCallRecord[];
+  toolCalls: ToolCall[];
 }
 
 function applyBufferedStreamDeltas(
-  state: CockpitState,
+  state: WorkspaceState,
   deltas: BufferedStreamDelta[],
-): Partial<CockpitState> | CockpitState {
+): Partial<WorkspaceState> | WorkspaceState {
   if (deltas.length === 0) return state;
 
   let nextRunning = state.runningNodeIds;
@@ -48,11 +45,11 @@ function applyBufferedStreamDeltas(
       : { runningNodeIds: nextRunning };
   }
 
-  let nextHistory = state.activeProject.promptHistory;
+  let nextMessages = state.activeProject.messages;
   for (const delta of deltas) {
-    nextHistory = upsertPromptEntry(
-      nextHistory,
-      delta.entryId,
+    nextMessages = upsertChatMessage(
+      nextMessages,
+      delta.messageId,
       delta.nodeId,
       (existing) => {
         let mergedToolCalls = existing.toolCalls;
@@ -79,12 +76,12 @@ function applyBufferedStreamDeltas(
     runningNodeIds: nextRunning,
     activeProject: {
       ...state.activeProject,
-      promptHistory: nextHistory,
+      messages: nextMessages,
     },
   };
 }
 
-export function createWsEventDispatcher(set: CockpitSet): {
+export function createWsEventDispatcher(set: WorkspaceSet): {
   dispatch: (event: WsServerEvent) => void;
   reset: () => void;
 } {
@@ -117,14 +114,14 @@ export function createWsEventDispatcher(set: CockpitSet): {
   const bufferStreamEvent = (
     event: Extract<
       WsServerEvent,
-      { type: "agent.chunk" | "agent.thought" | "agent.tool_call" }
+      { type: "chat.chunk" | "chat.thought" | "chat.tool_call" }
     >,
   ): void => {
-    const key = `${event.entryId}\0${event.nodeId ?? ""}`;
+    const key = `${event.messageId}\0${event.nodeId ?? ""}`;
     let delta = pendingDeltas.get(key);
     if (!delta) {
       delta = {
-        entryId: event.entryId,
+        messageId: event.messageId,
         nodeId: event.nodeId,
         response: "",
         thoughts: "",
@@ -133,9 +130,9 @@ export function createWsEventDispatcher(set: CockpitSet): {
       pendingDeltas.set(key, delta);
     }
 
-    if (event.type === "agent.chunk") {
+    if (event.type === "chat.chunk") {
       delta.response += event.text;
-    } else if (event.type === "agent.thought") {
+    } else if (event.type === "chat.thought") {
       delta.thoughts += event.text;
     } else {
       delta.toolCalls = upsertToolCall(delta.toolCalls, event.toolCall);
@@ -158,9 +155,9 @@ export function createWsEventDispatcher(set: CockpitSet): {
       case "pong":
         return;
 
-      case "agent.chunk":
-      case "agent.thought":
-      case "agent.tool_call":
+      case "chat.chunk":
+      case "chat.thought":
+      case "chat.tool_call":
         bufferStreamEvent(event);
         return;
 
@@ -169,17 +166,17 @@ export function createWsEventDispatcher(set: CockpitSet): {
         applyWsServerEvent(event, set);
         return;
 
-      case "staging.updated":
+      case "changes.updated":
         applyWsServerEvent(event, set);
         return;
 
-      case "agent.turn_started":
-      case "agent.questions":
-      case "agent.plan":
-      case "agent.reconciliation":
-      case "agent.usage":
-      case "agent.turn_finished":
-      case "agent.error":
+      case "chat.message_started":
+      case "chat.questions":
+      case "chat.plan":
+      case "chat.reconciliation":
+      case "chat.usage":
+      case "chat.message_finished":
+      case "chat.error":
       case "project.updated":
         flush();
         applyWsServerEvent(event, set);
@@ -192,7 +189,7 @@ export function createWsEventDispatcher(set: CockpitSet): {
 
 export function applyWsServerEvent(
   event: WsServerEvent,
-  set: CockpitSet,
+  set: WorkspaceSet,
 ): void {
   switch (event.type) {
     case "pong":
@@ -207,11 +204,11 @@ export function applyWsServerEvent(
         const nextSelectedId = isDifferentProject
           ? resolveSelectedNodeId(event.project, null)
           : preserveSelectionAfterMutation(event.project, state.selectedNodeId);
-        const nextArchFocusId = isDifferentProject
+        const nextHierarchyFocusId = isDifferentProject
           ? null
-          : resolveArchitectureFocusNodeId(
+          : resolveHierarchyFocusNodeId(
               event.project,
-              state.architectureFocusNodeId,
+              state.hierarchyFocusNodeId,
             );
         const nextCanvasFocus = isDifferentProject
           ? null
@@ -219,35 +216,35 @@ export function applyWsServerEvent(
               event.project,
               state.canvasFocusNodeId,
               nextSelectedId,
-              nextArchFocusId,
-              state.architectureFocusNodeId,
+              nextHierarchyFocusId,
+              state.hierarchyFocusNodeId,
             );
         return {
           activeProject: ensureRootExpanded(event.project),
           projects: upsertProjectSummary(state.projects, event.project),
           selectedNodeId: nextSelectedId,
           canvasFocusNodeId: nextCanvasFocus,
-          architectureFocusNodeId: nextArchFocusId,
-          runningNodeIds: deriveRunningNodeIds(event.project.promptHistory),
+          hierarchyFocusNodeId: nextHierarchyFocusId,
+          runningNodeIds: deriveRunningNodeIds(event.project.messages),
           ...(isDifferentProject ? { clearedContextMarkers: {} } : {}),
         };
       });
       return;
     }
 
-    case "staging.updated": {
+    case "changes.updated": {
       set((state) => {
         if (!state.activeProject) return state;
         const nextProject: Project = {
           ...state.activeProject,
-          stagedChanges: event.stagedChanges,
+          pendingChanges: event.pendingChanges,
         };
-        return buildStagingMutationPatch(state, nextProject);
+        return buildChangesMutationPatch(state, nextProject);
       });
       return;
     }
 
-    case "agent.turn_started": {
+    case "chat.message_started": {
       set((state) => {
         const nextRunning = ensureRunningNode(
           state.runningNodeIds,
@@ -257,8 +254,8 @@ export function applyWsServerEvent(
           return { runningNodeIds: nextRunning, error: null };
         }
 
-        const startedEntry: PromptEntry = event.entry ?? {
-          id: event.entryId,
+        const startedMessage: ChatMessage = event.message ?? {
+          id: event.messageId,
           nodeId: event.nodeId,
           sessionScope:
             event.sessionScope ??
@@ -272,7 +269,7 @@ export function applyWsServerEvent(
           createdAt: event.createdAt ?? new Date().toISOString(),
         };
 
-        const promptText = startedEntry.prompt.trim();
+        const promptText = startedMessage.prompt.trim();
         const syncedProject =
           promptText.length > 0
             ? syncNodePromptOnProject(
@@ -282,12 +279,12 @@ export function applyWsServerEvent(
               )
             : state.activeProject;
 
-        const nextHistory = upsertPromptEntry(
-          state.activeProject.promptHistory,
-          startedEntry.id,
-          startedEntry.nodeId,
-          () => startedEntry,
-          startedEntry,
+        const nextMessages = upsertChatMessage(
+          state.activeProject.messages,
+          startedMessage.id,
+          startedMessage.nodeId,
+          () => startedMessage,
+          startedMessage,
         );
 
         return {
@@ -308,16 +305,16 @@ export function applyWsServerEvent(
             ...(event.activeReconciliationId !== undefined
               ? { activeReconciliationId: event.activeReconciliationId }
               : {}),
-            promptHistory: nextHistory,
+            messages: nextMessages,
           },
         };
       });
       return;
     }
 
-    case "agent.chunk":
-    case "agent.thought": {
-      const field = event.type === "agent.chunk" ? "response" : "thoughts";
+    case "chat.chunk":
+    case "chat.thought": {
+      const field = event.type === "chat.chunk" ? "response" : "thoughts";
       set((state) => {
         const nextRunning = ensureRunningNode(
           state.runningNodeIds,
@@ -327,9 +324,9 @@ export function applyWsServerEvent(
           return { runningNodeIds: nextRunning };
         }
 
-        const nextHistory = upsertPromptEntry(
-          state.activeProject.promptHistory,
-          event.entryId,
+        const nextMessages = upsertChatMessage(
+          state.activeProject.messages,
+          event.messageId,
           event.nodeId,
           (existing) => ({
             ...existing,
@@ -341,14 +338,14 @@ export function applyWsServerEvent(
           runningNodeIds: nextRunning,
           activeProject: {
             ...state.activeProject,
-            promptHistory: nextHistory,
+            messages: nextMessages,
           },
         };
       });
       return;
     }
 
-    case "agent.tool_call": {
+    case "chat.tool_call": {
       set((state) => {
         const nextRunning = ensureRunningNode(
           state.runningNodeIds,
@@ -358,9 +355,9 @@ export function applyWsServerEvent(
           return { runningNodeIds: nextRunning };
         }
 
-        const nextHistory = upsertPromptEntry(
-          state.activeProject.promptHistory,
-          event.entryId,
+        const nextMessages = upsertChatMessage(
+          state.activeProject.messages,
+          event.messageId,
           event.nodeId,
           (existing) => ({
             ...existing,
@@ -372,19 +369,19 @@ export function applyWsServerEvent(
           runningNodeIds: nextRunning,
           activeProject: {
             ...state.activeProject,
-            promptHistory: nextHistory,
+            messages: nextMessages,
           },
         };
       });
       return;
     }
 
-    case "agent.questions": {
+    case "chat.questions": {
       set((state) => {
         if (!state.activeProject) return state;
-        const nextHistory = upsertPromptEntry(
-          state.activeProject.promptHistory,
-          event.entryId,
+        const nextMessages = upsertChatMessage(
+          state.activeProject.messages,
+          event.messageId,
           event.nodeId,
           (existing) => ({
             ...existing,
@@ -394,96 +391,96 @@ export function applyWsServerEvent(
         return {
           activeProject: {
             ...state.activeProject,
-            promptHistory: nextHistory,
+            messages: nextMessages,
           },
         };
       });
       return;
     }
 
-    case "agent.plan": {
+    case "chat.plan": {
       set((state) => {
         if (!state.activeProject) return state;
-        const withPlan = upsertPromptEntry(
-          state.activeProject.promptHistory,
-          event.entryId,
+        const withPlan = upsertChatMessage(
+          state.activeProject.messages,
+          event.messageId,
           event.nodeId,
           (existing) => ({
             ...existing,
             plan: event.plan,
           }),
         );
-        const nextHistory = withPlan.map((entry) => {
+        const nextMessages = withPlan.map((message) => {
           if (
-            entry.id !== event.entryId &&
-            entry.plan &&
-            entry.plan.status === "draft"
+            message.id !== event.messageId &&
+            message.plan &&
+            message.plan.status === "draft"
           ) {
             return {
-              ...entry,
-              plan: { ...entry.plan, status: "superseded" as const },
+              ...message,
+              plan: { ...message.plan, status: "superseded" as const },
             };
           }
-          return entry;
+          return message;
         });
         return {
           activeProject: {
             ...state.activeProject,
             activePlanId: event.activePlanId,
             grillActive: false,
-            promptHistory: nextHistory,
+            messages: nextMessages,
           },
         };
       });
       return;
     }
 
-    case "agent.reconciliation": {
+    case "chat.reconciliation": {
       set((state) => {
         if (!state.activeProject) return state;
-        const withRec = upsertPromptEntry(
-          state.activeProject.promptHistory,
-          event.entryId,
+        const withRec = upsertChatMessage(
+          state.activeProject.messages,
+          event.messageId,
           event.nodeId,
           (existing) => ({
             ...existing,
             reconciliation: event.reconciliation,
           }),
         );
-        const nextHistory = withRec.map((entry) => {
+        const nextMessages = withRec.map((message) => {
           if (
-            entry.id !== event.entryId &&
-            entry.reconciliation &&
-            entry.reconciliation.status === "pending"
+            message.id !== event.messageId &&
+            message.reconciliation &&
+            message.reconciliation.status === "pending"
           ) {
             return {
-              ...entry,
+              ...message,
               reconciliation: {
-                ...entry.reconciliation,
+                ...message.reconciliation,
                 status: "superseded" as const,
               },
             };
           }
-          return entry;
+          return message;
         });
         return {
           activeProject: {
             ...state.activeProject,
             reconciliationMode: true,
             activeReconciliationId: event.activeReconciliationId,
-            promptHistory: nextHistory,
+            messages: nextMessages,
           },
         };
       });
       return;
     }
 
-    case "agent.usage": {
+    case "chat.usage": {
       set((state) => {
         if (!state.activeProject) return state;
-        const nextHistory = upsertPromptEntry(
-          state.activeProject.promptHistory,
-          event.entryId,
+        const nextMessages = upsertChatMessage(
+          state.activeProject.messages,
+          event.messageId,
           event.nodeId,
           (existing) => ({
             ...existing,
@@ -493,14 +490,14 @@ export function applyWsServerEvent(
         return {
           activeProject: {
             ...state.activeProject,
-            promptHistory: nextHistory,
+            messages: nextMessages,
           },
         };
       });
       return;
     }
 
-    case "agent.turn_finished": {
+    case "chat.message_finished": {
       set((state) => {
         if (!state.activeProject) {
           return {
@@ -515,13 +512,13 @@ export function applyWsServerEvent(
           };
         }
 
-        const nextHistory = upsertPromptEntry(
-          state.activeProject.promptHistory,
-          event.entryId,
+        const nextMessages = upsertChatMessage(
+          state.activeProject.messages,
+          event.messageId,
           event.nodeId,
           (existing) =>
-            event.entry
-              ? event.entry
+            event.message
+              ? event.message
               : {
                   ...existing,
                   status: event.status,
@@ -534,9 +531,9 @@ export function applyWsServerEvent(
           },
         );
 
-        const stillRunning = nextHistory.some(
-          (entry) =>
-            entry.nodeId === event.nodeId && entry.status === "running",
+        const stillRunning = nextMessages.some(
+          (message) =>
+            message.nodeId === event.nodeId && message.status === "running",
         );
         const nextRunning = stillRunning
           ? state.runningNodeIds
@@ -558,7 +555,7 @@ export function applyWsServerEvent(
             ...(event.activeReconciliationId !== undefined
               ? { activeReconciliationId: event.activeReconciliationId }
               : {}),
-            promptHistory: nextHistory,
+            messages: nextMessages,
           },
           runningNodeIds: nextRunning,
           error:
@@ -568,18 +565,18 @@ export function applyWsServerEvent(
       return;
     }
 
-    case "agent.error": {
-      const message = event.message || event.error || "Agent error";
+    case "chat.error": {
+      const errorText = event.message || event.error || "Chat error";
       set((state) => {
         let nextProject = state.activeProject;
-        if (nextProject && event.entryId) {
-          const targetEntryId = event.entryId;
+        if (nextProject && event.messageId) {
+          const targetMessageId = event.messageId;
           nextProject = {
             ...nextProject,
-            promptHistory: nextProject.promptHistory.map((entry) =>
-              entry.id === targetEntryId
-                ? { ...entry, status: "error", error: message }
-                : entry,
+            messages: nextProject.messages.map((message) =>
+              message.id === targetMessageId
+                ? { ...message, status: "error", error: errorText }
+                : message,
             ),
           };
         }
@@ -590,7 +587,7 @@ export function applyWsServerEvent(
             : {};
 
         return {
-          error: message,
+          error: errorText,
           activeProject: nextProject,
           runningNodeIds: nextRunning,
         };

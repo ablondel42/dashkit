@@ -2,24 +2,24 @@ import { memo, useMemo } from "react";
 import { FileText, Maximize2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { extractResponsePreview } from "@/lib/inspector";
-import type { PlanDocument } from "@/types/cockpit";
+import { extractResponsePreview } from "@/lib/chat";
+import type { Plan } from "@/types/chat";
 
-interface PlanSummaryCardProps {
-  plan: PlanDocument;
+interface PlanCardProps {
+  plan: Plan;
   activePlanId: string | null;
   canProceed: boolean;
   onExpand: () => void;
   onProceed: (planId: string) => void;
 }
 
-export const PlanSummaryCard = memo(function PlanSummaryCard({
+export const PlanCard = memo(function PlanCard({
   plan,
   activePlanId,
   canProceed,
   onExpand,
   onProceed,
-}: PlanSummaryCardProps) {
+}: PlanCardProps) {
   const preview = useMemo(
     () => extractResponsePreview(plan.markdown),
     [plan.markdown],

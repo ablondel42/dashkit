@@ -43,7 +43,7 @@ _EdgeKindParam = Annotated[
     EdgeKind,
     Field(
         description=(
-            "Edge kind: 'relation' for directed links between components or 'hierarchy' for "
+            "Edge kind: 'connection' for directed links between components or 'hierarchy' for "
             "parent->child links."
         )
     ),
@@ -147,13 +147,13 @@ class _ReportingMCPServer(MCPServer):
 server = _ReportingMCPServer(
     name="dashkit",
     instructions=(
-        "Graph staging tools for Dashkit. Read the current projected graph with get_graph. "
-        "Stage component and edge changes via stage_create_node, stage_update_node, "
-        "stage_delete_node, stage_connect_nodes, and stage_disconnect_nodes, and remove "
-        "unwanted staged diffs via unstage_changes. In read-only Plan/Grill mode, stage_* "
-        "tools are disabled — use ask_question and save_plan. In Reconciliation mode on "
-        "committed graphs, stage preview diffs with stage_*, refine via unstage_changes, "
-        "and publish the summary via save_reconciliation."
+        "Graph tools for Dashkit. Read the current projected graph with get_graph. "
+        "Propose component and edge changes as pending changes via create_node, update_node, "
+        "delete_node, connect_nodes, and disconnect_nodes, and remove unwanted pending "
+        "changes via discard_changes. In read-only Plan/Grill mode, graph mutation tools are "
+        "disabled — use ask_question and save_plan. In Reconciliation mode on committed graphs, "
+        "propose pending changes with the graph tools, refine via discard_changes, and publish "
+        "the summary via save_reconciliation."
     ),
 )
 
@@ -199,7 +199,7 @@ def _resolve_source_node_id(explicit: str | None) -> str | None:
     return env_source
 
 
-@server.tool(description="Return the projected architecture graph (committed + staged changes).")
+@server.tool(description="Return the projected graph (committed + pending changes).")
 async def get_graph() -> str:
     _, project_id, _, _ = _read_config()
     data = await _request_internal("GET", f"/internal/projects/{project_id}/graph")
@@ -208,13 +208,13 @@ async def get_graph() -> str:
 
 @server.tool(
     description=(
-        "Stage creation of a new component node. Always use kind='component'. "
+        "Create a pending component node awaiting user review. Always use kind='component'. "
         "On an empty graph, omit parent_id to create the root component; once a root exists, "
         "pass parent_id to attach beneath a specific parent or omit it to attach under the "
         "focused node (or root)."
     )
 )
-async def stage_create_node(
+async def create_node(
     name: _ConciseNodeName,
     kind: _CreatedNodeKind = "component",
     container_type: _OptionalContainerType = None,
@@ -250,20 +250,20 @@ async def stage_create_node(
         "payload": payload,
         "sourceNodeId": resolved_source,
     }
-    data = await _request_internal("POST", f"/internal/projects/{project_id}/stage", body)
-    staged_list = data.get("staged", [])
-    created_node_id = staged_list[0]["targetId"] if staged_list else node_id
-    return json.dumps({"nodeId": created_node_id, "staged": staged_list}, indent=2)
+    data = await _request_internal("POST", f"/internal/projects/{project_id}/changes", body)
+    created_list = data.get("created", [])
+    created_node_id = created_list[0]["targetId"] if created_list else node_id
+    return json.dumps({"nodeId": created_node_id, "created": created_list}, indent=2)
 
 
 @server.tool(
     description=(
-        "Stage updates to an existing committed or staged node's metadata or parent_id. "
+        "Propose updates to an existing committed or pending node's metadata or parent_id. "
         "Pass parent_id to reparent or move an existing node or subtree without deleting "
         "and recreating it."
     )
 )
-async def stage_update_node(
+async def update_node(
     node_id: str,
     name: _OptionalConciseNodeName = None,
     container_type: _OptionalContainerType = None,
@@ -292,12 +292,14 @@ async def stage_update_node(
         "payload": payload,
         "sourceNodeId": _resolve_source_node_id(source_node_id),
     }
-    data = await _request_internal("POST", f"/internal/projects/{project_id}/stage", body)
-    return json.dumps({"staged": data.get("staged", [])}, indent=2)
+    data = await _request_internal("POST", f"/internal/projects/{project_id}/changes", body)
+    return json.dumps({"created": data.get("created", [])}, indent=2)
 
 
-@server.tool(description="Stage removal of a node, its descendants, and incident edges.")
-async def stage_delete_node(
+@server.tool(
+    description="Propose removal of a node, its descendants, and incident edges as pending changes."
+)
+async def delete_node(
     node_id: str,
     summary: str = "",
     source_node_id: str | None = None,
@@ -310,20 +312,21 @@ async def stage_delete_node(
         "payload": {},
         "sourceNodeId": _resolve_source_node_id(source_node_id),
     }
-    data = await _request_internal("POST", f"/internal/projects/{project_id}/stage", body)
-    return json.dumps({"staged": data.get("staged", [])}, indent=2)
+    data = await _request_internal("POST", f"/internal/projects/{project_id}/changes", body)
+    return json.dumps({"created": data.get("created", [])}, indent=2)
 
 
 @server.tool(
     description=(
-        "Stage a directed relation or hierarchy edge between two nodes (source_id -> target_id)."
+        "Create a pending directed connection or hierarchy edge between two nodes "
+        "(source_id -> target_id)."
     )
 )
-async def stage_connect_nodes(
+async def connect_nodes(
     source_id: str,
     target_id: str,
     label: str = "",
-    kind: _EdgeKindParam = "relation",
+    kind: _EdgeKindParam = "connection",
     summary: str = "",
     source_node_id: str | None = None,
 ) -> str:
@@ -339,19 +342,21 @@ async def stage_connect_nodes(
         },
         "sourceNodeId": _resolve_source_node_id(source_node_id),
     }
-    data = await _request_internal("POST", f"/internal/projects/{project_id}/stage", body)
-    staged_list = data.get("staged", [])
+    data = await _request_internal("POST", f"/internal/projects/{project_id}/changes", body)
+    created_list = data.get("created", [])
     return json.dumps(
         {
-            "deduplicated": len(staged_list) == 0,
-            "staged": staged_list,
+            "deduplicated": len(created_list) == 0,
+            "created": created_list,
         },
         indent=2,
     )
 
 
-@server.tool(description="Stage deletion of an existing committed or staged edge by edge ID.")
-async def stage_disconnect_nodes(
+@server.tool(
+    description="Propose deletion of an existing committed or pending edge by edge ID."
+)
+async def disconnect_nodes(
     edge_id: str,
     summary: str = "",
     source_node_id: str | None = None,
@@ -364,30 +369,30 @@ async def stage_disconnect_nodes(
         "payload": {},
         "sourceNodeId": _resolve_source_node_id(source_node_id),
     }
-    data = await _request_internal("POST", f"/internal/projects/{project_id}/stage", body)
-    return json.dumps({"staged": data.get("staged", [])}, indent=2)
+    data = await _request_internal("POST", f"/internal/projects/{project_id}/changes", body)
+    return json.dumps({"created": data.get("created", [])}, indent=2)
 
 
 @server.tool(
     description=(
-        "Remove previously staged preview changes by change ID when refining a "
-        "modification or reconciliation diff."
+        "Remove previously proposed pending changes by change ID when refining a "
+        "modification or reconciliation."
     )
 )
-async def unstage_changes(change_ids: list[str]) -> str:
+async def discard_changes(change_ids: list[str]) -> str:
     cleaned = [cid.strip() for cid in change_ids if isinstance(cid, str) and cid.strip()]
     if not cleaned:
-        return json.dumps({"removedIds": [], "stagedChanges": []}, indent=2)
+        return json.dumps({"removedIds": [], "pendingChanges": []}, indent=2)
     _, project_id, _, _ = _read_config()
     data = await _request_internal(
         "POST",
-        f"/internal/projects/{project_id}/unstage",
+        f"/internal/projects/{project_id}/changes/discard",
         {"changeIds": cleaned},
     )
     return json.dumps(
         {
             "removedIds": data.get("removedIds", []),
-            "remainingCount": len(data.get("stagedChanges", [])),
+            "remainingCount": len(data.get("pendingChanges", [])),
         },
         indent=2,
     )
@@ -395,8 +400,8 @@ async def unstage_changes(change_ids: list[str]) -> str:
 
 @server.tool(
     description=(
-        "Publish or update the Markdown reconciliation diff summary after staging "
-        "preview modifications on a committed graph, so the user can click Reconcile "
+        "Publish or update the Markdown reconciliation summary after proposing "
+        "pending changes on a committed graph, so the user can click Reconcile "
         "or Revert."
     )
 )
@@ -432,7 +437,7 @@ async def save_reconciliation(
             "title": rec.get("title"),
             "instruction": (
                 "The Reconciliation card is now shown to the user with Reconcile and "
-                "Revert buttons. Do NOT repeat the full Markdown diff in your reply; "
+                "Revert buttons. Do NOT repeat the full Markdown summary in your reply; "
                 "end your turn with a concise 1-sentence note."
             ),
         },

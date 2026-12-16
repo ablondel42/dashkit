@@ -28,23 +28,28 @@ from dashkit.agent_store import (
     build_default_software_architect_agent,
     compute_agent_fingerprint,
 )
+from dashkit.changes import compute_projected_graph
 from dashkit.models import (
-    AgentDefinition,
+    Agent,
     AskQuestionPayload,
+    ChatMessage,
+    ChatMode,
+    ContextUsage,
     GraphNode,
-    PlanDocument,
+    PendingChange,
+    Plan,
     Project,
-    PromptEntry,
+    Question,
     QuestionAnswer,
-    QuestionItem,
-    ReconciliationDocument,
-    SessionContextUsage,
-    StagedChange,
+    Reconciliation,
     ToolCallStatus,
-    TurnMode,
 )
-from dashkit.staging import compute_projected_graph
-from dashkit.store import EntityNotFoundError, ProjectNotFoundError, ProjectStore, find_root_node
+from dashkit.project_store import (
+    EntityNotFoundError,
+    ProjectNotFoundError,
+    ProjectStore,
+    find_root_node,
+)
 from dashkit.ws_hub import WebSocketHub
 
 logger = logging.getLogger("dashkit.acp_manager")
@@ -117,13 +122,13 @@ def _find_node_for_prompt(project: Project, node_id: str) -> tuple[GraphNode | N
 
 
 def _build_fallback_reconciliation_content(
-    staged_changes: list[StagedChange],
+    pending_changes: list[PendingChange],
     response_text: str,
 ) -> tuple[str, str, str]:
-    count = len(staged_changes)
+    count = len(pending_changes)
     title = f"Proposed Architecture Changes ({count})"
-    lines = [f"Staged {count} preview change{'s' if count == 1 else ''}:", ""]
-    for change in staged_changes:
+    lines = [f"Proposed {count} pending change{'s' if count == 1 else ''}:", ""]
+    for change in pending_changes:
         desc = change.summary.strip() or f"{change.op} on {change.target_id}"
         lines.append(f"- `{change.op}` (`{change.target_id}`): {desc}")
     cleaned_response = response_text.strip()
@@ -131,7 +136,7 @@ def _build_fallback_reconciliation_content(
         lines.extend(["", cleaned_response])
     summary = "; ".join(
         (change.summary.strip() or f"{change.op} {change.target_id}")
-        for change in staged_changes[:3]
+        for change in pending_changes[:3]
     )
     if count > 3:
         summary = f"{summary} (+{count - 3} more)"
@@ -216,32 +221,32 @@ def build_prompt_envelope(
     node: GraphNode | None,
     user_prompt: str,
     *,
-    diagram_view: str = "architecture",
+    canvas_view: str = "hierarchy",
     is_proposed: bool = False,
-    turn_mode: TurnMode = "execute",
-    active_plan: PlanDocument | None = None,
-    approved_plan: PlanDocument | None = None,
-    active_reconciliation: ReconciliationDocument | None = None,
+    chat_mode: ChatMode = "execute",
+    active_plan: Plan | None = None,
+    approved_plan: Plan | None = None,
+    active_reconciliation: Reconciliation | None = None,
     context_notes: list[str] | None = None,
-    agent: AgentDefinition | None = None,
+    agent: Agent | None = None,
 ) -> str:
     resolved_agent = agent or build_default_software_architect_agent()
-    view = "graph" if diagram_view == "graph" else "architecture"
+    view = "connections" if canvas_view == "connections" else "hierarchy"
     proj_nodes, proj_edges = compute_projected_graph(project)
     nodes_by_id = {n.id: n for n in proj_nodes}
     root_node = find_root_node(proj_nodes)
 
     base_title = (
         "Components Diagram (Ownership hierarchy view)"
-        if view == "architecture"
-        else "Full Component Graph"
+        if view == "hierarchy"
+        else "Connections Diagram (Data-flow view)"
     )
 
     if node is None and not proj_nodes:
         view_title = f"{base_title} (Empty Project)"
         view_rules = [
             "- The graph is currently EMPTY (no nodes exist yet).",
-            "- First call `stage_create_node` with `parent_id` omitted (`None`) to stage ONE "
+            "- First call `create_node` with `parent_id` omitted (`None`) to propose ONE "
             "root component for the graph.",
             "- Attach all subsequent components directly or indirectly beneath that root using "
             "`parent_id`.",
@@ -292,10 +297,10 @@ def build_prompt_envelope(
         tags_text = ", ".join(target.tags) if target.tags else "(none)"
         proposed_rule = (
             [
-                f"- This node {target.id!r} is currently a PROPOSED (staged, awaiting acceptance) "
+                f"- This node {target.id!r} is currently a PENDING (awaiting acceptance) "
                 "node. To modify its name, description, tags, container_type, or parent before "
-                f"acceptance, call stage_update_node(node_id={target.id!r}, ...). To add "
-                f"sub-components beneath it, call stage_create_node(parent_id={target.id!r}, ...)."
+                f"acceptance, call update_node(node_id={target.id!r}, ...). To add "
+                f"sub-components beneath it, call create_node(parent_id={target.id!r}, ...)."
             ]
             if node is not None and is_proposed
             else []
@@ -303,16 +308,16 @@ def build_prompt_envelope(
         if is_root:
             top_rules = [
                 f"- A single root component {target.id!r} ({target.name}) already exists; "
-                "do NOT stage another parentless root node unless explicitly asked to "
+                "do NOT propose another parentless root node unless explicitly asked to "
                 "replace it.",
                 f"- Attach new components beneath {target.id!r} (`parent_id={target.id!r}`) or "
-                "beneath another existing or newly staged component using `parent_id`.",
+                "beneath another existing or newly proposed component using `parent_id`.",
             ]
             view_rules = [
                 *proposed_rule,
                 *top_rules,
                 *(
-                    [f"- Always pass source_node_id={node.id!r} when calling staging tools."]
+                    [f"- Always pass source_node_id={node.id!r} when calling graph tools."]
                     if node is not None
                     else []
                 ),
@@ -324,12 +329,12 @@ def build_prompt_envelope(
                 f"- You are decomposing or refining the focused node {target.id!r} "
                 f"({target.name}), NOT redesigning the top-level graph.",
                 "- Attach every new sub-component or module you create beneath this node by "
-                f"setting `parent_id={target.id!r}` (or beneath another newly staged descendant of "
-                f"{target.id!r}).",
+                f"setting `parent_id={target.id!r}` (or beneath another newly proposed descendant "
+                f"of {target.id!r}).",
                 f"- Do NOT create extra top-level sibling nodes under {root_ref!r} unless the user "
                 "explicitly asks to restructure the top-level graph.",
                 f"- NEVER delete or replace the focused node {target.id!r} itself.",
-                f"- Always pass source_node_id={target.id!r} when calling staging tools.",
+                f"- Always pass source_node_id={target.id!r} when calling graph tools.",
             ]
 
         node_header = "Focused Node:" if node is not None else "Root Node:"
@@ -350,7 +355,7 @@ def build_prompt_envelope(
             f"- tags: {tags_text}",
             f"- description: {target.description or '(none)'}",
             *(
-                ["- status: proposed (staged, awaiting acceptance)"]
+                ["- status: pending (awaiting acceptance)"]
                 if node is not None and is_proposed
                 else []
             ),
@@ -359,19 +364,19 @@ def build_prompt_envelope(
             *(["Current Hierarchy Tree:", *tree_lines] if tree_lines else []),
         ]
 
-    if turn_mode == "grill":
+    if chat_mode == "grill":
         mode_body = resolved_agent.modes.grill.strip()
         mode_rules = [
             "ACTIVE MODE — STRICT PLAN/GRILL MODE (READ-ONLY):",
             *([mode_body] if mode_body else []),
         ]
-    elif turn_mode == "plan":
+    elif chat_mode == "plan":
         mode_body = resolved_agent.modes.plan.strip()
         mode_rules = [
             "ACTIVE MODE — STRICT PLAN MODE (READ-ONLY):",
             *([mode_body] if mode_body else []),
         ]
-    elif turn_mode == "reconcile":
+    elif chat_mode == "reconcile":
         mode_body = resolved_agent.modes.reconcile.strip()
         mode_rules = [
             "ACTIVE MODE — INTERACTIVE MODIFICATION & RECONCILIATION:",
@@ -391,23 +396,23 @@ def build_prompt_envelope(
         extra_sections.extend(
             [
                 "",
-                "Recent User Decisions Since Last Turn:",
+                "Recent User Decisions Since Last Message:",
                 *(f"- {note}" for note in context_notes),
             ]
         )
-    if turn_mode == "reconcile" and project.staged_changes:
+    if chat_mode == "reconcile" and project.pending_changes:
         extra_sections.extend(
             [
                 "",
-                "Current Staged Preview Diffs:",
+                "Current Pending Changes:",
                 *(
                     f"- {c.id} [{c.status}] {c.op} target={c.target_id}: "
                     f"{c.summary or '(no summary)'}"
-                    for c in project.staged_changes
+                    for c in project.pending_changes
                 ),
             ]
         )
-    if turn_mode == "reconcile" and active_reconciliation is not None:
+    if chat_mode == "reconcile" and active_reconciliation is not None:
         extra_sections.extend(
             [
                 "",
@@ -418,7 +423,7 @@ def build_prompt_envelope(
                 active_reconciliation.markdown,
             ]
         )
-    if turn_mode in ("plan", "grill") and active_plan is not None:
+    if chat_mode in ("plan", "grill") and active_plan is not None:
         extra_sections.extend(
             [
                 "",
@@ -426,7 +431,7 @@ def build_prompt_envelope(
                 active_plan.markdown,
             ]
         )
-    if turn_mode == "execute" and approved_plan is not None:
+    if chat_mode == "execute" and approved_plan is not None:
         extra_sections.extend(
             [
                 "",
@@ -434,8 +439,8 @@ def build_prompt_envelope(
                 approved_plan.markdown,
                 "",
                 "The user approved this plan and clicked Proceed. Execute the approved plan now "
-                "by staging all planned components, hierarchy `parent_id` links, and relation "
-                "edges via the `stage_*` MCP tools.",
+                "by proposing all planned components, hierarchy `parent_id` links, and connection "
+                "edges via the graph MCP tools (`create_node`, `connect_nodes`).",
             ]
         )
 
@@ -495,7 +500,7 @@ class _ManagedSession:
     session_id: str | None = None
     stderr_task: asyncio.Task[None] | None = None
     active_node_id: str | None = None
-    active_entry_id: str | None = None
+    active_message_id: str | None = None
     agent_id: str | None = None
     agent_fingerprint: str | None = None
 
@@ -540,7 +545,7 @@ class SessionManager:
             return True
         return any(
             pid == project_id
-            and (session.active_entry_id is not None or session.active_node_id is not None)
+            and (session.active_message_id is not None or session.active_node_id is not None)
             for (pid, _scope), session in self._sessions.items()
         )
 
@@ -622,18 +627,18 @@ class SessionManager:
         project_id: str,
         scope: str | None,
         raw_questions: list[AskQuestionPayload],
-    ) -> list[QuestionItem]:
+    ) -> list[Question]:
         if not raw_questions:
             raise ValueError("ask_question requires at least one question")
         target = self._find_active_client_slot(project_id, scope)
         if target is None or target.client is None:
-            raise ValueError("No active agent turn to attach clarifying questions")
-        active_entry = target.client.get_active_entry()
-        if active_entry is None:
-            raise ValueError("No active prompt entry for clarifying questions")
+            raise ValueError("No active agent message to attach clarifying questions")
+        active_message = target.client.get_active_message()
+        if active_message is None:
+            raise ValueError("No active chat message for clarifying questions")
 
         items = [
-            QuestionItem(
+            Question(
                 id=f"q-{idx}",
                 question=q.question.strip(),
                 options=[opt.strip() for opt in q.options if opt.strip()],
@@ -648,9 +653,9 @@ class SessionManager:
                 raise ValueError(
                     "Cannot ask clarifying questions outside Plan or Reconciliation mode"
                 )
-            active_entry.questions = [item.model_copy(deep=True) for item in items]
-            for existing in project.prompt_history:
-                if existing.id == active_entry.id:
+            active_message.questions = [item.model_copy(deep=True) for item in items]
+            for existing in project.messages:
+                if existing.id == active_message.id:
                     existing.questions = [item.model_copy(deep=True) for item in items]
                     break
             self.store.save_unlocked(project)
@@ -658,9 +663,9 @@ class SessionManager:
         await self.ws_hub.broadcast(
             project_id,
             {
-                "type": "agent.questions",
-                "nodeId": active_entry.node_id,
-                "entryId": active_entry.id,
+                "type": "chat.questions",
+                "nodeId": active_message.node_id,
+                "messageId": active_message.id,
                 "questions": [item.model_dump(mode="json", by_alias=True) for item in items],
             },
         )
@@ -673,46 +678,46 @@ class SessionManager:
         title: str,
         markdown: str,
         *,
-        entry_override: PromptEntry | None = None,
-    ) -> PlanDocument:
+        message_override: ChatMessage | None = None,
+    ) -> Plan:
         cleaned_title = title.strip()
         cleaned_markdown = markdown.strip()
         if not cleaned_title or not cleaned_markdown:
             raise ValueError("Plan title and markdown cannot be empty")
 
-        active_entry = entry_override
-        if active_entry is None:
+        active_message = message_override
+        if active_message is None:
             target = self._find_active_client_slot(project_id, scope)
             if target is not None and target.client is not None:
-                active_entry = target.client.get_active_entry()
-        if active_entry is None:
-            raise ValueError("No active agent turn to attach plan")
+                active_message = target.client.get_active_message()
+        if active_message is None:
+            raise ValueError("No active chat message to attach plan")
 
         async with self.store.get_lock(project_id):
             project = self.store.load_unlocked(project_id)
             if not project.plan_mode:
                 raise ValueError("Cannot save a plan outside Plan mode")
             prev_version = max(
-                (item.plan.version for item in project.prompt_history if item.plan is not None),
+                (item.plan.version for item in project.messages if item.plan is not None),
                 default=0,
             )
-            plan = PlanDocument(
+            plan = Plan(
                 id=f"plan-{uuid4().hex[:10]}",
                 title=cleaned_title,
                 markdown=cleaned_markdown,
                 version=prev_version + 1,
                 status="draft",
             )
-            for existing in project.prompt_history:
+            for existing in project.messages:
                 if (
-                    existing.id != active_entry.id
+                    existing.id != active_message.id
                     and existing.plan is not None
                     and existing.plan.status == "draft"
                 ):
                     existing.plan.status = "superseded"
-            active_entry.plan = plan.model_copy(deep=True)
-            for existing in project.prompt_history:
-                if existing.id == active_entry.id:
+            active_message.plan = plan.model_copy(deep=True)
+            for existing in project.messages:
+                if existing.id == active_message.id:
                     existing.plan = plan.model_copy(deep=True)
                     break
             project.active_plan_id = plan.id
@@ -722,9 +727,9 @@ class SessionManager:
         await self.ws_hub.broadcast(
             project_id,
             {
-                "type": "agent.plan",
-                "nodeId": active_entry.node_id,
-                "entryId": active_entry.id,
+                "type": "chat.plan",
+                "nodeId": active_message.node_id,
+                "messageId": active_message.id,
                 "plan": plan.model_dump(mode="json", by_alias=True),
                 "activePlanId": plan.id,
             },
@@ -739,21 +744,21 @@ class SessionManager:
         markdown: str,
         *,
         summary: str = "",
-        entry_override: PromptEntry | None = None,
-    ) -> ReconciliationDocument:
+        message_override: ChatMessage | None = None,
+    ) -> Reconciliation:
         cleaned_title = title.strip()
         cleaned_markdown = markdown.strip()
         cleaned_summary = summary.strip()
         if not cleaned_title or not cleaned_markdown:
             raise ValueError("Reconciliation title and markdown cannot be empty")
 
-        active_entry = entry_override
-        if active_entry is None:
+        active_message = message_override
+        if active_message is None:
             target = self._find_active_client_slot(project_id, scope)
             if target is not None and target.client is not None:
-                active_entry = target.client.get_active_entry()
-        if active_entry is None:
-            raise ValueError("No active agent turn to attach reconciliation summary")
+                active_message = target.client.get_active_message()
+        if active_message is None:
+            raise ValueError("No active chat message to attach reconciliation summary")
 
         async with self.store.get_lock(project_id):
             project = self.store.load_unlocked(project_id)
@@ -762,31 +767,33 @@ class SessionManager:
             prev_version = max(
                 (
                     item.reconciliation.version
-                    for item in project.prompt_history
+                    for item in project.messages
                     if item.reconciliation is not None
                 ),
                 default=0,
             )
-            staged_count = sum(1 for c in project.staged_changes if c.status != "rejected")
-            doc = ReconciliationDocument(
+            pending_change_count = sum(
+                1 for c in project.pending_changes if c.status != "rejected"
+            )
+            doc = Reconciliation(
                 id=f"rec-{uuid4().hex[:10]}",
                 title=cleaned_title,
                 summary=cleaned_summary,
                 markdown=cleaned_markdown,
                 version=prev_version + 1,
                 status="pending",
-                staged_change_count=staged_count,
+                pending_change_count=pending_change_count,
             )
-            for existing in project.prompt_history:
+            for existing in project.messages:
                 if (
-                    existing.id != active_entry.id
+                    existing.id != active_message.id
                     and existing.reconciliation is not None
                     and existing.reconciliation.status == "pending"
                 ):
                     existing.reconciliation.status = "superseded"
-            active_entry.reconciliation = doc.model_copy(deep=True)
-            for existing in project.prompt_history:
-                if existing.id == active_entry.id:
+            active_message.reconciliation = doc.model_copy(deep=True)
+            for existing in project.messages:
+                if existing.id == active_message.id:
                     existing.reconciliation = doc.model_copy(deep=True)
                     break
             project.reconciliation_mode = True
@@ -796,9 +803,9 @@ class SessionManager:
         await self.ws_hub.broadcast(
             project_id,
             {
-                "type": "agent.reconciliation",
-                "nodeId": active_entry.node_id,
-                "entryId": active_entry.id,
+                "type": "chat.reconciliation",
+                "nodeId": active_message.node_id,
+                "messageId": active_message.id,
                 "reconciliation": doc.model_dump(mode="json", by_alias=True),
                 "activeReconciliationId": doc.id,
             },
@@ -815,7 +822,7 @@ class SessionManager:
         session.session_id = None
         session.stderr_task = None
         session.active_node_id = None
-        session.active_entry_id = None
+        session.active_message_id = None
         session.agent_id = None
         session.agent_fingerprint = None
 
@@ -912,10 +919,10 @@ class SessionManager:
             await self._reap_session(session)
             raise
 
-    async def _persist_prompt_entry(
+    async def _persist_chat_message(
         self,
         project_id: str,
-        entry: PromptEntry,
+        message: ChatMessage,
         *,
         sync_node_prompt: bool = False,
         save_checkpoint: bool = False,
@@ -923,47 +930,47 @@ class SessionManager:
         async with self.store.get_lock(project_id):
             project = self.store.load_unlocked(project_id)
             if save_checkpoint:
-                self.store.save_prompt_checkpoint_unlocked(project, entry.id)
-            if sync_node_prompt and entry.node_id is not None:
+                self.store.save_message_checkpoint_unlocked(project, message.id)
+            if sync_node_prompt and message.node_id is not None:
                 matched_committed = False
                 for node in project.nodes:
-                    if node.id == entry.node_id:
-                        node.prompt = entry.prompt
+                    if node.id == message.node_id:
+                        node.prompt = message.prompt
                         matched_committed = True
                         break
                 if not matched_committed:
-                    for change in project.staged_changes:
+                    for change in project.pending_changes:
                         if change.status == "rejected" or change.op != "create_node":
                             continue
                         payload_id = change.payload.get("id")
-                        if change.target_id == entry.node_id or payload_id == entry.node_id:
-                            change.payload["prompt"] = entry.prompt
+                        if change.target_id == message.node_id or payload_id == message.node_id:
+                            change.payload["prompt"] = message.prompt
                             break
-            for idx, existing in enumerate(project.prompt_history):
-                if existing.id == entry.id:
-                    project.prompt_history[idx] = entry.model_copy(deep=True)
+            for idx, existing in enumerate(project.messages):
+                if existing.id == message.id:
+                    project.messages[idx] = message.model_copy(deep=True)
                     break
             else:
-                project.prompt_history.append(entry.model_copy(deep=True))
+                project.messages.append(message.model_copy(deep=True))
             return self.store.save_unlocked(project)
 
-    async def _start_prompt_turn_unlocked(
+    async def _start_chat_message_unlocked(
         self,
         project_id: str,
         node_id: str | None,
         cleaned_prompt: str,
         *,
         isolated_session: bool | None = None,
-        answered_entry_id: str | None = None,
+        answered_message_id: str | None = None,
         question_answers: list[QuestionAnswer] | None = None,
-        approved_plan: PlanDocument | None = None,
+        approved_plan: Plan | None = None,
     ) -> tuple[
         Project,
-        PromptEntry,
+        ChatMessage,
         str,
         str,
-        PlanDocument | None,
-        ReconciliationDocument | None,
+        Plan | None,
+        Reconciliation | None,
         list[str],
         set[str],
         bool,
@@ -990,7 +997,7 @@ class SessionManager:
             if approved_plan is not None:
                 commands: list[str] = []
                 body_text = cleaned_prompt
-                turn_mode: TurnMode = "execute"
+                chat_mode: ChatMode = "execute"
                 next_plan_mode = False
                 next_grill_active = False
                 next_reconciliation_mode = False
@@ -998,57 +1005,57 @@ class SessionManager:
                 commands, parsed_body = parse_slash_commands(cleaned_prompt)
                 body_text = parsed_body or cleaned_prompt
                 if "grill-me" in commands:
-                    turn_mode = "grill"
+                    chat_mode = "grill"
                     next_plan_mode = True
                     next_grill_active = True
                     next_reconciliation_mode = False
                 elif "plan" in commands:
-                    turn_mode = "plan"
+                    chat_mode = "plan"
                     next_plan_mode = True
                     next_grill_active = False
                     next_reconciliation_mode = False
                 elif project.plan_mode:
-                    turn_mode = "grill" if project.grill_active else "plan"
+                    chat_mode = "grill" if project.grill_active else "plan"
                     next_plan_mode = True
                     next_grill_active = project.grill_active
                     next_reconciliation_mode = False
                 elif len(project.nodes) > 0:
-                    turn_mode = "reconcile"
+                    chat_mode = "reconcile"
                     next_plan_mode = False
                     next_grill_active = False
                     next_reconciliation_mode = True
                 else:
-                    turn_mode = "execute"
+                    chat_mode = "execute"
                     next_plan_mode = False
                     next_grill_active = False
                     next_reconciliation_mode = False
 
-            answered_target: PromptEntry | None = None
-            if answered_entry_id is not None:
+            answered_target: ChatMessage | None = None
+            if answered_message_id is not None:
                 answered_target = next(
-                    (item for item in project.prompt_history if item.id == answered_entry_id),
+                    (item for item in project.messages if item.id == answered_message_id),
                     None,
                 )
                 if answered_target is None:
                     raise EntityNotFoundError(
-                        f"Question prompt entry '{answered_entry_id}' not found"
+                        f"Question message '{answered_message_id}' not found"
                     )
 
             stored_prompt = "" if approved_plan is not None else cleaned_prompt
-            entry = PromptEntry(
-                id=f"prm-{uuid4().hex[:10]}",
+            chat_message = ChatMessage(
+                id=f"msg-{uuid4().hex[:10]}",
                 node_id=resolved_node_id,
                 session_scope=scope,
                 prompt=stored_prompt,
                 status="running",
                 can_revert=True,
-                mode=turn_mode,
+                mode=chat_mode,
                 commands=commands,
                 agent_id=agent.id,
                 agent_name=agent.name,
             )
 
-            self.store.save_prompt_checkpoint_unlocked(project, entry.id)
+            self.store.save_message_checkpoint_unlocked(project, chat_message.id)
 
             started_fresh_reconciliation = False
             if next_reconciliation_mode:
@@ -1064,48 +1071,51 @@ class SessionManager:
             project.plan_mode = next_plan_mode
             project.grill_active = next_grill_active
             project.reconciliation_mode = next_reconciliation_mode
-            mutated_prior_entry = False
+            mutated_prior_message = False
 
             if approved_plan is not None:
-                for item in project.prompt_history:
+                for item in project.messages:
                     if item.plan is not None and item.plan.id == approved_plan.id:
                         item.plan.status = "approved"
-                        mutated_prior_entry = True
+                        mutated_prior_message = True
                 project.active_plan_id = None
 
             if answered_target is not None and question_answers is not None:
                 answered_target.question_answers = [
                     ans.model_copy(deep=True) for ans in question_answers
                 ]
-                answered_target.answered_by_entry_id = entry.id
-                mutated_prior_entry = True
+                answered_target.answered_by_entry_id = chat_message.id
+                mutated_prior_message = True
 
-            if entry.node_id is not None and entry.prompt:
+            if chat_message.node_id is not None and chat_message.prompt:
                 matched_committed = False
                 for committed_node in project.nodes:
-                    if committed_node.id == entry.node_id:
-                        committed_node.prompt = entry.prompt
+                    if committed_node.id == chat_message.node_id:
+                        committed_node.prompt = chat_message.prompt
                         matched_committed = True
                         break
                 if not matched_committed:
-                    for change in project.staged_changes:
+                    for change in project.pending_changes:
                         if change.status == "rejected" or change.op != "create_node":
                             continue
                         payload_id = change.payload.get("id")
-                        if change.target_id == entry.node_id or payload_id == entry.node_id:
-                            change.payload["prompt"] = entry.prompt
+                        if (
+                            change.target_id == chat_message.node_id
+                            or payload_id == chat_message.node_id
+                        ):
+                            change.payload["prompt"] = chat_message.prompt
                             break
 
-            active_plan_doc: PlanDocument | None = None
+            active_plan_doc: Plan | None = None
             if next_plan_mode and project.active_plan_id:
-                for item in project.prompt_history:
+                for item in project.messages:
                     if item.plan is not None and item.plan.id == project.active_plan_id:
                         active_plan_doc = item.plan.model_copy(deep=True)
                         break
 
-            active_reconciliation_doc: ReconciliationDocument | None = None
+            active_reconciliation_doc: Reconciliation | None = None
             if next_reconciliation_mode and project.active_reconciliation_id:
-                for item in project.prompt_history:
+                for item in project.messages:
                     if (
                         item.reconciliation is not None
                         and item.reconciliation.id == project.active_reconciliation_id
@@ -1115,63 +1125,63 @@ class SessionManager:
 
             consumed_notes = list(project.pending_context_notes)
             project.pending_context_notes = []
-            staged_ids_before = {c.id for c in project.staged_changes}
+            pending_ids_before = {c.id for c in project.pending_changes}
 
-            project.prompt_history.append(entry.model_copy(deep=True))
+            project.messages.append(chat_message.model_copy(deep=True))
             saved_project = self.store.save_unlocked(project)
             return (
                 saved_project,
-                entry,
+                chat_message,
                 scope,
                 body_text,
                 active_plan_doc,
                 active_reconciliation_doc,
                 consumed_notes,
-                staged_ids_before,
+                pending_ids_before,
                 started_fresh_reconciliation,
-                mutated_prior_entry,
+                mutated_prior_message,
             )
 
-    async def run_prompt_turn(
+    async def run_chat_turn(
         self,
         project_id: str,
         node_id: str | None,
         prompt_text: str,
         *,
         isolated_session: bool | None = None,
-        diagram_view: str = "architecture",
-        answered_entry_id: str | None = None,
+        canvas_view: str = "hierarchy",
+        answered_message_id: str | None = None,
         question_answers: list[QuestionAnswer] | None = None,
-        approved_plan: PlanDocument | None = None,
-    ) -> PromptEntry:
+        approved_plan: Plan | None = None,
+    ) -> ChatMessage:
         cleaned_prompt = prompt_text.strip()
         if not cleaned_prompt:
             raise ValueError("Prompt text cannot be empty")
 
         (
             started_project,
-            entry,
+            chat_message,
             scope,
             body_text,
             active_plan_doc,
             active_reconciliation_doc,
             consumed_notes,
-            staged_ids_before,
+            pending_ids_before,
             started_fresh_reconciliation,
-            mutated_prior_entry,
-        ) = await self._start_prompt_turn_unlocked(
+            mutated_prior_message,
+        ) = await self._start_chat_message_unlocked(
             project_id,
             node_id,
             cleaned_prompt,
             isolated_session=isolated_session,
-            answered_entry_id=answered_entry_id,
+            answered_message_id=answered_message_id,
             question_answers=question_answers,
             approved_plan=approved_plan,
         )
-        resolved_node_id = entry.node_id
+        resolved_node_id = chat_message.node_id
         self._active_project_turns[project_id] = self._active_project_turns.get(project_id, 0) + 1
         try:
-            if mutated_prior_entry:
+            if mutated_prior_message:
                 await self.ws_hub.broadcast(
                     project_id,
                     {
@@ -1182,13 +1192,13 @@ class SessionManager:
             await self.ws_hub.broadcast(
                 project_id,
                 {
-                    "type": "agent.turn_started",
-                    "nodeId": entry.node_id,
-                    "entryId": entry.id,
-                    "sessionScope": entry.session_scope,
-                    "prompt": entry.prompt,
-                    "entry": entry.model_dump(mode="json", by_alias=True),
-                    "createdAt": entry.created_at,
+                    "type": "chat.message_started",
+                    "nodeId": chat_message.node_id,
+                    "messageId": chat_message.id,
+                    "sessionScope": chat_message.session_scope,
+                    "prompt": chat_message.prompt,
+                    "message": chat_message.model_dump(mode="json", by_alias=True),
+                    "createdAt": chat_message.created_at,
                     "planMode": started_project.plan_mode,
                     "activePlanId": started_project.active_plan_id,
                     "grillActive": started_project.grill_active,
@@ -1203,8 +1213,8 @@ class SessionManager:
                     fresh_project = await self.store.get_project(project_id)
                     active_agent = await self.agent_store.resolve_agent(fresh_project.agent_id)
                     agent_fingerprint = compute_agent_fingerprint(active_agent)
-                    entry.agent_id = active_agent.id
-                    entry.agent_name = active_agent.name
+                    chat_message.agent_id = active_agent.id
+                    chat_message.agent_name = active_agent.name
                     await self._ensure_session_started(
                         session,
                         agent_id=active_agent.id,
@@ -1226,9 +1236,9 @@ class SessionManager:
                         fresh_project,
                         fresh_node,
                         body_text,
-                        diagram_view=diagram_view,
+                        canvas_view=canvas_view,
                         is_proposed=is_proposed,
-                        turn_mode=entry.mode,
+                        chat_mode=chat_message.mode,
                         active_plan=active_plan_doc,
                         approved_plan=approved_plan,
                         active_reconciliation=active_reconciliation_doc,
@@ -1236,7 +1246,7 @@ class SessionManager:
                         agent=active_agent,
                     )
 
-                    session.active_entry_id = entry.id
+                    session.active_message_id = chat_message.id
                     session.active_node_id = resolved_node_id
                     if scope == "project":
                         if resolved_node_id is not None:
@@ -1244,9 +1254,9 @@ class SessionManager:
                         else:
                             self._active_source_nodes.pop(project_id, None)
                     session.client.begin_turn(
-                        entry,
+                        chat_message,
                         plan_mode=started_project.plan_mode,
-                        turn_mode=entry.mode,
+                        chat_mode=chat_message.mode,
                     )
 
                     response = await session.conn.prompt(
@@ -1256,7 +1266,7 @@ class SessionManager:
                     if getattr(response, "usage", None) is not None:
                         resp_usage = response.usage
                         assert resp_usage is not None
-                        prev = entry.context_usage
+                        prev = chat_message.context_usage
                         used = (
                             prev.used
                             if prev is not None and prev.used > 0
@@ -1272,7 +1282,7 @@ class SessionManager:
                                 else 0.0
                             )
                         )
-                        entry.context_usage = SessionContextUsage(
+                        chat_message.context_usage = ContextUsage(
                             used=used,
                             size=size,
                             percent=percent,
@@ -1288,10 +1298,10 @@ class SessionManager:
                         await self.ws_hub.broadcast(
                             project_id,
                             {
-                                "type": "agent.usage",
-                                "nodeId": entry.node_id,
-                                "entryId": entry.id,
-                                "usage": entry.context_usage.model_dump(
+                                "type": "chat.usage",
+                                "nodeId": chat_message.node_id,
+                                "messageId": chat_message.id,
+                                "usage": chat_message.context_usage.model_dump(
                                     mode="json",
                                     by_alias=True,
                                 ),
@@ -1300,38 +1310,40 @@ class SessionManager:
                     if (
                         response.stop_reason != "cancelled"
                         and started_project.plan_mode
-                        and entry.mode == "plan"
-                        and entry.plan is None
-                        and not entry.questions
+                        and chat_message.mode == "plan"
+                        and chat_message.plan is None
+                        and not chat_message.questions
                     ):
                         is_plan_prose, inferred_title = _looks_like_markdown_plan(
-                            entry.response
+                            chat_message.response
                         )
                         if is_plan_prose:
                             await self.record_plan_saved(
                                 project_id,
                                 scope,
                                 inferred_title or "Architecture Plan",
-                                entry.response,
-                                entry_override=entry,
+                                chat_message.response,
+                                message_override=chat_message,
                             )
                     if (
                         response.stop_reason != "cancelled"
-                        and entry.mode == "reconcile"
-                        and entry.reconciliation is None
-                        and not entry.questions
+                        and chat_message.mode == "reconcile"
+                        and chat_message.reconciliation is None
+                        and not chat_message.questions
                     ):
                         latest_project = await self.store.get_project(project_id)
-                        added_staged = {
-                            c.id for c in latest_project.staged_changes
-                        } - staged_ids_before
-                        active_staged = [
-                            c for c in latest_project.staged_changes if c.status != "rejected"
+                        added_pending = {
+                            c.id for c in latest_project.pending_changes
+                        } - pending_ids_before
+                        active_pending = [
+                            c for c in latest_project.pending_changes if c.status != "rejected"
                         ]
-                        if added_staged or (not started_fresh_reconciliation and active_staged):
+                        if added_pending or (
+                            not started_fresh_reconciliation and active_pending
+                        ):
                             fb_title, fb_summary, fb_md = _build_fallback_reconciliation_content(
-                                active_staged,
-                                entry.response,
+                                active_pending,
+                                chat_message.response,
                             )
                             await self.record_reconciliation_saved(
                                 project_id,
@@ -1339,9 +1351,9 @@ class SessionManager:
                                 fb_title,
                                 fb_md,
                                 summary=fb_summary,
-                                entry_override=entry,
+                                message_override=chat_message,
                             )
-                        elif started_fresh_reconciliation and not active_staged:
+                        elif started_fresh_reconciliation and not active_pending:
                             async with self.store.get_lock(project_id):
                                 clean_project = self.store.load_unlocked(project_id)
                                 stale_baseline = clean_project.reconciliation_baseline_id
@@ -1352,12 +1364,12 @@ class SessionManager:
                                 self.store.unlink_reconciliation_baseline(
                                     project_id, stale_baseline
                                 )
-                            entry.mode = "execute"
-                    entry.status = (
+                            chat_message.mode = "execute"
+                    chat_message.status = (
                         "cancelled" if response.stop_reason == "cancelled" else "completed"
                     )
                 except asyncio.CancelledError:
-                    entry.status = "cancelled"
+                    chat_message.status = "cancelled"
                     if session.conn is not None and session.session_id is not None:
                         with suppress(Exception):
                             await asyncio.wait_for(
@@ -1365,14 +1377,14 @@ class SessionManager:
                                 timeout=_SHUTDOWN_CONN_TIMEOUT,
                             )
                 except Exception as exc:
-                    entry.status = "error"
-                    entry.error = str(exc)
+                    chat_message.status = "error"
+                    chat_message.error = str(exc)
                     if session.process is None or session.process.returncode is not None:
                         await self._reap_session(session)
                 finally:
                     if session.client is not None:
                         session.client.end_turn()
-                    session.active_entry_id = None
+                    session.active_message_id = None
                     session.active_node_id = None
                     if (
                         scope == "project"
@@ -1383,21 +1395,21 @@ class SessionManager:
 
                     persisted_project: Project | None = None
                     with suppress(ProjectNotFoundError, Exception):
-                        persisted_project = await self._persist_prompt_entry(
+                        persisted_project = await self._persist_chat_message(
                             project_id,
-                            entry,
+                            chat_message,
                             sync_node_prompt=True,
                         )
 
                     await self.ws_hub.broadcast(
                         project_id,
                         {
-                            "type": "agent.turn_finished",
-                            "nodeId": entry.node_id,
-                            "entryId": entry.id,
-                            "status": entry.status,
-                            "error": entry.error,
-                            "entry": entry.model_dump(mode="json", by_alias=True),
+                            "type": "chat.message_finished",
+                            "nodeId": chat_message.node_id,
+                            "messageId": chat_message.id,
+                            "status": chat_message.status,
+                            "error": chat_message.error,
+                            "message": chat_message.model_dump(mode="json", by_alias=True),
                             **(
                                 {
                                     "planMode": persisted_project.plan_mode,
@@ -1413,17 +1425,17 @@ class SessionManager:
                             ),
                         },
                     )
-                    if entry.status == "error":
+                    if chat_message.status == "error":
                         await self.ws_hub.broadcast(
                             project_id,
                             {
-                                "type": "agent.error",
-                                "nodeId": entry.node_id,
-                                "entryId": entry.id,
-                                "error": entry.error or "Agent turn failed",
+                                "type": "chat.error",
+                                "nodeId": chat_message.node_id,
+                                "messageId": chat_message.id,
+                                "error": chat_message.error or "Chat message failed",
                             },
                         )
-            return entry
+            return chat_message
         finally:
             remaining = self._active_project_turns.get(project_id, 0) - 1
             if remaining > 0:
@@ -1431,7 +1443,7 @@ class SessionManager:
             else:
                 self._active_project_turns.pop(project_id, None)
 
-    async def handle_prompt_send(self, project_id: str, message: dict[str, Any]) -> None:
+    async def handle_chat_send(self, project_id: str, message: dict[str, Any]) -> None:
         raw_node_id = message.get("nodeId")
         if raw_node_id is None:
             resolved_node_id: str | None = None
@@ -1440,20 +1452,20 @@ class SessionManager:
         else:
             await self.ws_hub.broadcast(
                 project_id,
-                {"type": "agent.error", "error": "prompt.send nodeId must be a string or null"},
+                {"type": "chat.error", "error": "chat.send nodeId must be a string or null"},
             )
             return
 
         prompt_text = message.get("prompt")
         raw_isolated = message.get("isolatedSession")
         isolated = raw_isolated if isinstance(raw_isolated, bool) else None
-        raw_view = message.get("diagramView")
-        diagram_view = "graph" if raw_view == "graph" else "architecture"
+        raw_view = message.get("canvasView")
+        canvas_view = "connections" if raw_view == "connections" else "hierarchy"
 
-        raw_answered_entry_id = message.get("answeredEntryId")
-        answered_entry_id = (
-            raw_answered_entry_id.strip()
-            if isinstance(raw_answered_entry_id, str) and raw_answered_entry_id.strip()
+        raw_answered_id = message.get("answeredEntryId")
+        answered_message_id = (
+            raw_answered_id.strip()
+            if isinstance(raw_answered_id, str) and raw_answered_id.strip()
             else None
         )
         question_answers: list[QuestionAnswer] | None = None
@@ -1462,7 +1474,7 @@ class SessionManager:
             if not isinstance(raw_answers, list):
                 await self.ws_hub.broadcast(
                     project_id,
-                    {"type": "agent.error", "error": "questionAnswers must be a list"},
+                    {"type": "chat.error", "error": "questionAnswers must be a list"},
                 )
                 return
             try:
@@ -1472,7 +1484,7 @@ class SessionManager:
             except Exception as exc:
                 await self.ws_hub.broadcast(
                     project_id,
-                    {"type": "agent.error", "error": f"Invalid questionAnswers: {exc}"},
+                    {"type": "chat.error", "error": f"Invalid questionAnswers: {exc}"},
                 )
                 return
 
@@ -1480,29 +1492,29 @@ class SessionManager:
             await self.ws_hub.broadcast(
                 project_id,
                 {
-                    "type": "agent.error",
+                    "type": "chat.error",
                     "nodeId": resolved_node_id,
-                    "error": "prompt.send requires non-empty prompt text",
+                    "error": "chat.send requires non-empty prompt text",
                 },
             )
             return
 
         async def _runner() -> None:
             try:
-                await self.run_prompt_turn(
+                await self.run_chat_turn(
                     project_id,
                     resolved_node_id,
                     prompt_text,
                     isolated_session=isolated,
-                    diagram_view=diagram_view,
-                    answered_entry_id=answered_entry_id,
+                    canvas_view=canvas_view,
+                    answered_message_id=answered_message_id,
                     question_answers=question_answers,
                 )
             except Exception as exc:
                 await self.ws_hub.broadcast(
                     project_id,
                     {
-                        "type": "agent.error",
+                        "type": "chat.error",
                         "nodeId": resolved_node_id,
                         "error": str(exc),
                     },
@@ -1517,7 +1529,7 @@ class SessionManager:
         if not isinstance(raw_plan_id, str) or not raw_plan_id.strip():
             await self.ws_hub.broadcast(
                 project_id,
-                {"type": "agent.error", "error": "plan.proceed requires a valid planId"},
+                {"type": "chat.error", "error": "plan.proceed requires a valid planId"},
             )
             return
         plan_id = raw_plan_id.strip()
@@ -1526,8 +1538,8 @@ class SessionManager:
             await self.ws_hub.broadcast(
                 project_id,
                 {
-                    "type": "agent.error",
-                    "error": "Cannot proceed while an agent turn is already running",
+                    "type": "chat.error",
+                    "error": "Cannot proceed while a chat message is already running",
                 },
             )
             return
@@ -1540,24 +1552,24 @@ class SessionManager:
         )
         raw_isolated = message.get("isolatedSession")
         isolated = raw_isolated if isinstance(raw_isolated, bool) else None
-        raw_view = message.get("diagramView")
-        diagram_view = "graph" if raw_view == "graph" else "architecture"
+        raw_view = message.get("canvasView")
+        canvas_view = "connections" if raw_view == "connections" else "hierarchy"
 
         try:
             project = await self.store.get_project(project_id)
         except Exception as exc:
-            await self.ws_hub.broadcast(project_id, {"type": "agent.error", "error": str(exc)})
+            await self.ws_hub.broadcast(project_id, {"type": "chat.error", "error": str(exc)})
             return
 
         if not project.plan_mode or project.active_plan_id != plan_id:
             await self.ws_hub.broadcast(
                 project_id,
-                {"type": "agent.error", "error": f"Plan '{plan_id}' is not the active draft plan"},
+                {"type": "chat.error", "error": f"Plan '{plan_id}' is not the active draft plan"},
             )
             return
 
-        target_plan: PlanDocument | None = None
-        for item in project.prompt_history:
+        target_plan: Plan | None = None
+        for item in project.messages:
             if (
                 item.plan is not None
                 and item.plan.id == plan_id
@@ -1568,25 +1580,25 @@ class SessionManager:
         if target_plan is None:
             await self.ws_hub.broadcast(
                 project_id,
-                {"type": "agent.error", "error": f"Active draft plan '{plan_id}' not found"},
+                {"type": "chat.error", "error": f"Active draft plan '{plan_id}' not found"},
             )
             return
 
         async def _runner() -> None:
             try:
-                await self.run_prompt_turn(
+                await self.run_chat_turn(
                     project_id,
                     resolved_node_id,
                     f"Proceed with plan: {target_plan.title}",
                     isolated_session=isolated,
-                    diagram_view=diagram_view,
+                    canvas_view=canvas_view,
                     approved_plan=target_plan,
                 )
             except Exception as exc:
                 await self.ws_hub.broadcast(
                     project_id,
                     {
-                        "type": "agent.error",
+                        "type": "chat.error",
                         "nodeId": resolved_node_id,
                         "error": str(exc),
                     },
@@ -1596,7 +1608,7 @@ class SessionManager:
         self._active_tasks.add(task)
         task.add_done_callback(self._active_tasks.discard)
 
-    async def handle_prompt_cancel(self, project_id: str, message: dict[str, Any]) -> None:
+    async def handle_chat_cancel(self, project_id: str, message: dict[str, Any]) -> None:
         raw_node_id = message.get("nodeId")
         nid = raw_node_id.strip() if isinstance(raw_node_id, str) and raw_node_id.strip() else None
         raw_isolated = message.get("isolatedSession")
@@ -1635,7 +1647,7 @@ class SessionManager:
             key
             for key, session in list(self._sessions.items())
             if session.agent_id == agent_id
-            and session.active_entry_id is None
+            and session.active_message_id is None
             and not session.lock.locked()
         ]
         for key in matching_keys:
@@ -1648,7 +1660,7 @@ class SessionManager:
             key
             for key, session in list(self._sessions.items())
             if key[0] == project_id
-            and session.active_entry_id is None
+            and session.active_message_id is None
             and not session.lock.locked()
         ]
         for key in matching_keys:

@@ -1,37 +1,26 @@
 import type { StoreApi } from "zustand";
-import type {
-  AgentDefinition,
-  AgentEditorSection,
-  CreateAgentInput,
-} from "@/types/agents";
-import type {
-  ApplyStagedResponse,
-  CockpitTab,
-  CreateProjectInput,
-  DiagramViewId,
-  LayoutDirection,
-  LayoutMode,
-  Project,
-  ProjectSummary,
-  QuestionAnswer,
-  StagedStatus,
-  WsClientCommand,
-  WsConnectionStatus,
-} from "@/types/cockpit";
+import type { Agent, AgentEditorSection, CreateAgentInput } from "@/types/agents";
+import type { CanvasView, LayoutDirection, LayoutMode } from "@/types/canvas";
+import type { ApplyChangesResponse, ChangeStatus } from "@/types/changes";
+import type { QuestionAnswer } from "@/types/chat";
+import type { CreateProjectInput, Project, ProjectSummary } from "@/types/project";
+import type { WsClientCommand, WsConnectionStatus } from "@/types/ws";
 
-export interface SendPromptOptions {
+export interface SendMessageOptions {
   answeredEntryId?: string;
   questionAnswers?: QuestionAnswer[];
 }
 
 export type WorkspacePanelId = "left" | "bottom" | "right";
 
+export type SidebarTab = "hierarchy" | "connections" | "changes" | "agents";
+
 interface PanelToggleRequest {
   panel: WorkspacePanelId;
   seq: number;
 }
 
-export interface CockpitState {
+export interface WorkspaceState {
   projects: ProjectSummary[];
   activeProject: Project | null;
   loading: boolean;
@@ -39,32 +28,32 @@ export interface CockpitState {
   wsStatus: WsConnectionStatus;
   selectedNodeId: string | null;
   canvasFocusNodeId: string | null;
-  activeTab: CockpitTab;
+  activeTab: SidebarTab;
   leftPanelOpen: boolean;
   bottomPanelOpen: boolean;
   rightPanelOpen: boolean;
   expandNodePanelsRequestId: number;
-  focusPromptRequestId: number;
+  focusChatRequestId: number;
   panelToggleRequest: PanelToggleRequest | null;
-  diagramView: DiagramViewId;
-  architectureFocusNodeId: string | null;
-  architectureExpandedAll: boolean;
-  flowFocusNodeId: string | null;
-  showFlowArrowheads: boolean;
-  showFlowEdgeLabels: boolean;
-  componentsLayoutMode: LayoutMode;
-  componentsLayoutDirection: LayoutDirection;
-  flowLayoutMode: LayoutMode;
-  flowLayoutDirection: LayoutDirection;
+  canvasView: CanvasView;
+  hierarchyFocusNodeId: string | null;
+  hierarchyExpandedAll: boolean;
+  connectionsFocusNodeId: string | null;
+  showConnectionArrowheads: boolean;
+  showConnectionLabels: boolean;
+  hierarchyLayoutMode: LayoutMode;
+  hierarchyLayoutDirection: LayoutDirection;
+  connectionsLayoutMode: LayoutMode;
+  connectionsLayoutDirection: LayoutDirection;
   runningNodeIds: Record<string, boolean>;
   clearedContextMarkers: Record<string, string>;
-  agents: AgentDefinition[];
+  agents: Agent[];
   agentsLoading: boolean;
   selectedAgentId: string | null;
   selectedAgentSection: AgentEditorSection;
   selectedSkillId: string | null;
   agentEditorOpen: boolean;
-  agentDraft: AgentDefinition | null;
+  agentDraft: Agent | null;
   agentSaving: boolean;
 
   loadAgents: () => Promise<void>;
@@ -74,16 +63,11 @@ export interface CockpitState {
     skillId?: string | null,
   ) => void;
   setAgentEditorOpen: (open: boolean) => void;
-  updateAgentDraft: (
-    updater: (draft: AgentDefinition) => AgentDefinition,
-  ) => void;
+  updateAgentDraft: (updater: (draft: Agent) => Agent) => void;
   saveAgentDraft: () => Promise<boolean>;
   discardAgentDraft: () => void;
-  createAgent: (input: CreateAgentInput) => Promise<AgentDefinition | null>;
-  duplicateAgent: (
-    agentId: string,
-    name?: string,
-  ) => Promise<AgentDefinition | null>;
+  createAgent: (input: CreateAgentInput) => Promise<Agent | null>;
+  duplicateAgent: (agentId: string, name?: string) => Promise<Agent | null>;
   deleteAgent: (agentId: string) => Promise<boolean>;
   resetAgent: (agentId: string) => Promise<boolean>;
   setProjectAgent: (agentId: string) => Promise<boolean>;
@@ -94,11 +78,11 @@ export interface CockpitState {
   createProject: (input?: CreateProjectInput) => Promise<Project | null>;
   deleteProject: (projectId: string) => Promise<void>;
   toggleCollapseNode: (nodeId: string) => Promise<void>;
-  sendPrompt: (
+  sendMessage: (
     nodeId: string | null,
     prompt: string,
     isolatedSession?: boolean,
-    options?: SendPromptOptions,
+    options?: SendMessageOptions,
   ) => boolean;
   proceedWithPlan: (
     planId: string,
@@ -108,48 +92,46 @@ export interface CockpitState {
   exitPlanMode: () => Promise<boolean>;
   applyReconciliation: (reconciliationId: string) => Promise<boolean>;
   revertReconciliation: (reconciliationId: string) => Promise<boolean>;
-  cancelPrompt: (nodeId?: string | null, isolatedSession?: boolean) => boolean;
-  revertPrompt: (entryId: string) => Promise<boolean>;
+  cancelMessage: (nodeId?: string | null, isolatedSession?: boolean) => boolean;
+  revertMessage: (messageId: string) => Promise<boolean>;
   clearNodeContext: (nodeId: string) => Promise<boolean>;
-  setStagedStatus: (changeId: string, status: StagedStatus) => Promise<void>;
-  setStagedChangesStatus: (
+  setChangeStatus: (changeId: string, status: ChangeStatus) => Promise<void>;
+  setChangesStatus: (
     changeIds: string[],
-    status: StagedStatus,
+    status: ChangeStatus,
   ) => Promise<void>;
-  acceptStagedChange: (changeId: string) => Promise<ApplyStagedResponse | null>;
-  acceptStagedChanges: (
-    changeIds: string[],
-  ) => Promise<ApplyStagedResponse | null>;
-  applyStaged: () => Promise<ApplyStagedResponse | null>;
-  discardStaged: () => Promise<void>;
+  acceptChange: (changeId: string) => Promise<ApplyChangesResponse | null>;
+  acceptChanges: (changeIds: string[]) => Promise<ApplyChangesResponse | null>;
+  applyChanges: () => Promise<ApplyChangesResponse | null>;
+  discardChanges: () => Promise<void>;
   setSelectedNodeId: (
     nodeId: string | null,
     options?: { focusCanvas?: boolean },
   ) => void;
-  setActiveTab: (tab: CockpitTab) => void;
+  setActiveTab: (tab: SidebarTab) => void;
   setLeftPanelOpen: (open: boolean) => void;
   setBottomPanelOpen: (open: boolean) => void;
   setRightPanelOpen: (open: boolean) => void;
   requestExpandNodePanels: () => void;
-  requestFocusPrompt: () => void;
+  requestFocusChat: () => void;
   requestTogglePanel: (panel: WorkspacePanelId) => void;
-  setDiagramView: (view: DiagramViewId) => void;
-  setArchitectureFocusNodeId: (nodeId: string | null) => void;
-  setArchitectureExpandedAll: (expanded: boolean) => void;
-  setFlowFocusNodeId: (nodeId: string | null) => void;
-  setShowFlowArrowheads: (show: boolean) => void;
-  setShowFlowEdgeLabels: (show: boolean) => void;
-  setComponentsLayoutMode: (mode: LayoutMode) => void;
-  setComponentsLayoutDirection: (direction: LayoutDirection) => void;
-  setFlowLayoutMode: (mode: LayoutMode) => void;
-  setFlowLayoutDirection: (direction: LayoutDirection) => void;
+  setCanvasView: (view: CanvasView) => void;
+  setHierarchyFocusNodeId: (nodeId: string | null) => void;
+  setHierarchyExpandedAll: (expanded: boolean) => void;
+  setConnectionsFocusNodeId: (nodeId: string | null) => void;
+  setShowConnectionArrowheads: (show: boolean) => void;
+  setShowConnectionLabels: (show: boolean) => void;
+  setHierarchyLayoutMode: (mode: LayoutMode) => void;
+  setHierarchyLayoutDirection: (direction: LayoutDirection) => void;
+  setConnectionsLayoutMode: (mode: LayoutMode) => void;
+  setConnectionsLayoutDirection: (direction: LayoutDirection) => void;
   clearError: () => void;
   disconnect: () => void;
 }
 
-export type CockpitSet = StoreApi<CockpitState>["setState"];
+export type WorkspaceSet = StoreApi<WorkspaceState>["setState"];
 
-export type CockpitGet = StoreApi<CockpitState>["getState"];
+export type WorkspaceGet = StoreApi<WorkspaceState>["getState"];
 
 export interface StoreSocketBridge {
   attachProjectSocket: (projectId: string, epoch: number) => void;

@@ -8,11 +8,11 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { extractResponsePreview } from "@/lib/inspector";
-import type { ReconciliationDocument } from "@/types/cockpit";
+import { extractResponsePreview } from "@/lib/chat";
+import type { Reconciliation } from "@/types/chat";
 
-interface ReconciliationSummaryCardProps {
-  reconciliation: ReconciliationDocument;
+interface ReconciliationCardProps {
+  reconciliation: Reconciliation;
   activeReconciliationId: string | null;
   canReconcile: boolean;
   isBusy: boolean;
@@ -21,8 +21,8 @@ interface ReconciliationSummaryCardProps {
   onRevert: (reconciliationId: string) => void;
 }
 
-export const ReconciliationSummaryCard = memo(
-  function ReconciliationSummaryCard({
+export const ReconciliationCard = memo(
+  function ReconciliationCard({
     reconciliation,
     activeReconciliationId,
     canReconcile,
@@ -30,7 +30,7 @@ export const ReconciliationSummaryCard = memo(
     onExpand,
     onApply,
     onRevert,
-  }: ReconciliationSummaryCardProps) {
+  }: ReconciliationCardProps) {
     const preview = useMemo(
       () => extractResponsePreview(reconciliation.markdown),
       [reconciliation.markdown],

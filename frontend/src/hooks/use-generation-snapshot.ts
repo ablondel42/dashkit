@@ -3,35 +3,36 @@ import type { RefObject } from "react";
 import {
   GENERATION_BURST_COALESCE_MS,
   GENERATION_WAVE_INTERVAL_MS,
-} from "@/constants/layout";
-import type { DiagramViewId, StagedChange } from "@/types/cockpit";
+} from "@/constants/canvas";
+import type { CanvasView } from "@/types/canvas";
+import type { PendingChange } from "@/types/changes";
 
 interface UseGenerationSnapshotOptions {
   activeProjectId: string | null;
-  diagramView: DiagramViewId;
-  architectureFocusNodeId: string | null;
-  projectStaged: StagedChange[] | undefined;
+  canvasView: CanvasView;
+  hierarchyFocusNodeId: string | null;
+  projectStaged: PendingChange[] | undefined;
   runningNodeIds: Record<string, boolean>;
 }
 
 export function useGenerationSnapshot({
   activeProjectId,
-  diagramView,
-  architectureFocusNodeId,
+  canvasView,
+  hierarchyFocusNodeId,
   projectStaged,
   runningNodeIds,
 }: UseGenerationSnapshotOptions): {
-  effectiveStaged: StagedChange[] | undefined;
+  effectiveStaged: PendingChange[] | undefined;
   isGeneratingRef: RefObject<boolean>;
   pendingFinalGenerationWaveRef: RefObject<boolean>;
 } {
   const isGenerating = Object.values(runningNodeIds).some(Boolean);
-  const stagedScope = `${activeProjectId ?? ""}:${diagramView}:${architectureFocusNodeId ?? "__root__"}`;
+  const stagedScope = `${activeProjectId ?? ""}:${canvasView}:${hierarchyFocusNodeId ?? "__root__"}`;
 
   const [generationSnapshot, setGenerationSnapshot] = useState<{
     scope: string;
     isGenerating: boolean;
-    staged: StagedChange[] | undefined;
+    staged: PendingChange[] | undefined;
   }>({
     scope: stagedScope,
     isGenerating: false,

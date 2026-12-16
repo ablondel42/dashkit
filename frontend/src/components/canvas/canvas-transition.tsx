@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import type { RefObject } from "react";
 import { useReactFlow } from "@xyflow/react";
-import { CockpitNodeCardContent } from "@/components/canvas/cockpit-node-card-content";
+import { CanvasNodeCard } from "@/components/canvas/canvas-node-card";
 import { DashedNodeBorder } from "@/components/canvas/dashed-node-border";
 import {
   ANCESTOR_NODE_HEIGHT,
@@ -10,27 +10,27 @@ import {
   DEFAULT_NODE_WIDTH,
   ROOT_NODE_HEIGHT,
   ROOT_NODE_WIDTH,
-} from "@/constants/layout";
-import { evaluateArchTransitionFrame } from "@/lib/canvas/arch-transition";
+} from "@/constants/canvas";
+import { evaluateHierarchyTransitionFrame } from "@/lib/canvas/hierarchy-transition";
 import type {
-  ArchTransitionFrame,
-  ArchTransitionPlan,
-} from "@/lib/canvas/arch-transition";
+  HierarchyTransitionFrame,
+  HierarchyTransitionPlan,
+} from "@/lib/canvas/hierarchy-transition";
 import {
-  getCockpitCardFrameClasses,
-  getCockpitGhostBorderStrokeClass,
+  getCanvasCardFrameClasses,
+  getCanvasChangeBorderStrokeClass,
   getDashedNodeBorderClassName,
 } from "@/lib/canvas/focus";
 import { cn } from "@/lib/utils";
-import type { CockpitFlowNode } from "@/types/canvas";
+import type { CanvasNode } from "@/types/canvas";
 
 interface CanvasTransitionProps {
-  plan: ArchTransitionPlan;
+  plan: HierarchyTransitionPlan;
   latestFrameRef: RefObject<{
-    plan: ArchTransitionPlan;
-    frame: ArchTransitionFrame;
+    plan: HierarchyTransitionPlan;
+    frame: HierarchyTransitionFrame;
   } | null>;
-  onComplete: (plan: ArchTransitionPlan) => void;
+  onComplete: (plan: HierarchyTransitionPlan) => void;
 }
 
 interface EdgeDomRefs {
@@ -49,16 +49,16 @@ interface NodeDomRefs {
 }
 
 function resolveItemFrameClass(
-  node: CockpitFlowNode | null,
+  node: CanvasNode | null,
   fallback: string,
 ): string {
   if (!node) return fallback;
   const {
     node: graphNode,
     isFocusedSubtreeRoot = false,
-    isFlowFocusCenter = false,
+    isConnectionsFocusCenter = false,
     isAncestor = false,
-    ghostState,
+    changeState,
     highlighted = false,
     selectionHighlighted = false,
     isFocusTarget = false,
@@ -66,28 +66,28 @@ function resolveItemFrameClass(
   const isRootCard =
     (!isAncestor && !graphNode.parentId) || isFocusedSubtreeRoot;
   return cn(
-    getCockpitCardFrameClasses({
+    getCanvasCardFrameClasses({
       isRootCard,
-      isFlowFocusCenter,
+      isConnectionsFocusCenter,
       isAncestor,
       selected: Boolean(node.selected),
       isFocusTarget,
       selectionHighlighted,
       highlighted,
-      ghostState,
+      changeState,
     }),
     "text-base transition-colors duration-300",
   );
 }
 
 function resolveItemBorderStrokeClass(
-  node: CockpitFlowNode | null,
+  node: CanvasNode | null,
 ): string | null {
   if (!node) return null;
-  return getCockpitGhostBorderStrokeClass(node.data.ghostState);
+  return getCanvasChangeBorderStrokeClass(node.data.changeState);
 }
 
-function resolveCardInteriorSize(node: CockpitFlowNode): {
+function resolveCardInteriorSize(node: CanvasNode): {
   width: number;
   height: number;
 } {
@@ -106,27 +106,27 @@ function resolveCardInteriorSize(node: CockpitFlowNode): {
   };
 }
 
-function renderCardReadOnlyContent(node: CockpitFlowNode) {
+function renderCardReadOnlyContent(node: CanvasNode) {
   const {
     node: graphNode,
     isFocusedSubtreeRoot = false,
     isAncestor = false,
     directChildCount = 0,
     isRunning = false,
-    ghostState,
+    changeState,
   } = node.data;
   const isTopRoot = !graphNode.parentId;
   const isRootCard = (!isAncestor && isTopRoot) || isFocusedSubtreeRoot;
   const showCountBadge = directChildCount > 0;
 
   return (
-    <CockpitNodeCardContent
+    <CanvasNodeCard
       node={graphNode}
       isRootCard={isRootCard}
       isTopRoot={isTopRoot}
       compactHeaderOnly={isAncestor}
       isRunning={isRunning}
-      ghostState={ghostState}
+      changeState={changeState}
       headerActions={
         showCountBadge ? (
           <span className="inline-flex h-5 items-center rounded-md border border-border bg-muted/70 px-1.5 text-[10px] font-medium tabular-nums text-muted-foreground">
@@ -178,7 +178,7 @@ export function CanvasTransition({
     let cancelled = false;
     const startTime = performance.now();
 
-    const applyFrame = (frame: ArchTransitionFrame) => {
+    const applyFrame = (frame: HierarchyTransitionFrame) => {
       const worldEl = worldRef.current;
       if (worldEl) {
         worldEl.style.transform = `translate3d(${frame.viewport.x}px, ${frame.viewport.y}px, 0) scale(${frame.viewport.zoom})`;
@@ -244,14 +244,14 @@ export function CanvasTransition({
       }
     };
 
-    const initialFrame = evaluateArchTransitionFrame(plan, 0);
+    const initialFrame = evaluateHierarchyTransitionFrame(plan, 0);
     latestFrameRef.current = { plan, frame: initialFrame };
     applyFrame(initialFrame);
 
     const tick = (now: number) => {
       if (cancelled) return;
       const elapsed = now - startTime;
-      const frame = evaluateArchTransitionFrame(plan, elapsed);
+      const frame = evaluateHierarchyTransitionFrame(plan, elapsed);
       latestFrameRef.current = { plan, frame };
       applyFrame(frame);
 

@@ -1,13 +1,14 @@
-import { GRAPH_DASH_ARRAY, GRAPH_STROKE_WIDTH } from "@/constants/layout";
+import { GRAPH_DASH_ARRAY, GRAPH_STROKE_WIDTH } from "@/constants/canvas";
 import { cn } from "@/lib/utils";
 import type {
   CanvasFocusState,
   CanvasLayoutState,
-  CockpitCanvasNode,
-  CockpitFlowEdge,
+  CanvasNode,
+  CanvasEdge,
   FocusNeighborhood,
 } from "@/types/canvas";
-import type { CockpitEdgeData, GhostDiffKind } from "@/types/cockpit";
+import type { CanvasEdgeData } from "@/types/canvas";
+import type { ChangeKind } from "@/types/changes";
 
 export interface EdgeVisualStyle {
   stroke: string;
@@ -16,14 +17,14 @@ export interface EdgeVisualStyle {
   opacity: number;
 }
 
-export function resolveRoutedEdgeStyle(
-  data: CockpitEdgeData | undefined,
+export function resolveCanvasEdgeStyle(
+  data: CanvasEdgeData | undefined,
 ): EdgeVisualStyle {
   const isSelectionFocused = Boolean(data?.selectionHighlighted);
   const isHoverFocused = Boolean(data?.highlighted);
   const isFocused = isSelectionFocused || isHoverFocused;
   const isHierarchy = data?.edge.kind === "hierarchy";
-  const ghostState = data?.ghostState ?? null;
+  const changeState = data?.changeState ?? null;
 
   let stroke = isFocused
     ? isHierarchy
@@ -46,11 +47,11 @@ export function resolveRoutedEdgeStyle(
         ? 0.42
         : 0.82;
 
-  if (ghostState === "proposed") {
+  if (changeState === "added") {
     stroke = "#10b981";
     strokeDasharray = GRAPH_DASH_ARRAY;
     opacity = 1;
-  } else if (ghostState === "deleted") {
+  } else if (changeState === "deleted") {
     stroke = "var(--destructive)";
     strokeDasharray = GRAPH_DASH_ARRAY;
     opacity = 0.55;
@@ -59,12 +60,12 @@ export function resolveRoutedEdgeStyle(
   return { stroke, strokeDasharray, strokeWidth, opacity };
 }
 
-export function getCockpitGhostBorderStrokeClass(
-  ghostState: GhostDiffKind | null,
+export function getCanvasChangeBorderStrokeClass(
+  changeState: ChangeKind | null,
 ): string | null {
-  if (ghostState === "proposed") return "stroke-emerald-500/80";
-  if (ghostState === "modified") return "stroke-amber-500/80";
-  if (ghostState === "deleted") return "stroke-destructive/80";
+  if (changeState === "added") return "stroke-emerald-500/80";
+  if (changeState === "modified") return "stroke-amber-500/80";
+  if (changeState === "deleted") return "stroke-destructive/80";
   return null;
 }
 
@@ -77,56 +78,56 @@ export function getDashedNodeBorderClassName(
   );
 }
 
-export function getCockpitCardFrameClasses(options: {
+export function getCanvasCardFrameClasses(options: {
   isRootCard: boolean;
-  isFlowFocusCenter?: boolean;
+  isConnectionsFocusCenter?: boolean;
   isAncestor: boolean;
   selected: boolean;
   isFocusTarget: boolean;
   selectionHighlighted: boolean;
   highlighted: boolean;
-  ghostState: GhostDiffKind | null;
+  changeState: ChangeKind | null;
 }): string {
   const {
     isRootCard,
-    isFlowFocusCenter = false,
+    isConnectionsFocusCenter = false,
     isAncestor,
     selected,
     isFocusTarget,
     selectionHighlighted,
     highlighted,
-    ghostState,
+    changeState,
   } = options;
 
   return cn(
     "flex select-none flex-col rounded-lg border border-border bg-card text-card-foreground shadow-xs ring-0 outline-none transition-[color,background-color,border-color,box-shadow,opacity] hover:ring-0",
-    (isRootCard || isFlowFocusCenter) &&
+    (isRootCard || isConnectionsFocusCenter) &&
       !selected &&
       !isFocusTarget &&
       !selectionHighlighted &&
-      !ghostState &&
+      !changeState &&
       "border-primary/30 shadow-sm",
-    ghostState === "proposed" &&
+    changeState === "added" &&
       "border-transparent bg-emerald-500/5 in-[.selected]:border-transparent",
-    ghostState === "modified" &&
+    changeState === "modified" &&
       "border-transparent in-[.selected]:border-transparent",
-    ghostState === "deleted" &&
+    changeState === "deleted" &&
       "border-transparent bg-destructive/5 opacity-65 in-[.selected]:border-transparent",
     highlighted &&
       !isFocusTarget &&
       !selected &&
       !selectionHighlighted &&
-      !ghostState &&
+      !changeState &&
       "border-foreground/25 shadow-xs",
     isFocusTarget &&
       !selected &&
-      !ghostState &&
+      !changeState &&
       "border-foreground/40 shadow-sm",
     selected &&
-      !ghostState &&
+      !changeState &&
       "border-foreground/85 in-[.selected]:border-foreground/85 shadow-md in-[.selected]:shadow-md",
     selected &&
-      (ghostState === "proposed" || ghostState === "modified") &&
+      (changeState === "added" || changeState === "modified") &&
       "shadow-sm",
     isAncestor &&
       !selected &&
@@ -147,7 +148,7 @@ export function createEmptyFocusNeighborhood(): FocusNeighborhood {
 
 function collectUpstreamHierarchyPath(
   startNodeId: string,
-  edges: CockpitFlowEdge[],
+  edges: CanvasEdge[],
   highlightedNodeIds: Set<string>,
   highlightedEdgeIds: Set<string>,
 ): void {
@@ -213,20 +214,20 @@ export function collectNodeFocusNeighborhood(
 }
 
 export function decorateDisplayNodes(
-  nodes: CockpitCanvasNode[],
+  nodes: CanvasNode[],
   options: {
     selectedNodeId: string | null;
     runningNodeIds: Record<string, boolean>;
     focusState: CanvasFocusState;
-    isArchEntranceReady: boolean;
+    isHierarchyEntranceReady: boolean;
     settledNodeIds?: ReadonlySet<string>;
   },
-): CockpitCanvasNode[] {
+): CanvasNode[] {
   const {
     selectedNodeId,
     runningNodeIds,
     focusState,
-    isArchEntranceReady,
+    isHierarchyEntranceReady,
     settledNodeIds,
   } = options;
 
@@ -246,7 +247,7 @@ export function decorateDisplayNodes(
       Boolean(node.data.isFocusTarget) === isFocusTarget &&
       Boolean(node.data.selectionHighlighted) === selectionHighlighted &&
       Boolean(node.data.suppressEntrance) === suppressEntrance &&
-      node.data.entranceReady === isArchEntranceReady
+      node.data.entranceReady === isHierarchyEntranceReady
     ) {
       return node;
     }
@@ -255,7 +256,7 @@ export function decorateDisplayNodes(
       selected: isSelected,
       data: {
         ...node.data,
-        entranceReady: isArchEntranceReady,
+        entranceReady: isHierarchyEntranceReady,
         suppressEntrance,
         isRunning,
         highlighted,
@@ -266,52 +267,52 @@ export function decorateDisplayNodes(
   });
 }
 
-export interface ExplorerFocusPlan {
-  architectureFocusNodeId: string | null;
+export interface NodeTreeFocusPlan {
+  hierarchyFocusNodeId: string | null;
   selectedNodeId: string | null;
   focusCanvas: boolean;
 }
 
-export function resolveExplorerFocusPlan(
+export function resolveNodeTreeFocusPlan(
   node: { id: string; parentId: string | null },
   hasChildren: boolean,
   isExpanding: boolean,
-): ExplorerFocusPlan {
+): NodeTreeFocusPlan {
   if (!node.parentId) {
     return {
-      architectureFocusNodeId: null,
+      hierarchyFocusNodeId: null,
       selectedNodeId: null,
       focusCanvas: false,
     };
   }
-  const architectureFocusNodeId = hasChildren
+  const hierarchyFocusNodeId = hasChildren
     ? isExpanding
       ? node.id
       : node.parentId
     : node.parentId;
   return {
-    architectureFocusNodeId,
+    hierarchyFocusNodeId,
     selectedNodeId: node.id,
     focusCanvas: true,
   };
 }
 
 export function decorateDisplayEdges(
-  edges: CockpitFlowEdge[],
+  edges: CanvasEdge[],
   options: {
     focusState: CanvasFocusState;
-    isArchEntranceReady: boolean;
+    isHierarchyEntranceReady: boolean;
     settledEdgeIds?: ReadonlySet<string>;
-    showFlowArrowheads?: boolean;
-    showFlowEdgeLabels?: boolean;
+    showConnectionArrowheads?: boolean;
+    showConnectionLabels?: boolean;
   },
-): CockpitFlowEdge[] {
+): CanvasEdge[] {
   const {
     focusState,
-    isArchEntranceReady,
+    isHierarchyEntranceReady,
     settledEdgeIds,
-    showFlowArrowheads = false,
-    showFlowEdgeLabels = false,
+    showConnectionArrowheads = false,
+    showConnectionLabels = false,
   } = options;
 
   return edges.map((edge) => {
@@ -320,9 +321,9 @@ export function decorateDisplayEdges(
       edge.id,
     );
     const suppressEntrance = Boolean(settledEdgeIds?.has(edge.id));
-    const isFlowEdge = edge.data?.edge.kind === "relation";
-    const showArrowhead = isFlowEdge && showFlowArrowheads;
-    const showLabel = isFlowEdge && showFlowEdgeLabels;
+    const isFlowEdge = edge.data?.edge.kind === "connection";
+    const showArrowhead = isFlowEdge && showConnectionArrowheads;
+    const showLabel = isFlowEdge && showConnectionLabels;
     const nextZIndex = selectionHighlighted ? 6 : highlighted ? 5 : 0;
 
     if (
@@ -332,7 +333,7 @@ export function decorateDisplayEdges(
       Boolean(edge.data.suppressEntrance) === suppressEntrance &&
       Boolean(edge.data.showArrowhead) === showArrowhead &&
       Boolean(edge.data.showLabel) === showLabel &&
-      edge.data.entranceReady === isArchEntranceReady &&
+      edge.data.entranceReady === isHierarchyEntranceReady &&
       (edge.zIndex ?? 0) === nextZIndex
     ) {
       return edge;
@@ -344,7 +345,7 @@ export function decorateDisplayEdges(
       data: edge.data
         ? {
             ...edge.data,
-            entranceReady: isArchEntranceReady,
+            entranceReady: isHierarchyEntranceReady,
             suppressEntrance,
             highlighted,
             selectionHighlighted,

@@ -1,12 +1,12 @@
 import { useEffect } from "react";
+import { AppBar } from "@/components/layout/app-bar";
 import { Workspace } from "@/components/layout/workspace";
-import { ProjectHeader } from "@/components/layout/project-header";
-import { useCockpitStore } from "@/store/useCockpitStore";
+import { useWorkspaceStore } from "@/store/use-workspace-store";
 
 export default function App() {
-  const loadProjects = useCockpitStore((state) => state.loadProjects);
-  const loadAgents = useCockpitStore((state) => state.loadAgents);
-  const disconnect = useCockpitStore((state) => state.disconnect);
+  const loadProjects = useWorkspaceStore((state) => state.loadProjects);
+  const loadAgents = useWorkspaceStore((state) => state.loadAgents);
+  const disconnect = useWorkspaceStore((state) => state.disconnect);
 
   useEffect(() => {
     void loadProjects();
@@ -18,7 +18,7 @@ export default function App() {
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
-      <ProjectHeader />
+      <AppBar />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <Workspace />

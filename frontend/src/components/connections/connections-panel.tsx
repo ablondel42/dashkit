@@ -1,18 +1,18 @@
 import { useMemo, useState } from "react";
 import { GraphPath } from "lucide-react";
 import { HoverScrollArea } from "@/components/layout/hover-scroll-area";
-import { ConnectionChainRow } from "@/components/connections/connection-chain-row";
-import { ConnectionListGroup } from "@/components/connections/connection-list-group";
+import { ConnectionRow } from "@/components/connections/connection-row";
+import { ConnectionGroup } from "@/components/connections/connection-group";
 import { Badge } from "@/components/ui/badge";
 import { useSelectedNode } from "@/hooks/use-selected-node";
-import { buildConnectionGraphIndex } from "@/lib/connection-chains";
-import type { ConnectionGraphIndex } from "@/lib/connection-chains";
-import { useCockpitStore } from "@/store/useCockpitStore";
-import type { GraphNode } from "@/types/cockpit";
+import { buildConnectionIndex } from "@/lib/connections";
+import type { ConnectionIndex } from "@/lib/connections";
+import { useWorkspaceStore } from "@/store/use-workspace-store";
+import type { GraphNode } from "@/types/project";
 
 interface ConnectionsPanelBodyProps {
   node: GraphNode;
-  connectionIndex: ConnectionGraphIndex;
+  connectionIndex: ConnectionIndex;
   onSelectNode: (nodeId: string) => void;
 }
 
@@ -53,7 +53,7 @@ function ConnectionsPanelBody({
             </div>
           ) : (
             <div className="space-y-4">
-              <ConnectionListGroup
+              <ConnectionGroup
                 direction="outgoing"
                 selectedNodeId={node.id}
                 edges={outgoingFlow}
@@ -62,7 +62,7 @@ function ConnectionsPanelBody({
                 onOpenChange={setOutgoingOpen}
                 onSelectNode={onSelectNode}
               />
-              <ConnectionListGroup
+              <ConnectionGroup
                 direction="incoming"
                 selectedNodeId={node.id}
                 edges={incomingFlow}
@@ -83,7 +83,7 @@ function AllConnectionsPanelBody({
   connectionIndex,
   onSelectNode,
 }: {
-  connectionIndex: ConnectionGraphIndex;
+  connectionIndex: ConnectionIndex;
   onSelectNode: (nodeId: string) => void;
 }) {
   const edges = connectionIndex.allEdges;
@@ -111,7 +111,7 @@ function AllConnectionsPanelBody({
           ) : (
             <div className="space-y-0.5">
               {edges.map((edge) => (
-                <ConnectionChainRow
+                <ConnectionRow
                   key={edge.id}
                   direction="outgoing"
                   selectedNodeId={edge.source}
@@ -129,30 +129,30 @@ function AllConnectionsPanelBody({
 }
 
 export function ConnectionsPanel() {
-  const activeProjectId = useCockpitStore(
+  const activeProjectId = useWorkspaceStore(
     (state) => state.activeProject?.id ?? null,
   );
-  const flowFocusNodeId = useCockpitStore((state) => state.flowFocusNodeId);
-  const setSelectedNodeId = useCockpitStore((state) => state.setSelectedNodeId);
-  const setFlowFocusNodeId = useCockpitStore(
-    (state) => state.setFlowFocusNodeId,
+  const connectionsFocusNodeId = useWorkspaceStore((state) => state.connectionsFocusNodeId);
+  const setSelectedNodeId = useWorkspaceStore((state) => state.setSelectedNodeId);
+  const setConnectionsFocusNodeId = useWorkspaceStore(
+    (state) => state.setConnectionsFocusNodeId,
   );
-  const { preview } = useSelectedNode();
+  const { projected } = useSelectedNode();
 
-  const previewNodes = useMemo(() => preview?.nodes ?? [], [preview]);
-  const previewEdges = useMemo(() => preview?.edges ?? [], [preview]);
+  const previewNodes = useMemo(() => projected?.nodes ?? [], [projected]);
+  const previewEdges = useMemo(() => projected?.edges ?? [], [projected]);
 
   const connectionIndex = useMemo(
-    () => buildConnectionGraphIndex(previewNodes, previewEdges),
+    () => buildConnectionIndex(previewNodes, previewEdges),
     [previewNodes, previewEdges],
   );
 
   const flowFocusNode = useMemo(
     () =>
-      flowFocusNodeId
-        ? (previewNodes.find((item) => item.id === flowFocusNodeId) ?? null)
+      connectionsFocusNodeId
+        ? (previewNodes.find((item) => item.id === connectionsFocusNodeId) ?? null)
         : null,
-    [flowFocusNodeId, previewNodes],
+    [connectionsFocusNodeId, previewNodes],
   );
 
   const handleSelectNode = (nodeId: string): void => {
@@ -161,7 +161,7 @@ export function ConnectionsPanel() {
       (connectionIndex.outgoing.get(nodeId)?.length ?? 0) > 0 ||
       (connectionIndex.incoming.get(nodeId)?.length ?? 0) > 0;
     if (hasFlowEdges) {
-      setFlowFocusNodeId(nodeId);
+      setConnectionsFocusNodeId(nodeId);
     }
   };
 

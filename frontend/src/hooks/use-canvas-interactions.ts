@@ -1,52 +1,53 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { NodeMouseHandler, OnSelectionChangeParams } from "@xyflow/react";
-import { hasNodeDoubleClickAction } from "@/lib/canvas/graph-builders";
-import { useCockpitStore } from "@/store/useCockpitStore";
-import type { CockpitCanvasNode } from "@/types/canvas";
-import type { CockpitTab, DiagramViewId } from "@/types/cockpit";
-import type { ArchitectureBreadcrumb } from "@/types/layout";
+import { hasNodeDoubleClickAction } from "@/lib/canvas/builders";
+import { useWorkspaceStore } from "@/store/use-workspace-store";
+import type { CanvasNode } from "@/types/canvas";
+import type { CanvasView } from "@/types/canvas";
+import type { SidebarTab } from "@/types/store";
+import type { HierarchyBreadcrumb } from "@/types/canvas";
 
 interface UseCanvasInteractionsOptions {
   canvasScopeKey: string;
-  diagramView: DiagramViewId;
+  canvasView: CanvasView;
   activeProjectId: string | null;
   layoutProjectId: string | null;
-  breadcrumbs: ArchitectureBreadcrumb[];
+  breadcrumbs: HierarchyBreadcrumb[];
   setSelectedNodeId: (
     nodeId: string | null,
     options?: { focusCanvas?: boolean },
   ) => void;
-  setArchitectureFocusNodeId: (nodeId: string | null) => void;
-  architectureExpandedAll: boolean;
-  setArchitectureExpandedAll: (expanded: boolean) => void;
-  flowFocusNodeId: string | null;
-  setFlowFocusNodeId: (nodeId: string | null) => void;
-  setActiveTab: (tab: CockpitTab) => void;
+  setHierarchyFocusNodeId: (nodeId: string | null) => void;
+  hierarchyExpandedAll: boolean;
+  setHierarchyExpandedAll: (expanded: boolean) => void;
+  connectionsFocusNodeId: string | null;
+  setConnectionsFocusNodeId: (nodeId: string | null) => void;
+  setActiveTab: (tab: SidebarTab) => void;
   requestExpandNodePanels: () => void;
 }
 
 export function useCanvasInteractions({
   canvasScopeKey,
-  diagramView,
+  canvasView,
   activeProjectId,
   layoutProjectId,
   breadcrumbs,
   setSelectedNodeId,
-  setArchitectureFocusNodeId,
-  architectureExpandedAll,
-  setArchitectureExpandedAll,
-  flowFocusNodeId,
-  setFlowFocusNodeId,
+  setHierarchyFocusNodeId,
+  hierarchyExpandedAll,
+  setHierarchyExpandedAll,
+  connectionsFocusNodeId,
+  setConnectionsFocusNodeId,
   setActiveTab,
   requestExpandNodePanels,
 }: UseCanvasInteractionsOptions): {
   hoveredNodeId: string | null;
-  handleNodeClick: NodeMouseHandler<CockpitCanvasNode>;
+  handleNodeClick: NodeMouseHandler<CanvasNode>;
   handleSelectionChange: (params: OnSelectionChangeParams) => void;
-  handleNodeDoubleClick: NodeMouseHandler<CockpitCanvasNode>;
+  handleNodeDoubleClick: NodeMouseHandler<CanvasNode>;
   handlePaneClick: () => void;
-  handleNodeMouseEnter: NodeMouseHandler<CockpitCanvasNode>;
-  handleNodeMouseLeave: NodeMouseHandler<CockpitCanvasNode>;
+  handleNodeMouseEnter: NodeMouseHandler<CanvasNode>;
+  handleNodeMouseLeave: NodeMouseHandler<CanvasNode>;
 } {
   const [hoveredNode, setHoveredNode] = useState<{
     scopeKey: string;
@@ -70,18 +71,18 @@ export function useCanvasInteractions({
   }, [clearPendingPanelsExpand]);
 
   const scheduleNodePanelsOpen = useCallback(
-    (node: CockpitCanvasNode) => {
+    (node: CanvasNode) => {
       clearPendingPanelsExpand();
       const {
         leftPanelOpen,
         rightPanelOpen,
-        diagramView: currentDiagramView,
-      } = useCockpitStore.getState();
+        canvasView: currentDiagramView,
+      } = useWorkspaceStore.getState();
       if (leftPanelOpen && rightPanelOpen) {
         return;
       }
       if (
-        currentDiagramView === "architecture" ||
+        currentDiagramView === "hierarchy" ||
         !hasNodeDoubleClickAction(node, currentDiagramView)
       ) {
         requestExpandNodePanels();
@@ -95,7 +96,7 @@ export function useCanvasInteractions({
     [clearPendingPanelsExpand, requestExpandNodePanels],
   );
 
-  const handleNodeClick: NodeMouseHandler<CockpitCanvasNode> = useCallback(
+  const handleNodeClick: NodeMouseHandler<CanvasNode> = useCallback(
     (event, node) => {
       if (event.target instanceof Element && event.target.closest("button")) {
         return;
@@ -103,18 +104,18 @@ export function useCanvasInteractions({
       clearPendingPanelsExpand();
 
       const { activeTab, selectedNodeId: currentSelectedId } =
-        useCockpitStore.getState();
-      if (activeTab === "review") {
-        setActiveTab(diagramView === "graph" ? "connections" : "inspector");
+        useWorkspaceStore.getState();
+      if (activeTab === "changes") {
+        setActiveTab(canvasView === "connections" ? "connections" : "hierarchy");
       }
 
-      if (diagramView === "architecture") {
+      if (canvasView === "hierarchy") {
         if (node.data.isAncestor) {
           const targetFocusId = node.data.node.parentId
             ? node.data.node.id
             : null;
           setHoveredNode(null);
-          setArchitectureFocusNodeId(targetFocusId);
+          setHierarchyFocusNodeId(targetFocusId);
           setSelectedNodeId(targetFocusId, {
             focusCanvas: targetFocusId !== null,
           });
@@ -124,7 +125,7 @@ export function useCanvasInteractions({
           if (currentSelectedId === node.id) {
             const targetParentId = node.data.parentFocusId ?? null;
             setHoveredNode(null);
-            setArchitectureFocusNodeId(targetParentId);
+            setHierarchyFocusNodeId(targetParentId);
             setSelectedNodeId(targetParentId, {
               focusCanvas: targetParentId !== null,
             });
@@ -133,7 +134,7 @@ export function useCanvasInteractions({
           }
         } else if ((node.data.internalChildCount ?? 0) > 0) {
           setHoveredNode(null);
-          setArchitectureFocusNodeId(node.id);
+          setHierarchyFocusNodeId(node.id);
           setSelectedNodeId(node.id, { focusCanvas: true });
         } else {
           setSelectedNodeId(node.id, { focusCanvas: true });
@@ -142,14 +143,14 @@ export function useCanvasInteractions({
         return;
       }
 
-      if (diagramView === "graph") {
-        if (flowFocusNodeId === node.id) {
+      if (canvasView === "connections") {
+        if (connectionsFocusNodeId === node.id) {
           setHoveredNode(null);
-          setFlowFocusNodeId(null);
+          setConnectionsFocusNodeId(null);
           setSelectedNodeId(null);
         } else {
           setHoveredNode(null);
-          setFlowFocusNodeId(node.id);
+          setConnectionsFocusNodeId(node.id);
           setSelectedNodeId(node.id, { focusCanvas: true });
         }
         scheduleNodePanelsOpen(node);
@@ -161,12 +162,12 @@ export function useCanvasInteractions({
     },
     [
       clearPendingPanelsExpand,
-      diagramView,
-      flowFocusNodeId,
+      canvasView,
+      connectionsFocusNodeId,
       scheduleNodePanelsOpen,
       setActiveTab,
-      setArchitectureFocusNodeId,
-      setFlowFocusNodeId,
+      setHierarchyFocusNodeId,
+      setConnectionsFocusNodeId,
       setSelectedNodeId,
     ],
   );
@@ -174,16 +175,16 @@ export function useCanvasInteractions({
   const handleSelectionChange = useCallback(
     ({ nodes }: OnSelectionChangeParams) => {
       if (nodes.length === 1) {
-        const picked = nodes[0] as CockpitCanvasNode | undefined;
+        const picked = nodes[0] as CanvasNode | undefined;
         if (!picked) return;
         const {
-          diagramView: currentDiagramView,
-          flowFocusNodeId: currentFlowFocusNodeId,
+          canvasView: currentDiagramView,
+          connectionsFocusNodeId: currentFlowFocusNodeId,
           selectedNodeId: currentSelectedNodeId,
           activeTab: currentActiveTab,
-        } = useCockpitStore.getState();
+        } = useWorkspaceStore.getState();
 
-        if (currentDiagramView === "architecture") {
+        if (currentDiagramView === "hierarchy") {
           if (!picked.data.node.parentId && !picked.data.isAncestor) {
             if (currentSelectedNodeId !== null) {
               setSelectedNodeId(null);
@@ -194,10 +195,10 @@ export function useCanvasInteractions({
             return;
           }
         }
-        if (currentDiagramView === "graph") {
+        if (currentDiagramView === "connections") {
           if (
             currentFlowFocusNodeId !== null ||
-            picked.data.diagramView !== "graph"
+            picked.data.canvasView !== "connections"
           ) {
             return;
           }
@@ -206,9 +207,9 @@ export function useCanvasInteractions({
           setSelectedNodeId(picked.id, {
             focusCanvas: true,
           });
-          if (currentActiveTab === "review") {
+          if (currentActiveTab === "changes") {
             setActiveTab(
-              currentDiagramView === "graph" ? "connections" : "inspector",
+              currentDiagramView === "connections" ? "connections" : "hierarchy",
             );
           }
           scheduleNodePanelsOpen(picked);
@@ -218,58 +219,58 @@ export function useCanvasInteractions({
     [scheduleNodePanelsOpen, setActiveTab, setSelectedNodeId],
   );
 
-  const handleNodeDoubleClick: NodeMouseHandler<CockpitCanvasNode> =
+  const handleNodeDoubleClick: NodeMouseHandler<CanvasNode> =
     useCallback(() => {}, []);
 
   const handlePaneClick = useCallback(() => {
     clearPendingPanelsExpand();
-    if (diagramView === "graph" && flowFocusNodeId !== null) {
-      setFlowFocusNodeId(null);
+    if (canvasView === "connections" && connectionsFocusNodeId !== null) {
+      setConnectionsFocusNodeId(null);
     }
     setSelectedNodeId(null);
     setHoveredNode(null);
   }, [
     clearPendingPanelsExpand,
-    diagramView,
-    flowFocusNodeId,
-    setFlowFocusNodeId,
+    canvasView,
+    connectionsFocusNodeId,
+    setConnectionsFocusNodeId,
     setSelectedNodeId,
   ]);
 
-  const handleNodeMouseEnter: NodeMouseHandler<CockpitCanvasNode> = useCallback(
+  const handleNodeMouseEnter: NodeMouseHandler<CanvasNode> = useCallback(
     (_event, node) => {
       setHoveredNode({ scopeKey: canvasScopeKey, id: node.id });
     },
     [canvasScopeKey],
   );
 
-  const handleNodeMouseLeave: NodeMouseHandler<CockpitCanvasNode> =
+  const handleNodeMouseLeave: NodeMouseHandler<CanvasNode> =
     useCallback(() => {
       setHoveredNode(null);
     }, []);
 
   const showSubtreeBreadcrumbs =
-    diagramView === "architecture" &&
+    canvasView === "hierarchy" &&
     layoutProjectId === activeProjectId &&
     breadcrumbs.length > 1;
 
   const handleNavigateBreadcrumb = useCallback(
     (targetId: string, isTopRoot: boolean) => {
-      setArchitectureFocusNodeId(isTopRoot ? null : targetId);
+      setHierarchyFocusNodeId(isTopRoot ? null : targetId);
       setSelectedNodeId(isTopRoot ? null : targetId, {
         focusCanvas: !isTopRoot,
       });
     },
-    [setArchitectureFocusNodeId, setSelectedNodeId],
+    [setHierarchyFocusNodeId, setSelectedNodeId],
   );
 
   useEffect(() => {
     const canEscapeSubtree =
       showSubtreeBreadcrumbs && breadcrumbs.length > 1;
     const canEscapeExpanded =
-      diagramView === "architecture" && architectureExpandedAll;
+      canvasView === "hierarchy" && hierarchyExpandedAll;
     const canEscapeFlowFocus =
-      diagramView === "graph" && flowFocusNodeId !== null;
+      canvasView === "connections" && connectionsFocusNodeId !== null;
     if (!canEscapeSubtree && !canEscapeExpanded && !canEscapeFlowFocus) return;
 
     const parentBreadcrumb = canEscapeSubtree
@@ -292,12 +293,12 @@ export function useCanvasInteractions({
         return;
       }
       if (canEscapeFlowFocus) {
-        setFlowFocusNodeId(null);
+        setConnectionsFocusNodeId(null);
         setSelectedNodeId(null);
         return;
       }
       if (canEscapeExpanded) {
-        setArchitectureExpandedAll(false);
+        setHierarchyExpandedAll(false);
         return;
       }
       if (parentBreadcrumb) {
@@ -310,13 +311,13 @@ export function useCanvasInteractions({
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [
-    architectureExpandedAll,
+    hierarchyExpandedAll,
     breadcrumbs,
-    diagramView,
-    flowFocusNodeId,
+    canvasView,
+    connectionsFocusNodeId,
     handleNavigateBreadcrumb,
-    setArchitectureExpandedAll,
-    setFlowFocusNodeId,
+    setHierarchyExpandedAll,
+    setConnectionsFocusNodeId,
     setSelectedNodeId,
     showSubtreeBreadcrumbs,
   ]);

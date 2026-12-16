@@ -1,8 +1,8 @@
-import { cloneAgentDefinition } from "@/lib/prompt-preview";
+import { cloneAgent } from "@/lib/agents";
 import * as api from "@/lib/api";
 import { toErrorMessage, upsertProjectSummary } from "@/store/helpers";
-import type { AgentDefinition } from "@/types/agents";
-import type { CockpitGet, CockpitSet, CockpitState } from "@/types/store";
+import type { Agent } from "@/types/agents";
+import type { WorkspaceGet, WorkspaceSet, WorkspaceState } from "@/types/store";
 
 type AgentActionKeys =
   | "loadAgents"
@@ -21,7 +21,7 @@ type AgentActionKeys =
 
 const DEFAULT_AGENT_ID = "software-architect";
 
-function sortAgents(agents: AgentDefinition[]): AgentDefinition[] {
+function sortAgents(agents: Agent[]): Agent[] {
   return [...agents].sort((left, right) => {
     if (left.isBuiltIn !== right.isBuiltIn) {
       return left.isBuiltIn ? -1 : 1;
@@ -33,7 +33,7 @@ function sortAgents(agents: AgentDefinition[]): AgentDefinition[] {
 }
 
 function resolveDefaultAgentId(
-  agents: AgentDefinition[],
+  agents: Agent[],
   preferredId: string | null,
 ): string | null {
   if (preferredId && agents.some((item) => item.id === preferredId)) {
@@ -44,9 +44,9 @@ function resolveDefaultAgentId(
 }
 
 export function createAgentActions(
-  set: CockpitSet,
-  get: CockpitGet,
-): Pick<CockpitState, AgentActionKeys> {
+  set: WorkspaceSet,
+  get: WorkspaceGet,
+): Pick<WorkspaceState, AgentActionKeys> {
   return {
     loadAgents: async () => {
       set({ agentsLoading: true });
@@ -63,7 +63,7 @@ export function createAgentActions(
             agents,
             agentsLoading: false,
             selectedAgentId: nextSelectedId,
-            agentDraft: selected ? cloneAgentDefinition(selected) : null,
+            agentDraft: selected ? cloneAgent(selected) : null,
           };
         });
       } catch (err) {
@@ -78,7 +78,7 @@ export function createAgentActions(
         selectedAgentId: target.id,
         selectedAgentSection: "system",
         selectedSkillId: null,
-        agentDraft: cloneAgentDefinition(target),
+        agentDraft: cloneAgent(target),
         agentEditorOpen: true,
       });
     },
@@ -119,7 +119,7 @@ export function createAgentActions(
             state.agents.map((item) => (item.id === saved.id ? saved : item)),
           ),
           selectedAgentId: saved.id,
-          agentDraft: cloneAgentDefinition(saved),
+          agentDraft: cloneAgent(saved),
           agentSaving: false,
           error: null,
         }));
@@ -134,7 +134,7 @@ export function createAgentActions(
       const { agents, selectedAgentId } = get();
       const saved = agents.find((item) => item.id === selectedAgentId) ?? null;
       set({
-        agentDraft: saved ? cloneAgentDefinition(saved) : null,
+        agentDraft: saved ? cloneAgent(saved) : null,
       });
     },
 
@@ -147,7 +147,7 @@ export function createAgentActions(
           selectedAgentId: created.id,
           selectedAgentSection: "system",
           selectedSkillId: null,
-          agentDraft: cloneAgentDefinition(created),
+          agentDraft: cloneAgent(created),
           agentEditorOpen: true,
           error: null,
         }));
@@ -167,7 +167,7 @@ export function createAgentActions(
           selectedAgentId: duplicated.id,
           selectedAgentSection: "system",
           selectedSkillId: null,
-          agentDraft: cloneAgentDefinition(duplicated),
+          agentDraft: cloneAgent(duplicated),
           agentEditorOpen: true,
           error: null,
         }));
@@ -206,7 +206,7 @@ export function createAgentActions(
             agentDraft:
               state.selectedAgentId === agentId
                 ? nextSelected
-                  ? cloneAgentDefinition(nextSelected)
+                  ? cloneAgent(nextSelected)
                   : null
                 : state.agentDraft,
             activeProject: nextProject,
@@ -232,7 +232,7 @@ export function createAgentActions(
           ),
           agentDraft:
             state.selectedAgentId === restored.id
-              ? cloneAgentDefinition(restored)
+              ? cloneAgent(restored)
               : state.agentDraft,
           error: null,
         }));
